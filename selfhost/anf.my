@@ -3,7 +3,8 @@
 //
 // `Norm.block` rewrites the statements of an async function or lambda so that
 // an `await` stands only as `let t = await x`, `x` the name of an `async let`
-// or a call whose callee and arguments have no `await`. What is evaluated
+// or a call whose callee and arguments have no `await`, or as `become await x`
+// (D946), `x` such a call. What is evaluated
 // before an `await` in the same expression is put into a temporary first, so
 // the order of evaluation stays. `&&` and `||` with an `await` on the right
 // become an `if`; a `match` with one in an arm becomes a statement assigning a
@@ -336,6 +337,11 @@ impl Norm {
                 let it2 = self.opt_expr(it)
                 let body2 = self.block(body)
                 self.out.push(self.with_stmt(s, StmtKind.ForS(v, st2, en2, body2, it2)))
+            },
+            // `become await f(x)` (D946): the call is the last thing done
+            StmtKind.ReturnS(Some(Expr { id: i, line: ln, col: cl, sp: sp, kind: ExprKind.Await(x) }), true) => {
+                let last = Expr { id: i, line: ln, col: cl, sp: sp, kind: ExprKind.Await(self.await_operand(x)) }
+                self.out.push(self.with_stmt(s, StmtKind.ReturnS(Some(last), true)))
             },
             StmtKind.ReturnS(v, tail) => {
                 let v2 = self.opt_expr(v)

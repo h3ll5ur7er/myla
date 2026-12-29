@@ -776,6 +776,269 @@ fun made45(n: int) -> any Format { return if n == 3 { P45 { x: n, y: n } } else 
 """)
 
 
+# --- `become` on an object takes over what it is given (D945, MYLA-2492) --------------
+
+# each kind of value inside, each made here or the caller's; arguments and
+# results of every kind; a `become` of a method of its own, of a function, of
+# an object inside and of a function value that came along
+TAKES57 = """
+struct Arg57 { a: int8, s: str, xs: [int] }
+enum Kind57 { One(str), Two([int], any Takes57), None57 }
+struct Holds57<T> { it: T, tag: str }
+trait Takes57 {
+    fun run(self, n: int, a: Arg57) -> Arg57
+    fun mix(self, b: int8, f: float32, c: char, t: (str, bool)) -> str
+    fun pick(self, n: int, o: Option<any Takes57>, e: any Takes57) -> Option<any Takes57>
+    fun text(self, s: str) -> str
+    fun tell(self, xs: [str])
+    fun tally(self, xs: [str: int]) -> int64
+    fun by(self, g: (int) -> str, n: int) -> str
+    fun like(self, other: Self57) -> Kind57
+    fun nine(self, a: int, b: str, c: int, d: int, e: str, f: int, g: int, h: str) -> str
+}
+typealias Self57 = Kind57
+impl Takes57 for str {
+    fun run(self, n: int, a: Arg57) -> Arg57 {
+        if n == 0 { return Arg57 { a: a.a, s: self + a.s, xs: a.xs } }
+        become (a.xs as any Takes57).run(n - 1, Arg57 { a: a.a - 1, s: a.s + "'", xs: a.xs })
+    }
+    fun mix(self, b: int8, f: float32, c: char, t: (str, bool)) -> str { return f"{self}{b} {f} {c} {t.0}{t.1}" }
+    fun pick(self, n: int, o: Option<any Takes57>, e: any Takes57) -> Option<any Takes57> {
+        if n == 0 { return Some(self) }
+        match o {
+            Some(x) => { become x.pick(n - 1, None, self + ",") }
+            None => { become e.pick(n - 1, Some(self + ";"), e) }
+        }
+    }
+    fun text(self, s: str) -> str { return self + s }
+    fun tell(self, xs: [str]) {
+        if xs.len() > 3 { return }
+        print(self + xs.join(","))
+        var more = xs
+        more.push(self)
+        become self.tell(more)
+    }
+    fun tally(self, xs: [str: int]) -> int64 { return if xs.contains(self) { xs[self] as int64 } else { 0i64 - xs.len() as int64 } }
+    fun by(self, g: (int) -> str, n: int) -> str { become g(n) }
+    fun like(self, other: Self57) -> Kind57 { return other }
+    fun nine(self, a: int, b: str, c: int, d: int, e: str, f: int, g: int, h: str) -> str { become nine57(self, a, b, c, d, e, f, g, h) }
+}
+impl Takes57 for [int] {
+    fun run(self, n: int, a: Arg57) -> Arg57 {
+        defer { print(f"left {n} {a.s}") }
+        for x in self { if x == n { become ("r" as any Takes57).run(0, a) } }
+        become nth57(n).run(n - 1, Arg57 { a: a.a, s: a.s + f"{self.len()}", xs: self })
+    }
+    fun mix(self, b: int8, f: float32, c: char, t: (str, bool)) -> str { become (f"{self.len()}" as any Takes57).mix(b + 1, f, c, (t.0 + "t", !t.1)) }
+    fun pick(self, n: int, o: Option<any Takes57>, e: any Takes57) -> Option<any Takes57> { return o }
+    fun text(self, s: str) -> str { return self.map((x) => f"{x}" + s).join("") }
+    fun tell(self, xs: [str]) { for x in self { print(f"{x}{xs.len()}") } }
+    fun tally(self, xs: [str: int]) -> int64 {
+        var t = 0i64
+        for k in xs.keys() { t += xs[k] as int64 + self.len() as int64 }
+        return t
+    }
+    fun by(self, g: (int) -> str, n: int) -> str { return g(self[n]) }
+    fun like(self, other: Self57) -> Kind57 { return Kind57.Two(self, other) }
+    fun nine(self, a: int, b: str, c: int, d: int, e: str, f: int, g: int, h: str) -> str { return f"{self.len()}" + b + e + h }
+}
+impl Takes57 for Kind57 {
+    fun run(self, n: int, a: Arg57) -> Arg57 { return a }
+    fun mix(self, b: int8, f: float32, c: char, t: (str, bool)) -> str { become t.0.mix(b, f * 2.0, 'k', t) }
+    fun pick(self, n: int, o: Option<any Takes57>, e: any Takes57) -> Option<any Takes57> {
+        if n == 0 { return o }
+        match self {
+            Two(xs, x) => { become x.pick(xs.len(), o, x) }
+            _ => { become e.pick(n - 1, o, self) }
+        }
+    }
+    fun text(self, s: str) -> str {
+        match self {
+            One(x) => { become text57(x, s + "1") }
+            Two(xs, o) => { become o.text(s + f"{xs.len()}") }
+            None57 => { return s }
+        }
+    }
+    fun tell(self, xs: [str]) { print("kind") }
+    fun tally(self, xs: [str: int]) -> int64 { return 1 }
+    fun by(self, g: (int) -> str, n: int) -> str { become "b".by(g, n + 1) }
+    fun like(self, other: Self57) -> Kind57 { return self }
+    fun nine(self, a: int, b: str, c: int, d: int, e: str, f: int, g: int, h: str) -> str { become (b as any Takes57).nine(1, e, 2, 3, h, 4, 5, b) }
+}
+impl<T: Takes57> Takes57 for Holds57<T> {
+    fun run(self, n: int, a: Arg57) -> Arg57 { become self.it.run(n, Arg57 { a: a.a, s: a.s + self.tag, xs: a.xs }) }
+    fun mix(self, b: int8, f: float32, c: char, t: (str, bool)) -> str { become self.it.mix(b, f, c, t) }
+    fun pick(self, n: int, o: Option<any Takes57>, e: any Takes57) -> Option<any Takes57> { become self.it.pick(n, o, e) }
+    fun text(self, s: str) -> str { become self.it.text(s + self.tag) }
+    fun tell(self, xs: [str]) { become self.it.tell([self.tag]) }
+    fun tally(self, xs: [str: int]) -> int64 { become self.it.tally([self.tag: 9]) }
+    fun by(self, g: (int) -> str, n: int) -> str { become self.it.by(g, n) }
+    fun like(self, other: Self57) -> Kind57 { become self.it.like(Kind57.One(self.tag)) }
+    fun nine(self, a: int, b: str, c: int, d: int, e: str, f: int, g: int, h: str) -> str { become self.it.nine(a, b, c, d, e, f, g, h) }
+}
+fun text57(o: any Takes57, s: str) -> str { become o.text(s) }
+fun nine57(o: str, a: int, b: str, c: int, d: int, e: str, f: int, g: int, h: str) -> str { return f"{o}{a}{b}{c}{d}{e}{f}{g}{h}" }
+fun nth57(n: int) -> any Takes57 {
+    let made: [any Takes57] = [f"s{n}", [n, 1], Kind57.One(f"k{n}"), Kind57.Two([n], f"i{n}"), Kind57.None57, Holds57 { it: f"h{n}", tag: "t" },
+                               Holds57 { it: Holds57 { it: [n], tag: "u" } as any Takes57, tag: "v" }, Holds57 { it: "o" as any Takes57, tag: "w" }]
+    return made[n]
+}
+fun kind57(k: Kind57) -> str {
+    return match k { One(x) => "one " + x, Two(xs, o) => f"two {xs.len()} " + o.text("!"), None57 => "none" }
+}
+fun go_run57(n: int) -> Arg57 { become nth57(n).run(3, Arg57 { a: 5, s: f"a{n}", xs: [n, 7] }) }
+fun go_mix57(n: int) -> str { become nth57(n).mix(7, 1.5, 'c', (f"t{n}", true)) }
+fun go_pick57(n: int) -> Option<any Takes57> { become nth57(n).pick(2, Some(nth57((n + 3) % 8)), nth57((n + 1) % 8)) }
+fun go_text57(n: int) -> str { become nth57(n).text(f"!{n}") }
+fun go_tell57(n: int) { become nth57(n).tell([f"x{n}"]) }
+fun go_count57(n: int) -> int64 { become nth57(n).tally([f"s{n}": 4, "t": 2, f"h{n}": 3, "o": 8]) }
+fun go_by57(n: int, g: (int) -> str) -> str { become nth57(n).by(g, 0) }
+fun go_like57(n: int) -> Kind57 { become nth57(n).like(Kind57.One(f"l{n}")) }
+fun go_nine57(n: int, b: str, c: int, d: int, e: str, f: int, g: int, h: str, i: int) -> str { become nth57(n).nine(n, b, c, d, e, f, g, h) }
+"""
+case("a_become_takes_every_kind", """
+let kept = nth57(5)
+for n in 0..8 {
+    let r = go_run57(n)
+    print(f"{r.a} {r.s} {r.xs.len()} " + go_mix57(n) + " " + (match go_pick57(n) { Some(o) => o.text("?"), None => "-" }))
+    print(go_text57(n) + " " + text57(kept, f"{n}") + " " + kept.text("k"))
+    print(kind57(go_like57(n)))
+    let extra = f"e{n}"
+    print(go_by57(n, (x) => extra + f"{x}") + " " + go_nine57(n, "b", 2, 3, f"e{n}", 5, 6, "h", 0))
+}
+for n in [0, 1, 4, 5, 6] { go_tell57(n) }
+for n in [0, 1, 2, 5, 6] { print(go_count57(n)) }
+""", """
+left 2 a0'
+4 a0'2 2 s07 1.5 c t0true i3?
+s0!0 h50t h5kt
+one l0
+e00 s00b23e056h
+left 3 a1
+5 a12 2 28 1.5 c t1tfalse ?
+1!11!1 h51t h5kt
+two 2 l1!1
+e11 2be1h
+5 a2 2 t27 3 k t2true h5?
+k2!21 h52t h5kt
+one k2
+e21 b1e223h45b
+5 a3 2 t37 3 k t3true -
+i3!31 h53t h5kt
+two 1 i3!
+e31 b1e323h45b
+5 a4 2 t47 3 k t4true o?
+!4 h54t h5kt
+none
+e41 b1e423h45b
+left 2 a5t'
+4 a5t'2 2 h57 1.5 c t5true h5,?
+h5!5t h55t h5kt
+one t
+e50 h55b23e556h
+left 3 a6vu
+5 a6vu1 1 18 1.5 c t6tfalse 1?1?
+6!6vu h56t h5kt
+two 1 u!1
+e66 1be6h
+left 2 a7w'
+4 a7w'2 2 o7 1.5 c t7true o,?
+o!7w h57t h5kt
+one w
+e70 o7b23e756h
+s0x0
+s0x0,s0
+s0x0,s0,s0
+11
+11
+kind
+h5t
+h5t,h5
+h5t,h5,h5
+61
+4
+25
+1
+-1
+10
+""", TAKES57)
+case("a_become_of_a_bound_s_method", """
+let c = Circle { r: 1 }
+print(last58(c, 3) + last58(Square { side: 2, tag: f"q{1}" }, 2) + last58(c as any Shape, 1))
+print(put58([f"p{1}"], 2, Square { side: 1, tag: f"w{1}" }, f"s{2}") + put58("z", 1, Square { side: 1, tag: "x" }, "y") + c.name())
+print(own58([Square { side: 2, tag: f"o{1}" }]) + own58([c]))
+print(f"{c} {c:3} " + shown58(c, "a") + shown58(5, ">3") + shown58(c as any Format, "b"))
+let xs: [any Puts58] = [[f"p{1}"], "z"]
+print(xs[0].shut(Square { side: 1, tag: "m" }, "n") + xs[1].shut(Square { side: 1, tag: "m" }, "n"))
+""", """
+circlesquare q1circle
+p1square w1++s2--zx+y-circle
+square o1circle
+Circle[1] Circle[13] Circle[1a]  5Circle[1b]
+p1square mnzmn
+""", """
+trait Puts58 { fun shut(self, q: Square, s: str) -> str }
+impl Puts58 for [str] { fun shut(self, q: Square, s: str) -> str { return self.join("") + q.name() + s } }
+impl Puts58 for str { fun shut(self, q: Square, s: str) -> str { return self + q.tag + s } }
+fun last58<T: Shape>(s: T, n: int) -> str {
+    if n == 0 { become s.name() }
+    become last58(s, n - 1)
+}
+fun put58<T: Puts58>(x: T, n: int, q: Square, s: str) -> str {
+    if n == 0 { become x.shut(q, s) }
+    become put58(x, n - 1, Square { side: 0, tag: q.tag + "+" }, s + "-")
+}
+fun own58<T: Shape>(xs: [T]) -> str {
+    let x = xs[0]
+    become x.name()
+}
+fun shown58<T: Format>(x: T, s: str) -> str { become x.format(s) }
+""")
+case("a_return_of_a_call_in_a_second_entry", """
+for n in 0..4 { print(go60(n)) }
+""", "x0-0y0 t0 2\nt1! x1-t1!y1\nx2-2y2 t2 2\n7 8 9", """
+struct Pair60 { s: str, xs: [int] }
+trait Ends60 { fun end(self, n: int, by: str) -> str }
+fun parts60(s: str, xs: [int], by: str) -> str { return f"x{xs[0]}-{xs[0]}y{xs[0]}" + " " + s + f" {xs.len()}" + by }
+fun whole60(p: Pair60, by: str) -> str { return parts60(p.s, p.xs, by) }
+fun text60(s: str, by: str) -> str { return f"{s}! x{by.len() - 1}-{s}!y1" }
+fun list60(xs: [int], by: str) -> str { return xs.map((x) => f"{x}").join(" ") + by }
+impl Ends60 for Pair60 {
+    // each call's arguments are of the object, which goes as the method does
+    fun end(self, n: int, by: str) -> str { if n == 0 { return parts60(self.s, self.xs, by) }
+        return whole60(self, by) }
+}
+impl Ends60 for str { fun end(self, n: int, by: str) -> str { return text60(self, "bc") } }
+impl Ends60 for [int] { fun end(self, n: int, by: str) -> str { return list60(self, by) } }
+fun made60(n: int) -> any Ends60 {
+    if n == 1 { return f"t{n}" }
+    if n == 3 { return [7, 8, 9] }
+    return Pair60 { s: f"t{n}", xs: [n, n] }
+}
+fun go60(n: int) -> str {
+    let o = made60(n)
+    become o.end(n, "" + "")
+}
+""")
+case("a_become_of_format", """
+for n in 0..7 { print(made59(n, if n == 1 { ".1" } else { ">6" }) + "|") }
+""", """
+o0>6|
+1.2|
+     2|
+     c|
+  true|
+    s5|
+     7|
+""", """
+struct Own59 { s: str }
+impl Format for Own59 { fun format(self, spec: str) -> str { return self.s + spec } }
+fun made59(n: int, s: str) -> str {
+    let xs: [any Format] = [Own59 { s: f"o{n}" }, 1.25, n, 'c', true, f"s{n}", 7u8]
+    become xs[n].format(s + "")
+}
+""")
+
 class TraitObjects(unittest.TestCase):
     def held(self, cases: list, runners: list) -> None:
         """Every runner prints what is written for each of the cases."""
@@ -891,6 +1154,91 @@ async fun main() {
     for v in [x, y, z, 7u8] { print(await log.add(v)) }
     print(await log.text())
     print((await log.all())[3])
+}
+"""
+
+
+# a state machine whose next state is a new object at each step, of each kind
+# in turn, and a value handed over to a bound's method
+FLAT = """
+trait State {
+    fun step(self, n: int, seen: str, last: [int], p: Point) -> str
+    fun size(self) -> int
+}
+struct Point { x: int, tag: str }
+struct Word { text: str }
+struct Space { at: int, xs: [int] }
+enum Gate { Open(str), Shut }
+struct Around { inner: any State }
+// the next state, a new object at each step, of each kind in turn
+fun after(n: int, s: str) -> any State {
+    match n % 7 {
+        0 => { return Word { text: f"w{n % 10}" } }
+        1 => { return Space { at: n, xs: [n, 1] } }
+        2 => { return Gate.Open(s) }
+        3 => { return Gate.Shut }
+        4 => { return n }
+        5 => { return f"s{n % 10}" }
+        _ => { return Around { inner: Word { text: s } } }
+    }
+}
+impl State for Word {
+    fun step(self, n: int, seen: str, last: [int], p: Point) -> str {
+        if n == 0 { return self.text + seen + f"{last.len()}{p.x}{p.tag}" }
+        let next = after(n - 1, self.text)
+        become next.step(n - 1, self.text, [n], Point { x: p.x + 1, tag: seen })
+    }
+    fun size(self) -> int { return self.text.len() }
+}
+impl State for Space {
+    fun step(self, n: int, seen: str, last: [int], p: Point) -> str {
+        if n == 0 { return seen + f"{self.at}{self.xs.len()}{p.x}" }
+        become after(n - 1, seen).step(n - 1, f"{self.at % 10}", self.xs, p)
+    }
+    fun size(self) -> int { return self.at }
+}
+impl State for Gate {
+    fun step(self, n: int, seen: str, last: [int], p: Point) -> str {
+        if n == 0 { return seen }
+        match self {
+            Open(s) => { become through(after(n - 1, s), n - 1, s, last, p) }
+            Shut => { become after(n - 1, "x").step(n - 1, seen, last, p) }
+        }
+    }
+    fun size(self) -> int { return 1 }
+}
+impl State for int {
+    fun step(self, n: int, seen: str, last: [int], p: Point) -> str {
+        if n == 0 { return f"{self}" + seen }
+        become after(n - 1, seen).step(n - 1, seen, [self], Point { x: p.x, tag: "i" })
+    }
+    fun size(self) -> int { return self }
+}
+impl State for str {
+    fun step(self, n: int, seen: str, last: [int], p: Point) -> str {
+        if n == 0 { return self + seen }
+        become after(n - 1, self).step(n - 1, self, last, p)
+    }
+    fun size(self) -> int { return self.len() }
+}
+impl State for Around {
+    fun step(self, n: int, seen: str, last: [int], p: Point) -> str {
+        // an object inside this one, which goes with it
+        become self.inner.step(n, seen, last, p)
+    }
+    fun size(self) -> int { return self.inner.size() }
+}
+fun through(s: any State, n: int, seen: str, last: [int], p: Point) -> str {
+    become s.step(n, seen, last, p)
+}
+// by a bound, a value handed over at each step (MYLA-2476)
+fun bounded<T: State>(s: T, n: int) -> int {
+    if n == 0 { become s.size() }
+    become bounded(s, n - 1)
+}
+fun main() {
+    print(after(3, "a").step(LEVELS, "b", [], Point { x: 0, tag: "c" }))
+    print(bounded(Word { text: "four" }, LEVELS) + bounded(f"s{1}", LEVELS) + bounded(after(6, "abc"), LEVELS))
 }
 """
 
@@ -1049,6 +1397,115 @@ fun main() {
             "Two": ["__object_Two_env_drop", "0", "0", "__object_Two_copy", "Two.a", "Two.b", "Two.c"],
             ".i32": [*plain, "__object_.i32.a"]})
         self.assertEqual(run_source_both_now(source), ("11\n", "", 0))
+
+    @unittest.skipUnless(READS_X86, X86_REASON)
+    def test_the_entries_of_async_methods(self) -> None:
+        """An async method's entry makes its frame: the method's own frame
+        maker, or a function that loads a word, or lets go of the value a
+        `var self` method takes along; one more word moves that back. Without
+        tasks each is the method (MYLA-2490)."""
+        source = ("async fun nothing() {}\ntrait A {\n    async fun at(self) -> int\n    async fun go(var self) -> int\n    fun now(self) -> int\n}\n"
+                  "trait B {\n    async fun size(self) -> int\n}\nstruct One { n: int }\nstruct Two { s: [str] }\n"
+                  "impl A for One {\n    async fun at(self) -> int { return self.n }\n    async fun go(var self) -> int { return 1 }\n    fun now(self) -> int { return 1 }\n}\n"
+                  "impl A for Two {\n    async fun at(self) -> int { return self.s.len() }\n    async fun go(var self) -> int { return 2 }\n    fun now(self) -> int { return 2 }\n}\n"
+                  "impl B for int { async fun size(self) -> int { return self } }\nimpl B for One { async fun size(self) -> int { return 9 } }\n"
+                  "async fun main() {\n    var x: any A = One { n: 1 }\n    var y: any A = Two { s: [] }\n    let z: any B = 5\n    let w: any B = One { n: 1 }\n"
+                  "    let n = await x.at() + await y.at() + await z.size() + await w.size()MOVED\n    CHILD\n    print(n)\n}\n")
+        moved = " + await x.go() + await y.go()"
+        child = "async let q = nothing()\n    await q"
+        plain, two = ["std$rt$free_tasks", "std$rt$dclone_cell", "std$rt$deep_str"], ["__object_Two_env_drop", "__object_Two_env_clone", "__object_Two_env_deep"]
+        for more, tasks, want, said in [
+                (moved, child, {"One": [*plain, "__sb_clone", "One.at__new", "One.go__new", "One.now", "One.size__new", "__object_One_back"],
+                                "Two": [*two, "__object_Two_copy", "Two.at__new", "__object_Two.go", "Two.now", "0", "__object_Two_back"],
+                                ".i32": [*plain, "__sb_clone", "0", "0", "0", "__object_.i32.size"]}, "18\n"),
+                ("", child, {"One": [*plain, "0", "One.at__new", "One.go__new", "One.now", "One.size__new"],
+                             "Two": [*two, "0", "Two.at__new", "__object_Two.go", "Two.now"],
+                             ".i32": [*plain, "0", "0", "0", "0", "__object_.i32.size"]}, "15\n"),
+                (moved, "", {"One": ["std$rt$free", "0", "0", "__sb_clone", "One.at", "One.go", "One.now", "One.size"],
+                             "Two": [two[0], "0", "0", "__object_Two_copy", "Two.at", "Two.go", "Two.now"],
+                             ".i32": ["std$rt$free", "0", "0", "__sb_clone", "0", "0", "0", "__object_.i32.size"]}, "18\n")]:
+            with self.subTest(more=more, tasks=tasks), tempfile.TemporaryDirectory() as tmp:
+                path = write_program(tmp, source.replace("MOVED", more).replace("CHILD", tasks))
+                asm = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True, check=True).stdout
+                tables = {m[1]: [w.split()[1].removeprefix("myla_") for w in m[2].splitlines()]
+                          for m in re.finditer(r"^myla___object_(\S+)_table:\n((?:\t\.quad \S+\n)+)", asm, re.M)}
+                self.assertEqual(tables, want)
+                self.assertEqual(run_file_both_now(path), (said, "", 0))
+
+    @unittest.skipUnless(READS_X86, X86_REASON)
+    def test_the_second_entries(self) -> None:
+        """A method that some `become` calls on an object has a second entry
+        in every table (D945), whether the type became an object before the
+        `become` was met or after; no other method has one."""
+        source = ("trait A {\n    fun a(self, s: str) -> str\n    fun b(self) -> int\n}\ntrait C {\n    fun c(self) -> int\n}\n"
+                  "struct One { n: int }\nstruct Two { s: [str] }\n"
+                  "impl A for One {\n    fun a(self, s: str) -> str { return s }\n    fun b(self) -> int { return 1 }\n}\n"
+                  "impl A for Two {\n    fun a(self, s: str) -> str { return s + self.s[0] }\n    fun b(self) -> int { return 2 }\n}\n"
+                  "impl C for Two {\n    fun c(self) -> int { return 3 }\n}\n"
+                  "fun last(o: any A) -> str { HOW o.a(\"x\") }\nfun late() -> any A { return One { n: 1 } }\n"
+                  "fun main() {\n    let y: any C + A = Two { s: [\"y\"] }\n    print(last(y) + last(late()) + f\"{y.b()}{y.c()}\")\n}\n")
+        for how, second in (("return", []), ("become", ["a$taken"])):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = write_program(tmp, source.replace("HOW", how))
+                asm = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True, check=True).stdout
+            tables = {}
+            for m in re.finditer(r"^myla___object_(\S+)_table:\n((?:\t\.quad \S+\n)+)", asm, re.M):
+                tables[m[1]] = sorted(w for w in (x.split()[1].removeprefix("myla_") for x in m[2].splitlines()[4:]) if w != "0")
+            self.assertEqual(tables, {"One": sorted(["One.a", "One.b", *("One." + x for x in second)]),
+                                      "Two": sorted(["Two.a", "Two.b", "Two.c", *("Two." + x for x in second)])})
+            self.assertEqual("$taken" in asm, bool(second))
+            self.assertEqual(run_source_both_now(source.replace("HOW", how)), ("xyx23\n", "", 0))
+
+    def test_become_keeps_the_stack_flat(self) -> None:
+        """`become` on an object made at each step, with arguments made there
+        too, and of a bound's method on a value handed over (MYLA-2492,
+        MYLA-2476), on the default stack."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, FLAT.replace("LEVELS", "200000"))
+            self.assertEqual(selfhost_run(path), ("w01257142i\n9\n", "", 0))
+            path = write_program(tmp, FLAT.replace("LEVELS", "10000000"))
+            for checked in (False, True):
+                self.assertEqual(build_and_run_full(check_file(path), checked=checked), ("w0122857142i\n9\n", "", 0))
+
+    def test_an_instance_with_too_many_words(self) -> None:
+        """`become` of a bound's method on a value of more words than the
+        function received: `check` takes it, `build` refuses the instance as
+        it does a function's (MYLA-272), and the interpreter runs it."""
+        source = ("trait Runs {\n    fun run(self, n: int) -> int\n}\n"
+                  "struct Big { a: int, b: int, c: int, d: int, e: int, f: int }\nstruct Small { a: int }\n"
+                  "impl Runs for Big {\n    fun run(self, n: int) -> int { return self.f + n }\n}\n"
+                  "impl Runs for Small {\n    fun run(self, n: int) -> int { return self.a + n }\n}\n"
+                  "fun start<T: Runs>(x: T) -> int { become x.run(1) }\n"
+                  "fun main() {\n    print(start(Small { a: 1 }))\n    BIG\n}\n")
+        self.assertEqual(run_source_both_now(source.replace("BIG", "")), ("2\n", "", 0))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, source.replace("BIG", "print(start(Big { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 }))"))
+            self.assertEqual(selfhost_run(path), ("2\n7\n", "", 0))
+            built = subprocess.run([selfhost_tool("main"), "build", path, "-o", os.path.join(tmp, "prog"), "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        self.assertEqual(built.returncode, 1)
+        self.assertEqual(built.stderr.count("error"), 1, built.stderr)
+        self.assertIn("type error: 'become' passes 7 argument words, 1 of them on the stack, but 'start' received 0 there", built.stderr)
+        self.assertIn("in 'start' with T = Big", built.stderr)
+
+    def test_a_method_that_got_its_object_as_one_word(self) -> None:
+        """A bound's `become` hands `Wide.run` seven words, enough for its own
+        `become`; one on an object hands it the object's one, and it passes
+        its eight on in a cell. What it is given on an object needs no more
+        room either (MYLA-2527)."""
+        source = ("trait Runs {\n    fun run(self, n: int) -> int\n    fun step(self, n: int, c: Context) -> str\n}\n"
+                  "struct Context { a: int, b: str, c: [int], d: int, e: int }\n"
+                  "struct Wide { a: int, b: int, c: int, d: int, e: int, f: int, g: int }\n"
+                  "impl Wide {\n    fun sum(self, n: int) -> int { return self.a + self.g + n }\n}\n"
+                  "impl Runs for Wide {\n    fun run(self, n: int) -> int { become self.sum(n) }\n"
+                  "    fun step(self, n: int, c: Context) -> str {\n        if n == 0 { return c.b + f\"{c.a} {c.c.len()} {c.e}\" }\n"
+                  "        let o: any Runs = n\n        become o.step(n - 1, Context { a: c.a + 1, b: c.b + \"\", c: c.c, d: c.d, e: n })\n    }\n}\n"
+                  "impl Runs for int {\n    fun run(self, n: int) -> int { return n }\n"
+                  "    fun step(self, n: int, c: Context) -> str {\n        if n == 0 { return c.b }\n"
+                  "        let o: any Runs = Wide { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7 }\n        become o.step(n - 1, c)\n    }\n}\n"
+                  "fun last<T: Runs>(x: T, n: int) -> int {\n    if n == 0 { become x.run(1) }\n    become last(x, n - 1)\n}\n"
+                  "fun main() {\n    let w = Wide { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7 }\n    print(last(w, 3))\n"
+                  "    print(last(w as any Runs, 3))\n    let c = Context { a: 0, b: f\"b{1}\", c: [1, 2], d: 0, e: 0 }\n    print((w as any Runs).step(100000, c))\n}\n")
+        self.assertEqual(run_source_both_now(source), ("9\n9\nb150000 2 2\n", "", 0))
 
     @unittest.skipUnless(READS_X86, X86_REASON)
     def test_the_tables_of_format(self) -> None:

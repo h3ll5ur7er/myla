@@ -429,7 +429,8 @@ impl Checker {
     // `x as T`, the cast `e`, from the type `src` to `target`, one of which
     // holds an object.
     fun cast_object(var self, e: Expr, x: Expr, src: Type, target: Type) -> Result<Type, CheckErr> {
-        if type_eq(src, target) || self.has_traits(src, target)? { return Ok(target) }
+        if type_eq(src, target) { return Ok(target) }
+        if self.has_traits(src, target)? { return Ok(target) }
         let err = terr_at(e.line, e.col, e.sp, format("cannot cast from '{}' to '{}'", type_name(src), type_name(target)))
         if !holds_object(target) { return Err(with_notes(err, no_way_back(src))) }
         return Err(with_notes(err, self.object_help(ObjectMisfit { want: target, found: src, at: x })))

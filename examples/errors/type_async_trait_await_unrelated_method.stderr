@@ -1,0 +1,5 @@
+type error: 'await' needs a call that may suspend (an async function, an actor's method) or the name of an 'async let'
+  --> examples/errors/type_async_trait_await_unrelated_method.my:25:11
+   |
+25 |     print(await m.left())
+   |           ^^^^^^^^^^^^^^

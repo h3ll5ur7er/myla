@@ -1,0 +1,3 @@
+(trait "Source" [(async-fun "read" [(param "n" (tref "int" []))] (tref "int" []) nil [] [] "var self" false) (async-fun "open" [(param "path" (tref "str" []))] (tref "Self" []) nil [] [] nil false)] [] false)
+(fun "first" [(param "s" (tref "S" []))] (tref "int" []) (block [(vardecl "var" "r" nil (name "s")) (return (await (call (getfield (name "r") "read") [(int 4 nil false)])))]) [] [(tp "S" ["Source"])] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

@@ -1,0 +1,5 @@
+type error: an actor can't implement 'Store': its method 'name' isn't async, and a call into an actor is awaited
+  --> examples/errors/type_actor_trait_mixed_methods.my:14:1
+   |
+14 | impl Store for Memory {
+   | ^^^^^^^^^^^^^^^^^^^^^^^

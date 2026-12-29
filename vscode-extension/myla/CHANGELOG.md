@@ -4,6 +4,7 @@
 
 - **Preview** (MYLA-1265): *Myla: Open Preview* and *Open Preview to the Side* (the editor title's preview button) and a **Preview** code lens above each `#preview` function open a panel that shows the function's view, drawn by `myla preview file.my`, and forwards pointer, wheel and keys to it. A toolbar picks the preview, the theme (VS Code's by default), the scale and the size. A save checks, builds and swaps to the new process at its first frame; errors show over the dimmed picture with a link to their line. Settings `myla.preview.rebuildOnSave`, `myla.preview.defaultScale`, `myla.preview.theme` and `myla.preview.font`. Not in Restricted Mode.
 - The `myla` CLI is found as `build/myla.exe` (and `myla.exe` on PATH) on Windows, and a `myla.cliPath` with backslashes is a path.
+- The language server: a quick fix writes the methods an `impl` lacks, `async` where the trait's are; signature help shows the method of the receiver's type. `any` is coloured as a keyword only before a trait's name (MYLA-2499).
 
 - Snippets for `actor` (with its `impl`), `async fun`, `async let` and an async `#main` (MYLA-196).
 - The TextMate grammar is generated from the grammar description (MYLA-154): `defer` is a keyword, compound assignments (`+=`, `<<=`) are one operator, `..` a range.

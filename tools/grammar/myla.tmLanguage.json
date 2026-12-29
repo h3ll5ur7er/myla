@@ -345,6 +345,10 @@
           "match": "\\b({{words body key action}})(?=\\s*\\{|\\s+(?!in\\b)[_\\p{L}\\p{Nl}(\"0-9])"
         },
         {
+          "name": "keyword.other.object.myla",
+          "match": "\\b({{words any}})(?=\\s+[_\\p{L}\\p{Nl}])"
+        },
+        {
           "name": "keyword.other.myla",
           "match": "\\b({{other_words}})\\b"
         }

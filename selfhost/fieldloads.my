@@ -1,0 +1,283 @@
+// fieldloads.my: a list or string that a struct holds, loaded once before a
+// loop that reads its elements (MYLA-1401).
+//
+// `for i in 0..n { s += b.xs[i] }` loads the list `b.xs` from the struct every
+// turn: `load [%b + 8]`, the element's address, the element. Where nothing in
+// the loop writes that member, the load is the same each time, so it goes
+// before the loop. The struct is a variable, or one a parameter points at,
+// which nobody else changes meanwhile: a loop that calls anything keeps its
+// loads, and so does one that writes the member or hands on the struct's
+// address. (Other addresses, a list's elements', point elsewhere: a value
+// isn't part of another, and an argument read from the receiver is a copy,
+// MYLA-123.) A value read before a loop that runs no turn is there all the
+// same, and no program can tell.
+//
+// A loop is what `hoist.my` says: the blocks from one a jump goes back to up
+// to that jump, entered at the first from one block outside.
+
+from .ir import IrFunc, IrBlock, Inst, Term, Slot, Pos, successors, inst_uses, is_arithmetic, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
+from .checker import Type
+from .hoist import by_address, by_length, read_outside
+from .ir_util import written_by
+from .ssa import rename_uses, rename_term
+
+// `off` bytes into the struct `root`: the one in slot `root`, or, that less
+// the number of slots, the one the parameter there points at. -1: neither.
+#derive(Eq)
+struct Place { root: int32, off: int32 }
+
+// A member, or `size` bytes of a struct.
+struct Span { at: Place, size: int32 }
+
+// `f` with the lists its loops load from a struct loaded before them,
+// inner loops first, so that a load goes out of as many as it can.
+pub fun hoist_fields(f0: IrFunc) -> IrFunc {
+    if f0.frame { return f0 }
+    var f = f0
+    var pos: [int32] = []
+    var preds: [[int32]] = []
+    for b in f.blocks {
+        pos.push(-1)
+        preds.push([])
+    }
+    for k in 0..f.order.len() { pos[f.order[k]] = k }
+    var loops: [(int32, int32)] = []
+    for k in 0..f.order.len() {
+        for s in successors(f.blocks[f.order[k]].term) {
+            preds[s].push(f.order[k])
+            if pos[s] >= 0 && pos[s] <= k { loops.push((pos[s], k)) }
+        }
+    }
+    var places: [Place] = []
+    for (lo, hi) in by_length(loops) {
+        if calls(f, lo, hi) { continue }
+        let entry = entered_from(f, preds, pos, lo, hi)
+        if entry < 0 { continue }
+        if places.len() == 0 { places = places_of(f) }
+        let lists = kept_lists(f, places, lo, hi)
+        if lists.len() == 0 { continue }
+        let outlives = read_outside(f, lo, hi)
+        for l in lists {
+            f = loaded_before(f, places, outlives, lo, hi, entry, l)
+            // the address and the list `loaded_before` added
+            places.push(Place { root: l.root, off: 0 })
+            places.push(Place { root: -1, off: 0 })
+        }
+    }
+    return f
+}
+
+// Whether the loop at `lo`..`hi` has a call in it, or an intrinsic that isn't
+// arithmetic, which may write anywhere.
+#test(field_loop([]), 1, 1)[false]
+#test(field_loop([Inst.Call(-1, "f", [])]), 1, 1)[true]
+fun calls(f: IrFunc, lo: int32, hi: int32) -> bool {
+    for k in lo..hi + 1 {
+        for inst in f.blocks[f.order[k]].insts {
+            match inst {
+                Inst.Call(d, name, args) => { return true },
+                Inst.CallSret(name, r, args) => { return true },
+                Inst.CallInd(d, fv, args) => { return true },
+                Inst.CallIndSret(fv, r, args) => { return true },
+                Inst.CallTable(d, table, off, r, args) => { return true },
+                Inst.Rt(d, name, args) => { return true },
+                Inst.Intr(d, op, args) => { if !is_arithmetic(op) { return true } },
+                _ => {},
+            }
+        }
+    }
+    return false
+}
+
+// The one block outside the loop at `lo`..`hi` that jumps into it, to its
+// first block; -1 when there isn't one alone.
+#test(field_loop([]), [[], [0, 1], [1]], [0, 1, 2], 1, 1)[0]
+#test(field_loop([]), [[], [0, 1, 2], [1]], [0, 1, 2], 1, 1)[-1]
+fun entered_from(f: IrFunc, preds: [[int32]], pos: [int32], lo: int32, hi: int32) -> int32 {
+    var entry = -1
+    for k in lo..hi + 1 {
+        for p in preds[f.order[k]] {
+            if pos[p] >= lo && pos[p] <= hi { continue }
+            if k != lo || entry >= 0 { return -1 }
+            entry = p
+        }
+    }
+    return entry
+}
+
+// Where each temporary points into a struct.
+#test(field_loop([]))[[Place { root: 1, off: 0 }, Place { root: -1, off: 0 }, Place { root: -1, off: 0 }, Place { root: -1, off: 0 }, Place { root: -1, off: 0 }]]
+fun places_of(f: IrFunc) -> [Place] {
+    let none = Place { root: -1, off: 0 }
+    var out: [Place] = []
+    var written: [bool] = []
+    for t in f.temps {
+        out.push(none)
+        written.push(false)
+    }
+    for k in f.order {
+        for inst in f.blocks[k].insts {
+            match inst {
+                Inst.Addr(d, s) => { out[d] = Place { root: s, off: 0 } },
+                Inst.Load(d, s) => { if by_address(f.slots[s]) { out[d] = Place { root: f.slots.len() + s, off: 0 } } },
+                Inst.Offset(d, p, off) => { if out[p].root >= 0 { out[d] = Place { root: out[p].root, off: out[p].off + off } } },
+                _ => {},
+            }
+            let d = written_by(inst)
+            if d < 0 { continue }
+            if written[d] { out[d] = none }
+            written[d] = true
+        }
+    }
+    return out
+}
+
+// The members the loop at `lo`..`hi` loads a list or string from and doesn't
+// write.
+#test(field_loop([]), places_of(field_loop([])), 1, 1)[[Place { root: 1, off: 8 }]]
+#test(field_loop([Inst.StoreAt(0, 0, 4, 8)]), places_of(field_loop([])), 1, 1)[[Place { root: 1, off: 8 }]] // another member
+#test(field_loop([Inst.StoreAt(0, 8, 4, 8)]), places_of(field_loop([])), 1, 1)[[]]
+#test(field_loop([Inst.Copy(0, 2, 16)]), places_of(field_loop([])), 1, 1)[[]] // the whole struct
+#test(field_loop([Inst.Store(0, 4)]), places_of(field_loop([])), 1, 1)[[Place { root: 1, off: 8 }]] // another variable
+fun kept_lists(f: IrFunc, places: [Place], lo: int32, hi: int32) -> [Place] {
+    var out: [Place] = []
+    var written: [Span] = []
+    for k in lo..hi + 1 {
+        for inst in f.blocks[f.order[k]].insts {
+            match inst {
+                Inst.LoadAt(d, p, off, width) => {
+                    let at = Place { root: places[p].root, off: places[p].off + off }
+                    if at.root >= 0 && width == 8 && is_cell(f.temps[d]) && !has_place(out, at) { out.push(at) }
+                },
+                Inst.Offset(d, p, off) => {},
+                Inst.Retain(t, p) => {},
+                Inst.StoreAt(p, off, v, width) => {
+                    written.push(Span { at: Place { root: places[p].root, off: places[p].off + off }, size: width })
+                    // an address that goes into memory may come from there
+                    if places[v].root >= 0 { return [] }
+                },
+                Inst.Copy(d, src, size) => { written.push(Span { at: places[d], size: size }) },
+                Inst.Cow(d, t, h) => { written.push(Span { at: places[h], size: 8 }) },
+                Inst.Append(d, h, c, stride) => { written.push(Span { at: places[h], size: 8 }) },
+                // the variable itself, or the address of a parameter's
+                Inst.Store(s, v) => {
+                    written.push(whole(s))
+                    written.push(whole(f.slots.len() + s))
+                    if places[v].root >= 0 { return [] }
+                },
+                Inst.DropSlot(t, s) => { written.push(whole(s)) },
+                Inst.Init(s) => { written.push(whole(s)) },
+                Inst.Moved(s) => { written.push(whole(s)) },
+                _ => { for u in inst_uses(inst) { if places[u].root >= 0 { written.push(whole(places[u].root)) } } },
+            }
+        }
+    }
+    var kept: [Place] = []
+    for p in out {
+        var free = true
+        for w in written { if w.at.root == p.root && w.at.off < p.off + 8 && p.off < w.at.off + w.size { free = false } }
+        if free { kept.push(p) }
+    }
+    return kept
+}
+
+// More bytes than a struct has here.
+const WHOLE: int32 = 1000000000
+
+fun whole(root: int32) -> Span { return Span { at: Place { root: root, off: 0 }, size: WHOLE } }
+
+fun has_place(xs: [Place], p: Place) -> bool {
+    for x in xs { if x == p { return true } }
+    return false
+}
+
+// Whether a value of type `t` is one word, a list's or string's address.
+#test(Type.TStr)[true]
+#test(Type.TInt(64, true))[false]
+fun is_cell(t: Type) -> bool {
+    return match t {
+        Type.TList(e) => true
+        Type.TStr => true
+        _ => false
+    }
+}
+
+// `f` with the list at `l` loaded at the end of the block `entry`, and every
+// load of it in the loop at `lo`..`hi` that value.
+fun loaded_before(f0: IrFunc, places: [Place], outlives: [bool], lo: int32, hi: int32, entry: int32, l: Place) -> IrFunc {
+    var f = f0
+    var to: [int32] = []
+    for t in f.temps { to.push(-1) }
+    let address = f.temps.len()
+    let list = address + 1
+    var t = Type.TPtr
+    for k in lo..hi + 1 {
+        for inst in f.blocks[f.order[k]].insts {
+            if let Inst.LoadAt(d, p, off, width) = inst {
+                if places[p].root == l.root && places[p].off + off == l.off && width == 8 && is_cell(f.temps[d]) && !outlives[d] {
+                    to[d] = list
+                    t = f.temps[d]
+                }
+            }
+        }
+    }
+    if is_cell(t) {
+        f.temps.push(Type.TPtr)
+        f.temps.push(t)
+        for k in lo..hi + 1 {
+            let b = f.order[k]
+            var out: [Inst] = []
+            for inst in f.blocks[b].insts {
+                if let Inst.LoadAt(d, p, off, width) = inst { if to[d] >= 0 { continue } }
+                out.push(rename_uses(inst, to))
+            }
+            f.blocks[b].insts = out
+            f.blocks[b].term = rename_term(f.blocks[b].term, to)
+        }
+        // before a comparison, which stays next to the branch it feeds
+        var insts = f.blocks[entry].insts
+        var last: [Inst] = []
+        if insts.len() > 0 { if let Inst.Cmp(d, op, ct, x, y) = insts[^1] { last = [insts.pop()] } }
+        insts.push(if l.root < f.slots.len() { Inst.Addr(address, l.root) } else { Inst.Load(address, l.root - f.slots.len()) })
+        insts.push(Inst.LoadAt(list, address, l.off, 8))
+        for inst in last { insts.push(inst) }
+        f.blocks[entry].insts = insts
+    }
+    return f
+}
+
+// --- Tests ------------------------------------------------------------------
+
+// A loop that reads the list 8 bytes into the struct in slot $1, for `#test`
+// cases (MYLA-184): L0 enters L1, which takes the struct's address (%0),
+// loads the list (%1), the address of its element %4 (%2) and the element,
+// runs `extra` and goes round again while %3; L2 returns.
+fun field_loop(extra: [Inst]) -> IrFunc {
+    let int = Type.TInt(32, true)
+    let list = Type.TList(int)
+    let box = Type.TStruct("Box", [])
+    var body = [Inst.Addr(0, 1), Inst.LoadAt(1, 0, 8, 8), Inst.Elem(2, 1, 4, 4, false, true, Pos { line: 1, col: 1, file: 0 }), Inst.LoadAt(4, 2, 0, 4)]
+    for inst in extra { body.push(inst) }
+    body.push(Inst.Cmp(3, "<", int, 4, 4))
+    return ir_func_of([test_slot(box, 16), test_slot(box, 16)], [Type.TPtr, list, Type.TPtr, Type.TBool, int], [
+        IrBlock { insts: [Inst.Const(4, int, 0)], term: Term.Jmp(1) },
+        IrBlock { insts: body, term: Term.Br(3, 1, 2) },
+        IrBlock { insts: [], term: Term.Ret(-1) },
+    ])
+}
+
+// How many loads the loop of `field_loop(extra)` keeps, and its entry has.
+#test([])[(1, 1)]
+#test([Inst.StoreAt(0, 8, 4, 8)])[(2, 0)]
+#test([Inst.Call(-1, "f", [])])[(2, 0)]
+fun loads(extra: [Inst]) -> (int32, int32) {
+    let f = hoist_fields(field_loop(extra))
+    return (count_loads(f.blocks[1].insts), count_loads(f.blocks[0].insts))
+}
+
+#test([Inst.LoadAt(1, 0, 8, 8), Inst.Addr(0, 1)])[1]
+fun count_loads(insts: [Inst]) -> int32 {
+    var n = 0
+    for inst in insts { if let Inst.LoadAt(d, p, off, width) = inst { n += 1 } }
+    return n
+}

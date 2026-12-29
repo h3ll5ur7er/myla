@@ -607,6 +607,132 @@ class ScopeScenarios(LspRequestHelpers):
         items = self.at("textDocument/completion", uri, 2, len("    return T."))["items"]
         self.assertEqual(sorted(i["label"] for i in items), ["one", "zero"])
 
+    def test_a_trait_s_async_methods(self):
+        # MYLA-2488: hover, completion and signature help show `async`, as
+        # the trait declares it, whatever its impls are
+        text = ("trait Source {\n    async fun read(var self, n: int) -> int\n    async fun open(p: str) -> Self\n}\n"   # 0
+                "async fun first<S: Source>(s: S) -> int {\n"   # 4
+                "    var r = s\n"                               # 5
+                "    let t = await S.open(\"a\")\n"             # 6
+                "    return await r.read(4)\n"                  # 7
+                "}\n")
+        uri = self.open(text)
+        self.assertEqual(self.hover(uri, 7, 20), "async fun read(var self, n: int) -> int")
+        self.assertEqual(self.hover(uri, 6, 21), "async fun open(p: str) -> Self")
+        self.assertEqual(self.defn(uri, 7, 20), {"uri": uri, "range": rng(1, 14, 18)})
+        help = self.at("textDocument/signatureHelp", uri, 7, len("    return await r.read("))
+        self.assertEqual(help["signatures"][0]["label"], "async fun read(var self, n: int) -> int")
+        items = self.at("textDocument/completion", uri, 7, len("    return await r."))["items"]
+        self.assertEqual([(i["label"], i["detail"]) for i in items if i["label"] == "read"],
+                         [("read", "async fun read(var self, n: int) -> int")])
+
+    # Two sources, the impl of the one with a plain `fun` above the trait: what
+    # the receiver is decides what is shown (MYLA-2499)
+    ASYNC = ("import std.task as task\n\nstruct Memory { text: str }\n\n"            # 0 to 3
+             "impl Source for Memory {\n"                                             # 4
+             "    fun read(var self, n: int) -> str { return self.text[:n] }\n}\n\n"  # 5 to 7
+             "trait Source {\n    async fun read(var self, n: int) -> str\n}\n\n"     # 8 to 11
+             "async fun f<S: Source>(s: S, o: any Source, m: Memory) {\n"             # 12
+             "    var bound = s\n    var object = o\n    var own = m\n"               # 13 to 15
+             "    print(await bound.read(1))\n"                                       # 16
+             "    print(await object.read(2))\n"                                      # 17
+             "    print(own.read(3))\n"                                               # 18
+             "    become await f(s, o, m)\n}\n")                                      # 19
+
+    def test_async_follows_the_receiver(self):
+        uri = self.open(self.ASYNC)
+        lines = self.ASYNC.splitlines()
+        for row, want in ((16, "async fun"), (17, "async fun"), (18, "fun")):
+            with self.subTest(line=lines[row].strip()):
+                sig = want + " read(var self, n: int) -> str"
+                at = lines[row].index("read(")
+                self.assertEqual(self.hover(uri, row, at + 1), sig)
+                help = self.at("textDocument/signatureHelp", uri, row, at + len("read("))
+                self.assertEqual(help["signatures"][0]["label"], sig)
+        self.assertEqual(self.hover(uri, 19, lines[19].index("f(")),
+                         "async fun f<S: Source>(s: S, o: any Source, m: Memory)")
+        # and while the argument isn't written yet, so nothing parses
+        for row in (16, 17):
+            with self.subTest(unfinished=lines[row].strip()):
+                cut = lines[row][:lines[row].index("read(") + len("read(")]
+                self.client.send("textDocument/didChange", {
+                    "textDocument": {"uri": uri, "version": 2},
+                    "contentChanges": [{"text": "\n".join(lines[:row] + [cut] + lines[row + 1:]) + "\n"}]})
+                help = self.at("textDocument/signatureHelp", uri, row, len(cut))
+                self.assertEqual(help["signatures"][0]["label"], "async fun read(var self, n: int) -> str")
+
+    # -- implement the missing methods (MYLA-2499) ---------------------------
+
+    def fixes(self, uri, line, **context):
+        """The code actions at the start of `line`."""
+        return self.request("textDocument/codeAction", uri, range=rng(line, 0, 0),
+                            context={"diagnostics": [], **context})
+
+    def applied(self, uri, text, action):
+        """`text` with the action's one insertion made."""
+        (edit,) = action["edit"]["changes"][uri]
+        start = edit["range"]["start"]
+        self.assertEqual(start, edit["range"]["end"])
+        lines = text.split("\n")
+        line = lines[start["line"]]
+        lines[start["line"]] = line[:start["character"]] + edit["newText"] + line[start["character"]:]
+        return "\n".join(lines)
+
+    def test_implement_the_missing_methods(self):
+        self.assertEqual(self.capabilities["codeActionProvider"], {"codeActionKinds": ["quickfix"]})
+        text = ("trait Source<T> {\n    async fun read(var self, n: int) -> Option<T>\n    fun name(self) -> str\n"   # 0 to 2
+                "    async fun open(path: str) -> Self\n    async fun close(self)\n}\n"                              # 3 to 5
+                "struct Memory { text: str }\n"                                                                    # 6
+                "impl Source<str> for Memory {\n"                                                                  # 7
+                "    fun name(self) -> str { return \"memory\" }\n\n    // the rest\n}\n"                          # 8 to 11
+                "struct Empty {}\nimpl Source<int> for Empty {}\n")                                                # 12, 13
+        uri = self.open(text)
+        diags = self.client.diagnostics(1, full=True)[uri]
+        missing = [d for d in diags if "is missing method(s)" in d["message"]]
+        self.assertEqual(len(missing), 2, diags)
+        for line in (7, 9):
+            (action,) = self.fixes(uri, line, diagnostics=missing)
+            self.assertEqual((action["title"], action["kind"]), ("Implement the missing methods of 'Source'", "quickfix"))
+            self.assertEqual(action["diagnostics"], missing[:1])
+        text = self.applied(uri, text, action)
+        self.assertIn("    // the rest\n\n"
+                      "    async fun read(var self, n: int) -> Option<str> {\n        panic(\"not written yet\")\n    }\n\n"
+                      "    async fun open(path: str) -> Memory {\n        panic(\"not written yet\")\n    }\n\n"
+                      "    async fun close(self) {\n        panic(\"not written yet\")\n    }\n}\nstruct Empty", text)
+        # the impl without a body line, after the first edit
+        self.client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+                                                     "contentChanges": [{"text": text}]})
+        row = text.split("\n").index("impl Source<int> for Empty {}")
+        (action,) = self.fixes(uri, row)
+        text = self.applied(uri, text, action)
+        self.assertIn("impl Source<int> for Empty {\n    async fun read(var self, n: int) -> Option<int> {\n", text)
+        self.client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 3},
+                                                     "contentChanges": [{"text": text}]})
+        self.assertEqual(self.fixes(uri, row), [])                  # nothing is missing any more
+        path = self.write("written.my", text)
+        proc = subprocess.run([selfhost_tool("main"), "check", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_implement_the_missing_methods_of_an_imported_trait(self):
+        # a module's trait, by its name and by the module's; an actor; and
+        # where nothing is offered
+        self.write("store.my", "pub trait Store {\n    async fun load(self, key: str) -> Option<str>\n}\n")
+        text = ("import .store as store\nfrom .store import Store\n"
+                "actor Memory { rows: [str: str] }\nimpl Store for Memory {\n}\n"      # 2 to 4
+                "struct Nothing {}\nimpl store.Store for Nothing {\n}\n"               # 5 to 7
+                "impl Nothing {\n}\nimpl Lost for Nothing {\n}\n")                     # 8 to 11
+        uri = self.open(text)
+        for line in (3, 6):
+            with self.subTest(line=line):
+                (action,) = self.fixes(uri, line)
+                (edit,) = action["edit"]["changes"][uri]
+                self.assertEqual(edit["newText"],
+                                 "    async fun load(self, key: str) -> Option<str> {\n        panic(\"not written yet\")\n    }\n")
+        for line in (2, 5, 8, 10):
+            self.assertEqual(self.fixes(uri, line), [], text.split("\n")[line])
+        self.assertEqual(self.fixes(uri, 3, only=["refactor"]), [])
+        self.assertEqual(len(self.fixes(uri, 3, only=["quickfix"])), 1)
+
     def test_unicode_identifiers(self):
         # XID identifiers (MYLA-84); ranges in UTF-16 units, 😀 counting two
         uri = self.open('fun main() {\n    let größe = 1\n    let 日本 = größe\n    print(f"😀{日本}")\n}\n')
@@ -1021,11 +1147,14 @@ def _corpus() -> list[str]:
                   + glob.glob(os.path.join(_REPO, "lib", "std", "**", "*.my"), recursive=True))
 
 
-def _view_keyword_at(line: str, column: int, lexeme: str) -> bool:
-    """Whether `lexeme` at the 1-based `column` of `line` is a `view`'s soft
-    keyword where it stands as one (D419, D421, D422): `view name(`, a
-    member's `state name =`, `body {`, `key …`, and `action {`."""
+def _soft_keyword_at(line: str, column: int, lexeme: str) -> bool:
+    """Whether `lexeme` at the 1-based `column` of `line` is a soft keyword
+    where it stands as one: a `view`'s (D419, D421, D422), `view name(`, a
+    member's `state name =`, `body {`, `key …`, and `action {`; or a trait
+    object's, `any Name` (D898)."""
     import re
+    if lexeme == "any":
+        return re.match(r"[ \t]+[^\W\d]", line[column - 1 + len(lexeme):]) is not None
     if lexeme not in ("view", "state", "body", "key", "action"):
         return False
     before, after = line[:column - 1], line[column - 1 + len(lexeme):]
@@ -1212,8 +1341,8 @@ class TestResolutionCorpus(unittest.TestCase):
                 continue
             if lexeme in ("int", "float"):
                 continue    # the type names that are identifiers, never resolved, also a method's name (`r.float()`, `sc.int()`)
-            if _view_keyword_at(source_lines[line - 1], column, lexeme):
-                continue    # a view's soft keyword where it stands as one (D419, D421, D422)
+            if _soft_keyword_at(source_lines[line - 1], column, lexeme):
+                continue    # a soft keyword where it stands as one (D419, D421, D422, D898)
             if member:
                 continue    # a member, or an attribute's name
             if not source_lines[line - 1][column - 1:].startswith(lexeme):
@@ -1435,6 +1564,19 @@ class SemanticTokenScenarios:
         got = self.kinds(self.semantic(text + "fun broken( {\n", "broken.my"))
         self.assertEqual([k for (t, k, m) in got if t == "any"][0], "keyword")
 
+    def test_async_words(self) -> None:
+        # MYLA-2499: `async` in a trait and an impl, `become await`, also in a
+        # document that doesn't parse
+        text = ("trait Clock {\n    async fun now(self) -> int\n}\n"
+                "struct Fake {}\nimpl Clock for Fake {\n    async fun now(self) -> int { return 1 }\n}\n"
+                "async fun run<C: Clock>(c: C, o: any Clock) -> int {\n    let n = await c.now() + await o.now()\n"
+                "    become await run(c, o)\n}\n")
+        for name, src in (("good.my", text), ("broken.my", text + "fun broken( {\n")):
+            with self.subTest(file=name):
+                got = self.kinds(self.semantic(src, name))
+                self.assertEqual({k for (t, k, m) in got if t in ("async", "await", "become", "any", "trait")}, {"keyword"})
+                self.assertEqual([t for (t, k, m) in got].count("async"), 3)
+
     def test_classification_by_resolution(self) -> None:
         # MYLA-1262: what the neighbour rules got wrong: a function value, a
         # constant named like a type, a `var`, a type parameter, a module
@@ -1490,7 +1632,7 @@ class SemanticTokenScenarios:
                     self.assertFalse(any(covered[line][start:start + length]), f"overlap at {line}:{start}")
                     covered[line][start:start + length] = b"\x01" * length
                     last = (line, start + length - 1)
-                    if typ == "keyword" and not _view_keyword_at(lines[line], start + 1, tok):
+                    if typ == "keyword" and not _soft_keyword_at(lines[line], start + 1, tok):
                         self.assertIn(tok, keywords | {"_"})
                     elif typ == "number":
                         self.assertRegex(tok, r"^[0-9]")

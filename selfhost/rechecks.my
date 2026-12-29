@@ -1,0 +1,293 @@
+// rechecks.my: an element's bounds check left out where the same one was made
+// before (MYLA-1401).
+//
+// `let t = xs[i]; xs[i] = xs[j]; xs[j] = t` checks both indexes twice, `if
+// xs[i] > m { m = xs[i] }` the one. The second check can't fail: a list is a
+// value, so as long as it is the same one and the index has the same value,
+// the first check has told. So that `elem` becomes `unchecked`, and the first
+// one traps as it did, at its own position.
+//
+// What is the same is found by numbers (`Facts`): two temporaries with one
+// number hold the same integer or address, or a list of the same length at
+// least. A `load` of a variable or a member gives the number of what was last
+// known to be there. A copy-on-write check gives its list the number of the
+// one it copied; `append` only lengthens, `pop` alone ends what the checks
+// told. A call can't: what it may change is what is at an address, which is
+// loaded again, never the list a temporary holds.
+//
+// The facts hold along a path: a block that one block alone jumps to begins
+// with those of that one, any other with none.
+
+from .ir import IrFunc, IrBlock, Inst, Term, Pos, Slot, successors, is_arithmetic, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
+from .checker import Type
+from .ir_util import loop_depths, reachable_blocks, written_by
+
+// What is known to be at an address, `off` bytes from the one numbered
+// `base`: the value numbered `n`.
+struct Held { base: int64, off: int64, n: int64 }
+
+// An index known to be in a list's bounds, both by number.
+struct Tested { list: int64, index: int64 }
+
+// `own`: the variables whose address nothing takes, which only a `store`
+// writes; `mem`: what else was read from memory; `elems`: the address of the
+// element at an index (`off`) of a list (`base`).
+struct Facts { own: [Held], mem: [Held], elems: [Held], tested: [Tested] }
+
+// So many facts of a kind are looked through at most: past them the older
+// half is forgotten.
+const MAX_FACTS: int32 = 64
+
+// The numbers: a constant 0 or more is -1 less it, the address of slot s
+// `ADDRESSES` plus it, anything else counts up from 1.
+const ADDRESSES: int64 = 1099511627776
+
+// `base[t]` and `off[t]`: the number of temporary `t`, or of the address it
+// is so many bytes from. `once[t]`: `t` is written once, so its number holds
+// wherever it is read; another's is a new one at each read.
+struct Walk { f: IrFunc, base: [int64], off: [int64], once: [bool], addressed: [bool], next: int64 }
+
+// `f` with the checks that an earlier one makes certain left out, where a
+// loop has more than one (elsewhere they are too few to look for), but not in
+// an asynchronous function, whose variables others can reach in its frame.
+pub fun drop_rechecks(f: IrFunc) -> IrFunc {
+    if f.frame { return f }
+    let reach = reachable_blocks(f)
+    if !has_two_checks(f, loop_depths(f, reach)) { return f }
+    var preds: [int32] = []
+    for b in f.blocks { preds.push(0) }
+    for b in 0..f.blocks.len() {
+        if reach[b] { for s in successors(f.blocks[b].term) { preds[s] += 1 } }
+    }
+    var w = Walk { f: f, base: [], off: [], once: [], addressed: [], next: 1 }
+    for t in f.temps {
+        w.once.push(true)
+        w.base.push(0)
+        w.off.push(0)
+    }
+    for s in f.slots { w.addressed.push(false) }
+    var written: [bool] = []
+    for t in f.temps { written.push(false) }
+    for b in f.blocks {
+        for inst in b.insts {
+            if let Inst.Addr(d, s) = inst { w.addressed[s] = true }
+            let d = written_by(inst)
+            if d < 0 { continue }
+            if written[d] { w.once[d] = false }
+            written[d] = true
+        }
+    }
+    for b in f.order {
+        if !reach[b] || (preds[b] == 1 && b != f.order[0]) { continue }
+        // the blocks reached from `b` one way only
+        var work = [(b, Facts { own: [], mem: [], elems: [], tested: [] })]
+        while work.len() > 0 {
+            let (at, facts) = work.pop()
+            let after = w.block(at, facts)
+            for s in successors(w.f.blocks[at].term) {
+                if preds[s] == 1 && s != f.order[0] { work.push((s, after)) }
+            }
+        }
+    }
+    return w.f
+}
+
+// Whether the loops of `f` check more than one element's index.
+#test(two_reads([]), [1])[true]
+#test(two_reads([]), [0])[false]
+fun has_two_checks(f: IrFunc, depth: [int32]) -> bool {
+    var n = 0
+    for b in 0..depth.len() {
+        if depth[b] == 0 { continue }
+        for inst in f.blocks[b].insts {
+            match inst {
+                Inst.Elem(d, c, i, stride, is_str, checked, pos) => { if checked { n += 1 } },
+                _ => {},
+            }
+        }
+        if n > 1 { return true }
+    }
+    return false
+}
+
+impl Walk {
+    fun fresh(var self) -> int64 {
+        self.next += 1
+        return self.next
+    }
+
+    // The number of what `t` holds, where it isn't an address into something.
+    fun number(var self, t: int32) -> int64 {
+        if !self.once[t] { return self.fresh() }
+        if self.base[t] == 0 { self.base[t] = self.fresh() }
+        return if self.off[t] == 0 { self.base[t] } else { self.fresh() }
+    }
+
+    // `t` holds what is numbered `n`.
+    fun is(var self, t: int32, n: int64) {
+        self.base[t] = n
+        self.off[t] = 0
+    }
+
+    // The instructions of block `b` from `facts` on, its certain checks left
+    // out; what is known after them.
+    fun block(var self, b: int32, facts: Facts) -> Facts {
+        var k = facts
+        for j in 0..self.f.blocks[b].insts.len() {
+            match self.f.blocks[b].insts[j] {
+                Inst.Const(d, t, v) => { self.is(d, if v >= 0 && v < ADDRESSES { -1 - v } else { self.fresh() }) },
+                Inst.Addr(d, s) => { self.is(d, ADDRESSES + s as int64) },
+                Inst.Offset(d, p, off) => {
+                    let n = self.address(p)
+                    self.base[d] = n
+                    self.off[d] = self.off[p] + off as int64
+                },
+                Inst.Load(d, s) => {
+                    let at = ADDRESSES + s as int64
+                    let known = if self.addressed[s] { held(k.mem, at, 0) } else { held(k.own, at, 0) }
+                    if known != 0 { self.is(d, known) }
+                    else {
+                        let n = self.fresh()
+                        self.is(d, n)
+                        if self.addressed[s] { k.mem.push(Held { base: at, off: 0, n: n }) } else { k.own.push(Held { base: at, off: 0, n: n }) }
+                    }
+                },
+                Inst.Store(s, v) => {
+                    let at = ADDRESSES + s as int64
+                    let n = self.number(v)
+                    if self.addressed[s] { k.mem = [Held { base: at, off: 0, n: n }] } else { k.own = put(k.own, at, 0, n) }
+                },
+                Inst.LoadAt(d, p, off, width) => {
+                    let base = self.address(p)
+                    let at = self.off[p] + off as int64
+                    let known = if width == 8 { held(k.mem, base, at) } else { 0 }
+                    if known != 0 { self.is(d, known) }
+                    else {
+                        let n = self.fresh()
+                        self.is(d, n)
+                        if width == 8 { k.mem.push(Held { base: base, off: at, n: n }) }
+                    }
+                },
+                // the same list, or a copy of it in its place
+                Inst.Cow(d, t, h) => {
+                    let base = self.address(h)
+                    let known = held(k.mem, base, self.off[h])
+                    let n = if known != 0 { known } else { self.fresh() }
+                    self.is(d, n)
+                    if known == 0 { k.mem.push(Held { base: base, off: self.off[h], n: n }) }
+                },
+                Inst.Append(d, h, c, stride) => {
+                    let base = self.address(h)
+                    k.mem = [Held { base: base, off: self.off[h], n: self.number(c) }]
+                    self.is(d, self.fresh())
+                },
+                Inst.Elem(d, c, i, stride, is_str, checked, pos) => {
+                    let list = self.number(c)
+                    let index = self.number(i)
+                    if checked {
+                        if is_tested(k.tested, list, index) { self.f.blocks[b].insts[j] = Inst.Elem(d, c, i, stride, is_str, false, pos) }
+                        else { k.tested.push(Tested { list: list, index: index }) }
+                    }
+                    let known = held(k.elems, list, index)
+                    if known != 0 { self.is(d, known) }
+                    else {
+                        self.is(d, self.fresh())
+                        k.elems.push(Held { base: list, off: index, n: self.base[d] })
+                    }
+                },
+                Inst.Pop(d, c, stride, pos) => {
+                    k.mem = []
+                    k.tested = []
+                    self.is(d, self.fresh())
+                },
+                // what computes, tells and counts, but writes nothing
+                Inst.Bin(d, op, lt, rt, x, y, pos) => {},
+                Inst.Cmp(d, op, t, x, y) => {},
+                Inst.Un(d, op, t, x) => {},
+                Inst.Cast(d, from_t, to_t, x) => {},
+                                Inst.Str(d, text) => {},
+                Inst.Check(v, kind, pos) => {},
+                Inst.Load8(d, p) => {},
+                Inst.Loc(pos) => {},
+                Inst.Bind(name, s) => {},
+                Inst.Scope(open) => {},
+                Inst.RetainVal(t, v) => {},
+                Inst.Retain(t, p) => {},
+                Inst.Intr(d, op, args) => { if !is_arithmetic(op) { k.mem = [] } },
+                _ => { k.mem = [] },
+            }
+        }
+        return Facts { own: recent(k.own), mem: recent(k.mem), elems: recent(k.elems), tested: recent(k.tested) }
+    }
+
+    // The number of the address `p` is counted from (`off[p]` bytes).
+    fun address(var self, p: int32) -> int64 {
+        if !self.once[p] {
+            self.off[p] = 0
+            return self.fresh()
+        }
+        if self.base[p] == 0 { self.base[p] = self.fresh() }
+        return self.base[p]
+    }
+}
+
+fun recent<T>(xs: [T]) -> [T] { return if xs.len() <= MAX_FACTS { xs } else { xs[xs.len() - MAX_FACTS / 2:] } }
+
+// The number of what `xs` says is at an address, 0 when it says nothing.
+#test([Held { base: 5, off: 8, n: 3 }], 5, 8)[3]
+#test([Held { base: 5, off: 8, n: 3 }], 5, 0)[0]
+fun held(xs: [Held], base: int64, off: int64) -> int64 {
+    for h in xs { if h.base == base && h.off == off { return h.n } }
+    return 0
+}
+
+fun put(xs: [Held], base: int64, off: int64, n: int64) -> [Held] {
+    var out = xs
+    for i in 0..out.len() {
+        if out[i].base == base && out[i].off == off {
+            out[i].n = n
+            return out
+        }
+    }
+    out.push(Held { base: base, off: off, n: n })
+    return out
+}
+
+#test([Tested { list: 1, index: 2 }], 1, 2)[true]
+#test([Tested { list: 1, index: 2 }], 2, 1)[false]
+fun is_tested(xs: [Tested], list: int64, index: int64) -> bool {
+    for t in xs { if t.list == list && t.index == index { return true } }
+    return false
+}
+
+// --- Tests ------------------------------------------------------------------
+
+// `xs[i]`, `between`, `xs[i]` in a loop for `#test` cases (MYLA-184): $0 is the list
+// `xs`, $1 `i`; %0 to %3 are the first element's list, index, address and
+// value, %4 to %7 the second's.
+fun two_reads(between: [Inst]) -> IrFunc {
+    let int = Type.TInt(32, true)
+    let list = Type.TList(int)
+    let here = Pos { line: 1, col: 1, file: 0 }
+    var insts = [Inst.Load(0, 0), Inst.Load(1, 1), Inst.Elem(2, 0, 1, 4, false, true, here), Inst.LoadAt(3, 2, 0, 4)]
+    for inst in between { insts.push(inst) }
+    for inst in [Inst.Load(4, 0), Inst.Load(5, 1), Inst.Elem(6, 4, 5, 4, false, true, here), Inst.LoadAt(7, 6, 0, 4)] { insts.push(inst) }
+    return ir_func_of([test_slot(list, 8), test_slot(int, 8)], [list, int, Type.TPtr, int, list, int, Type.TPtr, int, Type.TPtr, list], [IrBlock { insts: insts, term: Term.Jmp(0) }])
+}
+
+// Whether the second read of `two_reads(between)` keeps its check.
+#test([])[false]
+#test([Inst.Store(1, 3)])[true] // another index
+#test([Inst.Store(0, 9)])[true] // another list
+#test([Inst.Call(-1, "f", [])])[false] // it can't reach the variables
+#test([Inst.Addr(8, 0), Inst.Call(-1, "f", [8])])[true] // this one can
+#test([Inst.Addr(8, 0), Inst.Cow(9, Type.TList(Type.TInt(32, true)), 8), Inst.StoreAt(2, 0, 3, 4)])[true] // (what the store writes isn't followed)
+#test([Inst.Addr(8, 0), Inst.Cow(9, Type.TList(Type.TInt(32, true)), 8)])[false] // as long as the one it copies
+#test([Inst.Pop(8, 0, 4, Pos { line: 1, col: 1, file: 0 })])[true]
+fun rechecked(between: [Inst]) -> bool {
+    let insts = drop_rechecks(two_reads(between)).blocks[0].insts
+    return match insts[insts.len() - 2] {
+        Inst.Elem(d, c, i, stride, is_str, checked, pos) => checked
+        _ => false
+    }
+}

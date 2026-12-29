@@ -1,0 +1,5 @@
+type error: method 'save' in impl of trait 'Store' for 'Cache' has receiver 'var self' but the trait declares 'self'
+  --> examples/errors/type_struct_changes_where_trait_reads.my:19:5
+   |
+19 |     fun save(var self, key: str) { self.keys.push(key) }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

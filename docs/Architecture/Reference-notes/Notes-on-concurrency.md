@@ -15,7 +15,7 @@ From [[Language/Concurrency]].
 
 **Async functions and `await`**
 
-- `#test` on an async function runs the case as the entry task of a program of its own (D162, [[Language/Attributes-and-testing#async-cases]]); `become` can't stand in an async function, and a trait's methods can't be async.
+- `#test` on an async function runs the case as the entry task of a program of its own (D162, [[Language/Attributes-and-testing#async-cases]]). `become` stands in an async function as `become await` (D946), and a trait's methods may be async (D941).
 
 **Child tasks: `async let`**
 
@@ -73,7 +73,7 @@ From [[Language/Concurrency]].
 **Order of tasks**
 
 - Which ready task runs next isn't part of the language: a program whose result depends on it is wrong, and on several workers the order is whatever the timing makes it. What the runners do (D110, [[MYLA-231]]):
-- An `async let` queues its child and the parent goes on; awaiting a child that has ended gives its result at once, and so does an awaited async function, method or function value that ends without suspending. An awaited actor call and `await task.yield()` give the other tasks a turn afterwards: the task goes behind every task ready then ([[MYLA-228]]).
+- An `async let` queues its child and the parent goes on; awaiting a child that has ended gives its result at once, and so does an awaited async function, method or function value that ends without suspending, and a plain method awaited because its trait's is async (D942, [[MYLA-2488]]), an actor's own through `self` too ([[MYLA-2489]]). An awaited actor call and `await task.yield()` give the other tasks a turn afterwards: the task goes behind every task ready then ([[MYLA-228]]).
 - A task asleep (`await task.sleep(ms)`, D124) goes on once its time has come, queued like a task that became ready then; sleepers whose time comes at once go on earliest first. Natively an idle worker waits in the platform's poll until the nearest deadline (the others park as before), so a program that never sleeps pays nothing; while every worker is busy, each looks at the poll once a millisecond has passed, so a socket or a pipe that became ready waits about that long, or until a worker's frame suspends ([[MYLA-755]]); a busy worker looks at the clock for the timers about every 250 µs, and at the timers themselves (under their lock) only when one is due or a timer was added or cancelled meanwhile ([[MYLA-296]]); the interpreter waits for the earliest sleeper when no task is ready, on the real clock or, with `MYLA_TIME=virtual`, on one that jumps there.
 - `MYLA_SCHED` changes the order, in the interpreter and in native code alike: `fifo` runs the oldest ready task first (breadth first, the order before D110), `seed:N` queues each ready task at the newest or the oldest end as a generator seeded with N decides, a turn still going behind the others. On one worker each order is reproducible and the same in both runners; the stress tests run every program in a few of them ([[Development/Concurrency-stress-tests]]).
 

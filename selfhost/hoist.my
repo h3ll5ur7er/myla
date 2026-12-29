@@ -164,7 +164,7 @@ fun hoist_round(f0: IrFunc) -> (IrFunc, bool) {
 
 // The loops `lps` (first, last position), shortest first.
 #test([(0, 5), (2, 3), (1, 4)])[[(2, 3), (1, 4), (0, 5)]]
-fun by_length(lps: [(int32, int32)]) -> [(int32, int32)] {
+pub fun by_length(lps: [(int32, int32)]) -> [(int32, int32)] {
     var out = lps
     var i = 1
     while i < out.len() {
@@ -417,10 +417,12 @@ fun move_cows(f0: IrFunc, slot_of: [int32], lo: int32, hi: int32, s: int32, entr
     f.temps.push(addr_t)
     let c = f.temps.len()
     f.temps.push(list_t)
-    // each `cow` in the loop goes, what reads its result reading the new one
+    // each `cow` in the loop goes, what reads its result reading the new one,
+    // and so does what loads the list otherwise: it is that list (MYLA-1401)
     var cow_t = list_t
     var to: [int32] = []
     for t in f.temps { to.push(-1) }
+    let outlives = read_outside(f, lo, hi)
     k = lo
     while k <= hi {
         let bi = f.order[k]
@@ -432,6 +434,18 @@ fun move_cows(f0: IrFunc, slot_of: [int32], lo: int32, hi: int32, s: int32, entr
                     if slot_of[h] == s {
                         to[d] = c
                         cow_t = t
+                        gone = true
+                    }
+                },
+                Inst.Load(d, sl) => {
+                    if sl == s && !outlives[d] {
+                        to[d] = c
+                        gone = true
+                    }
+                },
+                Inst.LoadAt(d, p, off, width) => {
+                    if holds_place(slot_of, p, off, s) && !outlives[d] {
+                        to[d] = c
                         gone = true
                     }
                 },
@@ -480,6 +494,35 @@ fun move_cows(f0: IrFunc, slot_of: [int32], lo: int32, hi: int32, s: int32, entr
     }
     f.blocks[entry].insts = out
     return f
+}
+
+// Which temporaries a block outside the loop at `lo`..`hi` reads.
+#test(loop_fixture([]), 1, 1)[[false, false, false, false, false]]
+#test(loop_fixture([]), 0, 0)[[true, true, true, true, true]]
+pub fun read_outside(f: IrFunc, lo: int32, hi: int32) -> [bool] {
+    var out: [bool] = []
+    for t in f.temps { out.push(false) }
+    for k in 0..f.order.len() {
+        if k >= lo && k <= hi { continue }
+        for inst in f.blocks[f.order[k]].insts {
+            for u in inst_uses(inst) { out[u] = true }
+        }
+        for u in term_uses(f.blocks[f.order[k]].term) { out[u] = true }
+    }
+    return out
+}
+
+// Whether the bytes `off` from where the temporary `p` points are the place
+// `s`: a slot, or one `through` a parameter.
+#test([2, -1], 0, 0, 2)[true]
+#test([2, -1], 0, 8, 2)[false]
+#test([-1, -2], 1, 8, -10)[true] // 8 bytes into the struct %1 points at
+#test([-1, -2], 0, 8, -10)[false]
+fun holds_place(slot_of: [int32], p: int32, off: int32, s: int32) -> bool {
+    if p >= slot_of.len() || slot_of[p] == -1 { return false }
+    if s >= 0 { return slot_of[p] == s && off == 0 }
+    if slot_of[p] >= 0 { return false }
+    return place_of(slot_of[p]).0 == place_of(s).0 && place_of(slot_of[p]).1 + off == place_of(s).1
 }
 
 // Whether `inst` reads or writes the slot `s`, or calls something (which

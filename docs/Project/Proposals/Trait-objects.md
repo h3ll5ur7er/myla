@@ -497,7 +497,7 @@ Step 8 ([[MYLA-2448]]), 28 December 2026 at `6668566b`. **No code of lib/ui chan
 
 **`TreeRows` three ways.** The program draws a tree of 10,000 or 100,000 roots, three of them expanded, in a window of 800 by 600 pixels. Instructions are callgrind's, times the median of 15 runs on a loaded machine (a single notch over 100,000 roots took up to 1.7 times the median).
 
-| | Function fields (kept) | A trait and an object | Lists, and two functions |
+| | Function fields (kept then) | A trait and an object | Lists, and two functions |
 | --- | --: | --: | --: |
 | Lines, against today | | +16 | -13 |
 | 10,000: start and two frames, million instructions | 37.11 | 37.06 | 37.09 |
@@ -510,7 +510,7 @@ Step 8 ([[MYLA-2448]]), 28 December 2026 at `6668566b`. **No code of lib/ui chan
 
 - **The object isn't faster in a way that shows.** A frame builds some fifteen rows. Of all instructions at 100,000 roots, 86 % go into listing the nodes shown (`tree`'s `flatten`), which is the same in all three.
 - **It is longer** because each method is written twice, in the trait and in the impl, and the values the closures captured become a struct's fields. A closure needs neither. An object is shorter only when a trait has several implementations, or when the struct and its impl exist anyway. Here there is one.
-- **The third column needs no object.** Keys, depths and parents are lists whose type doesn't depend on the tree's `T`; only two of the six functions do. That is the shorter form, proposed as [[MYLA-2482]].
+- **The third column needs no object.** Keys, depths and parents are lists whose type doesn't depend on the tree's `T`; only two of the six functions do. That is the shorter form, built since with [[MYLA-2482]].
 
 **Where else functions in a struct, or an enum, stand in for an object:**
 
@@ -520,8 +520,8 @@ Step 8 ([[MYLA-2448]]), 28 December 2026 at `6668566b`. **No code of lib/ui chan
 | `Styles` in [[lib/ui/controls.my]] | 9 functions | each is set by itself (`.toggle_style(f)`) and has one job | no |
 | `DropSpec`, `TargetInfo` in [[lib/ui/dnd.my]] | 3 and 2 functions | the program hands them over as closures | no |
 | `Asks`, `BoardAsks` in `examples/genbeya_lite` | 4 functions each, a literal of one or two lines at each use | each literal would become a struct and an impl | no |
-| `Clock` in [[examples/ui_timer.my]] | 2 functions | both are async | after [[MYLA-2449]] |
-| `Socket` and `Conn` in [[lib/ui/automation.my]] | 89 lines: two enums whose methods `match` on TCP or Unix, with the same body in both arms | the natural use, but `accept`, `read` and `say` are async | after [[MYLA-2449]]: [[MYLA-2483]] |
+| `Clock` in [[examples/ui_timer.my]] | 2 functions | both are async | built with [[MYLA-2498]] |
+| `Socket` and `Conn` in [[lib/ui/automation.my]] | 89 lines: two enums whose methods `match` on TCP or Unix, with the same body in both arms | the natural use, but `accept`, `read` and `say` are async | built with [[MYLA-2483]]: 1,062 lines to 991 |
 
 ## 7. With other features
 

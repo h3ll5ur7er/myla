@@ -199,7 +199,7 @@ Where the end can't be reached, write `unreachable()`.
 
 ## defer
 
-`defer { … }` runs its block when the surrounding block is left, however that happens: at its end, by `return`, `?`, `break` or `continue`. Use it to clean up.
+`defer { … }` runs its block when the surrounding block is left, however that happens: at its end, by `return`, `?`, `break` or `continue`, or by a `become`, before its call starts. Use it to clean up.
 
 ```myla
 fun work(ok: bool) -> str {
@@ -246,10 +246,72 @@ fun main() {
 // 100000
 ```
 
-- It calls a function, a method or a function parameter whose result type is the function's own. A built-in function, a variant or a lambda in a local variable won't do, and no `?` may follow.
+- It calls a function, a method or a function value whose result type is the function's own. A built-in function or a variant won't do, and no `?` may follow.
+- What it calls and what it passes may be made in the function that ends: a lambda, a struct, a list.
 - A method with `var self` can only be called on `self`.
-- Past six arguments (a struct counts one for each field), the call may not need more of them than the function itself received.
-- It doesn't work in a lambda.
+- A function or method called by its name takes six arguments (a struct counts one for each field), and more only when the function that ends received as many. In a generic function that depends on the type: `myla check` accepts the `become`, and `myla build` refuses it for a type with too many fields. A function value and an object's method take any number, and so does every call from a lambda.
+- In a lambda, the lambda's result type must be known: pass the lambda where a function type is expected, or write the type of its variable.
+- It doesn't work in a `defer` block.
+
+In an async function, write `become await f(args)`. It works for every awaited call and has no limit on arguments: [[Language/Concurrency#become-await]].
+
+It works on a trait object too ([[Language/Methods-and-traits#trait-objects]]), also on one the function has just made. So each state of a machine can be a type of its own that picks the next:
+
+```myla
+trait State {
+    fun step(self, n: int) -> str
+}
+
+struct Red { rounds: int }
+struct Green { rounds: int }
+
+impl State for Red {
+    fun step(self, n: int) -> str {
+        if n == 0 { return f"red after {self.rounds} rounds" }
+        let next: any State = Green { rounds: self.rounds }
+        become next.step(n - 1)
+    }
+}
+
+impl State for Green {
+    fun step(self, n: int) -> str {
+        if n == 0 { return "green" }
+        let next: any State = Red { rounds: self.rounds + 1 }
+        become next.step(n - 1)
+    }
+}
+
+fun main() {
+    print(Red { rounds: 0 }.step(100000))
+}
+// output:
+// red after 50000 rounds
+```
+
+A function with more than one recursive call can say what comes next with a function value. Each `become` below leaves one step and takes the rest along, so a tree of any depth is walked:
+
+```myla
+enum Tree { Leaf(int), Node(Tree, Tree) }
+
+fun sum(t: Tree, next: (int) -> int) -> int {
+    match t {
+        Leaf(n) => { become next(n) }
+        Node(l, r) => {
+            become sum(l, (a) => {
+                become sum(r, (b) => { become next(a + b) })
+            })
+        }
+    }
+}
+
+fun main() {
+    var tree = Tree.Leaf(1)
+    for i in 0..20000 { tree = Tree.Node(tree, Tree.Leaf(1)) }
+    print(sum(tree, (total) => total))
+}
+// output:
+// 20001
+```
 
 Without `become`, a recursion that is too deep ends with `stack overflow`.
 

@@ -6,16 +6,45 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D941, …; D934 is open, to be settled with MYLA-2449; D926, D927, D930 to D933, D935 and D936 were accepted by the owner on 2026-12-28; D937 to D939 were not used; D880, D887, D898, D906, D907 and D909 were answered by the owner on 2026-12-28; D879, D883, D884, D888 to D890, D893 to D896 (methods on built-in types), D897, D899 to D905 and D908 (trait objects) were accepted by the owner on 2026-12-28; D879 to D896 and D910 to D925 are set aside for the round's lanes; D864, D867 to D869 and D873 to D875 were accepted by the owner on 2026-12-27, and D863 declined; D865 to D878 are set aside for the round's lanes; D830 and D831 were accepted by the owner on 2026-12-27; D837, D838, D844, D845, D851 to D853, D856 and D857 were accepted by the owner on 2026-12-27; D823 to D862 are set aside for the round's lanes; D811 to D813 and D815 to D818 were accepted by the owner on 2026-12-27, D814 and D819 to D822 are unused; D758 was confirmed by the run of pull request 107 and is accepted; D734, D735, D740 to D742, D752 to D754 and D759 were accepted by the owner on 2026-12-25; D746 to D749 (checks out of loops, lane H1), D755, D760, D769, D770, D775 to D791 and D796 to D810 on 2026-12-26 (D781 in place of the proposals D767 and D768; D771 is dropped); D707 was accepted with them, after the run of pull request 107; D686, D690, D691, D700 to D702, D708, D709, D714 to D717, D723 to D725, D728 and D729 were accepted by the owner on 2026-12-25 (D701 until D790's primitive takes its place); set aside for the lanes started on 2026-12-25: D734 to D739 (G1), D740 to D745 (G2), D746 to D751 (H1), D752 to D757 (H3), D758 to D762 (H4); set aside for the lanes of 2026-12-24's follow-up round: D728 to D733 (F2), D686 to D688 (B1), D690 to D699 (F1), D700 to D706 (F3), D707 to D713 (F4), D714 to D722 (F5), D723 to D727 (F6), D689 isn't used; D660 (a fast path on raw memory beside a plain loop: lane W1; 2026-12-24) was accepted by the owner on 2026-12-24, D661 to D665 aren't used, D666 (x86-64 may swap a float sum's or product's operands: lane X1; 2026-12-24) was accepted by the owner on 2026-12-24, D667 to D675 aren't used, D676 to D678 (aarch64's registers: lane X2; 2026-12-24) were accepted by the owner on 2026-12-24, D679 to D685 aren't used; D640 to D644, D646 and D647 (hardware acceleration: the design round's P1 to P8; 2026-12-24) were accepted by the owner on 2026-12-24, D646 as a postponement in the owner's wording, D645 on the same day after a question; D625 to D627, D630 and D631 (internal modules, std's folders: lane S1; 2026-12-24) were accepted by the owner on 2026-12-24, D625 with a list of public modules as the other form, D628 and D629 on the same day after questions (nn stays a library beside std), D632 to D635 (the list of public modules; 2026-12-24) were accepted by the owner on 2026-12-24, D636 to D639 (`except`, [[MYLA-2041]]; 2026-12-24) were accepted by the owner on 2026-12-24, D648 to D653 (CI's time; 2026-12-24) were accepted by the owner on 2026-12-24, D654 to D659 aren't used; D613 to D624 (lib/ui's follow-ups; 2026-12-23) were accepted by the owner on 2026-12-23, D606 to D612 aren't used; D599 to D605 (std.window on Wayland; 2026-12-23) were accepted by the owner on 2026-12-23, D599 as Wayland first; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) were accepted by the owner on 2026-12-23, D588 as one look on every system; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D975, …; D951 to D957, D960 to D969 and D972 were accepted by the owner on 2026-12-29, D966 with the warning of [[MYLA-2553]], and D974 is the owner's; D970, D971 and D973 were not used; D941 to D943 and D945 to D950, async methods in traits, were accepted by the owner on 2026-12-28, and D945 replaces D934; D944 and D958 were not used; D957 replaces D959; D926, D927, D930 to D933, D935 and D936 were accepted by the owner on 2026-12-28; D937 to D939 were not used; D880, D887, D898, D906, D907 and D909 were answered by the owner on 2026-12-28; D879, D883, D884, D888 to D890, D893 to D896 (methods on built-in types), D897, D899 to D905 and D908 (trait objects) were accepted by the owner on 2026-12-28; D879 to D896 and D910 to D925 are set aside for the round's lanes; D864, D867 to D869 and D873 to D875 were accepted by the owner on 2026-12-27, and D863 declined; D865 to D878 are set aside for the round's lanes; D830 and D831 were accepted by the owner on 2026-12-27; D837, D838, D844, D845, D851 to D853, D856 and D857 were accepted by the owner on 2026-12-27; D823 to D862 are set aside for the round's lanes; D811 to D813 and D815 to D818 were accepted by the owner on 2026-12-27, D814 and D819 to D822 are unused; D758 was confirmed by the run of pull request 107 and is accepted; D734, D735, D740 to D742, D752 to D754 and D759 were accepted by the owner on 2026-12-25; D746 to D749 (checks out of loops, lane H1), D755, D760, D769, D770, D775 to D791 and D796 to D810 on 2026-12-26 (D781 in place of the proposals D767 and D768; D771 is dropped); D707 was accepted with them, after the run of pull request 107; D686, D690, D691, D700 to D702, D708, D709, D714 to D717, D723 to D725, D728 and D729 were accepted by the owner on 2026-12-25 (D701 until D790's primitive takes its place); set aside for the lanes started on 2026-12-25: D734 to D739 (G1), D740 to D745 (G2), D746 to D751 (H1), D752 to D757 (H3), D758 to D762 (H4); set aside for the lanes of 2026-12-24's follow-up round: D728 to D733 (F2), D686 to D688 (B1), D690 to D699 (F1), D700 to D706 (F3), D707 to D713 (F4), D714 to D722 (F5), D723 to D727 (F6), D689 isn't used; D660 (a fast path on raw memory beside a plain loop: lane W1; 2026-12-24) was accepted by the owner on 2026-12-24, D661 to D665 aren't used, D666 (x86-64 may swap a float sum's or product's operands: lane X1; 2026-12-24) was accepted by the owner on 2026-12-24, D667 to D675 aren't used, D676 to D678 (aarch64's registers: lane X2; 2026-12-24) were accepted by the owner on 2026-12-24, D679 to D685 aren't used; D640 to D644, D646 and D647 (hardware acceleration: the design round's P1 to P8; 2026-12-24) were accepted by the owner on 2026-12-24, D646 as a postponement in the owner's wording, D645 on the same day after a question; D625 to D627, D630 and D631 (internal modules, std's folders: lane S1; 2026-12-24) were accepted by the owner on 2026-12-24, D625 with a list of public modules as the other form, D628 and D629 on the same day after questions (nn stays a library beside std), D632 to D635 (the list of public modules; 2026-12-24) were accepted by the owner on 2026-12-24, D636 to D639 (`except`, [[MYLA-2041]]; 2026-12-24) were accepted by the owner on 2026-12-24, D648 to D653 (CI's time; 2026-12-24) were accepted by the owner on 2026-12-24, D654 to D659 aren't used; D613 to D624 (lib/ui's follow-ups; 2026-12-23) were accepted by the owner on 2026-12-23, D606 to D612 aren't used; D599 to D605 (std.window on Wayland; 2026-12-23) were accepted by the owner on 2026-12-23, D599 as Wayland first; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) were accepted by the owner on 2026-12-23, D588 as one look on every system; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
 | # | Date | Decision | Changed by |
 | --- | --- | --- | --- |
+| [D974](#d974) | 2026-12-29 | `become` between named functions keeps its limit of argument words |  |
+| [D972](#d972) | 2026-12-29 | The quick fix "Implement the missing methods" writes `async fun` wherever the trait does |  |
+| [D969](#d969) | 2026-12-29 | `File` is `AsyncRead` and `Close`, not `AsyncWrite` |  |
+| [D968](#d968) | 2026-12-29 | A line's limit is a method of `Buffered`, `set_max_line(n)` |  |
+| [D967](#d967) | 2026-12-29 | `become await` calls a method that changes its receiver only on `self` |  |
+| [D966](#d966) | 2026-12-29 | `become await` ends the function's children, `defer`s and owners before the call, in every case |  |
+| [D965](#d965) | 2026-12-29 | Whether a call writes the object back follows the trait's receiver, not the impl's |  |
+| [D964](#d964) | 2026-12-29 | Behind an object, the value inside decides the turn |  |
+| [D963](#d963) | 2026-12-29 | Until the wrappers of [[MYLA-2491]], a type with a plain method, or an actor, is refused where it would become an object of a trait with async methods |  |
+| [D962](#d962) | 2026-12-29 | An async `var self` method on an object in an actor's state writes its object back over whatever is there by then |  |
+| [D961](#d961) | 2026-12-29 | `await self.m()` of an actor's own plain method is an ordinary call, with no turn for others |  |
+| [D960](#d960) | 2026-12-29 | For an actor, a trait's methods that must be async are those with `self` |  |
+| [D959](#d959) | 2026-12-29 | A `become` can't call or pass on a function value held in something a `become` handed over | D957 |
+| [D957](#d957) | 2026-12-29 | A `become` of a function value goes to a second entry that owns the environment and the arguments |  |
+| [D956](#d956) | 2026-12-28 | CI's jobs install Ubuntu packages only through a group of `scripts/ci_packages.py` |  |
+| [D955](#d955) | 2026-12-29 | Lists of integers, `bool` and `char` compare as one block, by one routine in Myla |  |
+| [D954](#d954) | 2026-12-29 | A narrow integer is extended where its value is read |  |
+| [D953](#d953) | 2026-12-28 | A compiler bug found while a function is lowered or verified is an `internal error` at the program's place |  |
+| [D952](#d952) | 2026-12-29 | An awaited `var self` call moves its receiver into the frame and back |  |
+| [D951](#d951) | 2026-12-29 | A value that enters or leaves an actor is copied by the call, while the caller still holds its own actor |  |
+| [D950](#d950) | 2026-12-28 | No language feature for a function that is both sync and async |  |
+| [D949](#d949) | 2026-12-28 | `net.LineReader` goes, for one buffered reader over every stream |  |
+| [D948](#d948) | 2026-12-28 | `AsyncRead`, `AsyncWrite` and `Close` in std.io, their methods `read_async` and `write_async` |  |
+| [D947](#d947) | 2026-12-28 | `become` hands over function values made in the function and may stand in a lambda |  |
+| [D946](#d946) | 2026-12-28 | `become await f(x)` in an async function |  |
+| [D945](#d945) | 2026-12-28 | `become` on an object always hands the object and the arguments over, by a second table entry |  |
+| [D943](#d943) | 2026-12-28 | An actor implements a trait whose methods are all async, with its ordinary methods |  |
+| [D942](#d942) | 2026-12-28 | A plain `fun` meets an async requirement |  |
+| [D941](#d941) | 2026-12-28 | A trait may declare `async fun`, called through bounds and through objects |  |
 | [D940](#d940) | 2026-12-28 | CI runs no emulator: no Wine and no qemu on GitHub's machines |  |
 | [D936](#d936) | 2026-12-28 | A number's hole always uses the language's own text, even where a program writes `impl Format for int` |  |
 | [D935](#d935) | 2026-12-28 | A spec that doesn't fit the type inside an object is an error at the call `o.format(spec)`, and a hole ignores it |  |
-| [D934](#d934) | 2026-12-28 | `become o.m(x)` on an object is a jump only when the object and the arguments are the caller's |  |
+| [D934](#d934) | 2026-12-28 | `become o.m(x)` on an object is a jump only when the object and the arguments are the caller's | D945 |
 | [D933](#d933) | 2026-12-28 | A `const` can't be an object, and a `#test` case can't compare one |  |
 | [D932](#d932) | 2026-12-28 | An expected object type is no hint for a result that is a bare `T` |  |
 | [D931](#d931) | 2026-12-28 | A conversion to an object is an ordinary cast node |  |
@@ -757,6 +786,267 @@ Add a row at the top with the next number (D941, …; D934 is open, to be settle
 
 ## December 2026
 
+<a id="d974"></a>
+### D974: `become` between named functions keeps its limit of argument words
+
+*2026-12-29*
+
+**Decision.** *(the owner's)* A `become` may pass no more words on the stack than its own function received there (D119); function values have no such limit (D957). No follow-up lifts it, nor the build's refusal of a generic instance.
+
+**Rationale.** Six register words are enough for now, and a function that needs more reads better with a struct. Note that a struct a `become` hands over counts a word for each field (D88), so a struct doesn't shorten the count. Alternative: a second entry for named functions too, as D957 gives function values.
+
+<a id="d972"></a>
+### D972: The quick fix "Implement the missing methods" writes `async fun` wherever the trait does
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-2499]])* A plain `fun` would meet the trait too (D941).
+
+**Rationale.** It is right for every type, and dropping the word is easier than knowing to add it. Alternative: write plain `fun` and let the author add `async`.
+
+<a id="d969"></a>
+### D969: `File` is `AsyncRead` and `Close`, not `AsyncWrite`
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-2496]])* Files keep `Buffered`'s async reads; they get no `write_async`. This departs from the task's box, which named `File` for all three.
+
+**Rationale.** A disk write waits for nothing, and a blocking `write_async` on a FIFO would hold its worker. Alternative: the piecewise write `FdStream` uses, which is slow for disks.
+
+<a id="d968"></a>
+### D968: A line's limit is a method of `Buffered`, `set_max_line(n)`
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-2497]])* One method serves `io.buffered`, `io.buffered_async` and `stdin()`, for blocking and async reads; a line past the limit is `InvalidData` and stays unread (`cut_off()`, `rest()`); a negative limit stops the program.
+
+**Rationale.** Constructors would double: `buffered_with(r, max_line)` and an async twin, and `stdin()` would have none. Alternative: those constructors.
+
+<a id="d967"></a>
+### D967: `become await` calls a method that changes its receiver only on `self`
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-2493]])* A struct's, a bound's or an object's `var self` method on another value is refused, with a help line; in a `var self` method `become await` can only call another `var self` method of `self`.
+
+**Rationale.** The changed value would go back to a function that has ended; dropping it silently would hide a bug. Alternative: allow it and drop the change.
+
+<a id="d966"></a>
+### D966: `become await` ends the function's children, `defer`s and owners before the call, in every case
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-2493]])* Also in a task's first frame, which stays, and for a callee that turns out to be a plain function.
+
+**Rationale.** One order on every runner, whatever the callee turns out to be. Alternative: end them after the call where the frame stays anyway, which would make the order depend on where the function was started.
+
+<a id="d965"></a>
+### D965: Whether a call writes the object back follows the trait's receiver, not the impl's
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-2491]])* With `self` in the trait, an object holding an actor is never written back, even if the actor's method has `var self`; with `var self`, D962 applies.
+
+**Rationale.** The caller only knows the trait, and an actor's handle doesn't change. Alternative: ask the table at run time, a word and a branch per call.
+
+<a id="d964"></a>
+### D964: Behind an object, the value inside decides the turn
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-2491]])* A plain method awaited through an object gives other tasks no turn, an actor's gives one, as through a bound. The wrappers `m$awaited` make this so; with them the refusals of D963 end.
+
+**Rationale.** Putting a value behind `any` doesn't change the order of tasks. Alternative: every awaited object call gives a turn, which costs a plain method a turn it never needed (348 instructions against 161).
+
+<a id="d963"></a>
+### D963: Until the wrappers of [[MYLA-2491]], a type with a plain method, or an actor, is refused where it would become an object of a trait with async methods
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-2490]])* And a type parameter's value, if any type with the trait is one of these.
+
+**Rationale.** `check`, `interp` and `build` say the same, with a message that names what is missing. Alternative: the interpreter runs what the build refuses.
+
+<a id="d962"></a>
+### D962: An async `var self` method on an object in an actor's state writes its object back over whatever is there by then
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-2490]])* Even an object of another type; the object stays in the state for the actor's other calls meanwhile, and the method works on a deep copy.
+
+**Rationale.** D99's rule for structs, and both runners do it; moving it out of the state would be a use after free for the other calls. Alternative: an error at run time when the place changed.
+
+<a id="d961"></a>
+### D961: `await self.m()` of an actor's own plain method is an ordinary call, with no turn for others
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-2489]])* D95's warning counts only the awaits that can suspend, and a `var self` call on an actor held in a field is no change of that field.
+
+**Rationale.** The warning and the running program agree on where other calls can come in: before, both runners left the actor there. Alternative: every `await` is a place where the actor is left.
+
+<a id="d960"></a>
+### D960: For an actor, a trait's methods that must be async are those with `self`
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-2489]])* A trait's function without `self` may be a plain `fun`.
+
+**Rationale.** It is called on the type and never enters an actor. Alternative: refuse it, with a reason that isn't true.
+
+<a id="d959"></a>
+### D959: A `become` can't call or pass on a function value held in something a `become` handed over
+
+*2026-12-29*
+
+**Decision.** *(replaced by D957 before the owner decided it: built by [[MYLA-2492]], lifted by [[MYLA-2495]] a day later)* The checker refuses it for functions, bounds and objects alike; `return` works there.
+
+**Rationale.** Nobody is left to release the value's environment: for functions named in the source native code used it after its release (a test program printed 40 for 42), and a silent call would break D945's promise. For a trait's method some `become` calls on an object or through a bound this refuses programs that built before. Lifted by D947's step ([[MYLA-2495]]). Alternative: a call and a return there, silently.
+
+<a id="d957"></a>
+### D957: A `become` of a function value goes to a second entry that owns the environment and the arguments
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-2495]])* Lambdas, functions as values, partial applications and compositions have one, the fourth word of the environment's record; words that don't fit the registers travel in one heap cell; a `become` may stand in a lambda whose result type is known. Replaces D959.
+
+**Rationale.** A `become` is a jump for every kind of function value, 1,000,000 continuations deep on every target, and an ordinary call costs nothing more (70,000,854 and 70,000,921 instructions for 3,000,000 calls). D119's limit of six words between named functions and the refusal of a generic instance by the build alone are kept. Alternatives: D959's refusal; a call and a return.
+
+<a id="d956"></a>
+### D956: CI's jobs install Ubuntu packages only through a group of `scripts/ci_packages.py`
+
+*2026-12-28*
+
+**Decision.** *(built by [[MYLA-2515]])* From a cache of their `.deb` files, a slow download going on from the next mirror, and with the group's tools required after the install.
+
+**Rationale.** In the logs of 25 runs all the variance of a job's set-up was the download from a slow mirror (15 to 37 s, or 106, 410 and 830 s); and a tool whose tests only skip without it could go missing unnoticed. Alternative: a container image built ahead, which needs a registry, a workflow that publishes it and upkeep.
+
+<a id="d955"></a>
+### D955: Lists of integers, `bool` and `char` compare as one block, by one routine in Myla
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-1400]])* std.rt's `equal_bytes`, 32 bytes a turn, which strings use too; no instruction of a target's own, and floats keep their `==`.
+
+**Rationale.** 64 `int`s compare in 198 instructions for 662. An SSE2 loop tried was no faster for 64 `int`s and up to 1.5 times for 65,536, which isn't worth a routine per target to keep in step (D780). Alternative: a vector routine on each target.
+
+<a id="d954"></a>
+### D954: A narrow integer is extended where its value is read
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-1401]])* In a function with a loop, an operation of which only the low bits are read is done as `int64` (`selfhost/lowbits.my`).
+
+**Rationale.** Every back end gains with no change of its own: a sum over `int`s takes half the time, fannkuch, sieve and quicksort 11 to 13 % fewer instructions. The compiler's own compile costs 0.9 % more instructions. Alternative: the extension after each operation, as before.
+
+<a id="d953"></a>
+### D953: A compiler bug found while a function is lowered or verified is an `internal error` at the program's place
+
+*2026-12-28*
+
+**Decision.** *(built by [[MYLA-1240]])* With a note that the bug is the compiler's, and nothing is built; a broken invariant inside a back end still panics, naming the function being compiled and its place.
+
+**Rationale.** The user can find the construct and write around it, and one build reports several. Alternative: a panic at the compiler's own line, as before.
+
+<a id="d952"></a>
+### D952: An awaited `var self` call moves its receiver into the frame and back
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-2487]])* Except a place in an actor's state, which other calls read meanwhile.
+
+**Rationale.** The variable and the frame shared the receiver's lists, so the first write of each call copied them: 80,000 pushes took 4,791 M instructions, 13.2 M moved. Nobody can see the place while the method waits. Alternative: the copy, whose cost grows with the receiver.
+
+<a id="d951"></a>
+### D951: A value that enters or leaves an actor is copied by the call, while the caller still holds its own actor
+
+*2026-12-29*
+
+**Decision.** *(built by [[MYLA-2485]] and [[MYLA-2486]])* Only an async method copies its own result.
+
+**Rationale.** Counts are plain, not atomic: an awaited callee's frame held cells of the actor's state and ran off the actor while another worker changed the same counts (six stress programs failed 40 to 88 of 210 runs, none after). One place to get right, and a sync method stays an ordinary function, so its `become` jumps. Alternatives: the copy inside each method, as before, which missed the awaited call; atomic counts everywhere.
+
+<a id="d950"></a>
+### D950: No language feature for a function that is both sync and async
+
+*2026-12-28*
+
+**Decision.** *(from [[Project/Proposals/Async-trait-methods]])* The 43 twins in std (624 lines) stay.
+
+**Rationale.** Every known answer costs in signatures or blocks a worker. Alternative: the sync twins generated, as a proposal of its own.
+
+<a id="d949"></a>
+### D949: `net.LineReader` goes, for one buffered reader over every stream
+
+*2026-12-28*
+
+**Decision.** *(from [[Project/Proposals/Async-trait-methods]])* 174 lines become about 45 in `Buffered` (estimated).
+
+**Rationale.** One reader for every stream. Alternative: it stays as a thin wrapper.
+
+<a id="d948"></a>
+### D948: `AsyncRead`, `AsyncWrite` and `Close` in std.io, their methods `read_async` and `write_async`
+
+*2026-12-28*
+
+**Decision.** *(from [[Project/Proposals/Async-trait-methods]])* Needs one `Stage:` commit, as the seed refuses an async trait method there.
+
+**Rationale.** A type has one method of a name, so the async ones can't be `read` and `write` beside the sync ones. Alternative: a module `std.aio` with the plain names and no `Stage:` commit.
+
+<a id="d947"></a>
+### D947: `become` hands over function values made in the function and may stand in a lambda
+
+*2026-12-28*
+
+**Decision.** *(from [[Project/Proposals/Async-trait-methods]])* As the last language step; refused with a message until then.
+
+**Rationale.** Continuation-passing code. Alternative: keep the refusals of D87.
+
+<a id="d946"></a>
+### D946: `become await f(x)` in an async function
+
+*2026-12-28*
+
+**Decision.** *(from [[Project/Proposals/Async-trait-methods]])* It hands the caller over to the new frame and frees the old one, with no limit of words.
+
+**Rationale.** Async code has no tail call today: 2 million levels took 126 ms and 250 MB by `return await`, 17 ms and 13 MB so. Alternative: loops only.
+
+<a id="d945"></a>
+### D945: `become` on an object always hands the object and the arguments over, by a second table entry
+
+*2026-12-28*
+
+**Decision.** *(from [[Project/Proposals/Async-trait-methods]])* Flat in every case; replaces the open D934. An instance reached through a bound with more than six words is refused by `myla build`, never silently a call.
+
+**Rationale.** Actors and continuations need tail calls that hold (the owner on D934); 17 million levels stayed at 13 MB on the prototype, no cost to other calls. Alternatives: one owning entry for all calls, a refusal, the call and return of D934, a trampoline.
+
+<a id="d943"></a>
+### D943: An actor implements a trait whose methods are all async, with its ordinary methods
+
+*2026-12-28*
+
+**Decision.** *(from [[Project/Proposals/Async-trait-methods]])* It may write `var self` where the trait has `self`; `any Store` holding an actor is the shared service.
+
+**Rationale.** An actor's methods are awaited from outside already. Alternative: without the `var self` part.
+
+<a id="d942"></a>
+### D942: A plain `fun` meets an async requirement
+
+*2026-12-28*
+
+**Decision.** *(from [[Project/Proposals/Async-trait-methods]])* It takes no turn of the scheduler and may be awaited on the type itself; an `async fun` doesn't meet a plain requirement (D256).
+
+**Rationale.** Memory streams, fakes and actors are synchronous. Alternative: the kinds must match exactly, as the page of 2026-12-02 had it.
+
+<a id="d941"></a>
+### D941: A trait may declare `async fun`, called through bounds and through objects
+
+*2026-12-28*
+
+**Decision.** *(from [[Project/Proposals/Async-trait-methods]])* Through a bound each instance calls its own type's method, with nothing new below the checker; behind an object the table's entry makes the method's frame.
+
+**Rationale.** Measured on a prototype: 160 instructions a call through a bound as by name, 184 on an object, against 278 for a struct of async functions and 349 for an enum. Alternative: structs of async functions, as today (D180).
+
 <a id="d940"></a>
 ### D940: CI runs no emulator: no Wine and no qemu on GitHub's machines
 
@@ -789,7 +1079,7 @@ Add a row at the top with the next number (D941, …; D934 is open, to be settle
 
 *2026-12-28*
 
-**Decision.** *(open: built by [[MYLA-2443]], not accepted by the owner, 2026-12-28: actors and continuations need tail calls that hold, so [[MYLA-2477]] is decided and built with [[MYLA-2449]])* In native code it is otherwise a call and a return.
+**Decision.** *(replaced by D945, 2026-12-28: the owner did not accept it, as actors and continuations need tail calls that hold; built by [[MYLA-2443]] and in force until [[MYLA-2492]])* In native code it is otherwise a call and a return.
 
 **Rationale.** A method table's function only borrows what it gets, so after a jump from a function that owns the object or an argument it would find them released. The cost: a recursion through objects made at each step uses stack natively (1,000,000 levels ran), which weakens D87's promise; the interpreter's stack doesn't grow. Alternatives ([[MYLA-2477]]): a table entry that takes its words over, or a refusal in the checker as for a function value.
 

@@ -1,0 +1,5 @@
+type error: an actor can't implement 'Show': its method 'show' isn't async, and a call into an actor is awaited
+  --> examples/errors/type_actor_trait_impl.my:11:1
+   |
+11 | impl Show for Counter {
+   | ^^^^^^^^^^^^^^^^^^^^^^^

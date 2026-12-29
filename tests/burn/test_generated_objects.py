@@ -5,13 +5,14 @@ traits, copied, changed through `var self`, narrowed, nested in lists, maps,
 options, structs, enums and each other, captured, passed to functions and to
 generic functions with bounds, and handed to child tasks and actors, with
 what they must print by a model in Python that copies every value whole
-(D900). Each runs interpreted, natively and built `--checked`, those with
+(D900). Some run in async functions, their traits with async methods
+(MYLA-2490), in programs without tasks and in those with. Each runs interpreted, natively and built `--checked`, those with
 tasks on one worker and on eight too; with MYLA_TEST_TARGET the native builds
 are the target's. Then no cell is left: the x86-64 programs run once more
 with every allocation and release counted.
 
-The suite runs 60 cases without tasks and 40 with them; MYLA_GENERATED=full
-runs 1,000 and 400, and MYLA_GENERATED_SEED draws others.
+The suite runs 60 cases of plain functions, 20 of async ones without tasks
+and 40 with them; MYLA_GENERATED=full runs 1,000, 300 and 400, and MYLA_GENERATED_SEED draws others.
 """
 from __future__ import annotations
 
@@ -28,24 +29,40 @@ from ._tools import STDLIB_ROOT, selfhost_tool
 from .test_trait_objects import CASES as WRITTEN, PRELUDE, RUNNERS
 
 CASES = 1000 if FULL else 60
+AWAITS = 300 if FULL else 20
 WITH_TASKS = 400 if FULL else 40
 # the cases of one program, which is as long as a program should be
 PER_PROGRAM = 100
 
+TASKS_BEGUN = """async let began = task.sleep(1)
+await began
+print((await task.timeout(60000, async () => await task.group(async (g: task.Group<int>) => 1))).unwrap_or(0))"""
+
 TASK_RUNNERS = [*RUNNERS, Runner("1 worker", "native", {"MYLA_THREADS": "1"}), Runner("8 workers", "native", {"MYLA_THREADS": "8"})]
 
 
-def program(cases: list, tasks: bool) -> str:
-    return driver("import std.task as task" if tasks else "", [c[:2] for c in cases], is_async=tasks)
+def program(cases: list, tasks: bool, awaits: bool = False) -> str:
+    prelude = "import std.task as task" if tasks else "async fun no_wait() {}" if awaits else ""
+    out = driver(prelude, [c[:2] for c in cases], is_async=tasks or awaits)
+    # std.process brings tasks, so async cases without them do without its
+    # `args`: after a case that stops the program there is no start at the next
+    return out.replace("import std.process as gen_process\n", "").replace("gen_process.args()", '["", "0"]') if awaits else out
+
+
+def assembly(source: str) -> str:
+    """The program's x86-64 assembly."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = write_program(tmp, source)
+        return subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True, check=True).stdout
 
 
 def cells_left(source: str) -> tuple[int, str]:
     """How many cells of the heap the x86-64 program `source` still holds as
     it ends (at most 200), and what it wrote to stderr: its assembly with a
-    count of the runtime's allocations and releases, given as its status."""
+    count of the runtime's allocations and releases, given as its status. On
+    one worker: another may be freeing one as the program ends."""
+    asm = assembly(source)
     with tempfile.TemporaryDirectory() as tmp:
-        path = write_program(tmp, source)
-        asm = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True, check=True).stdout
         # (with tasks: `alloc_drained` ends in a second `alloc_tasks`)
         if "\nmyla_std$rt$alloc_tasks:\n" in asm:
             counted = {"alloc_tasks": "incq", "free_tasks": "decq", "alloc_drained": "decq"}
@@ -64,20 +81,20 @@ def cells_left(source: str) -> tuple[int, str]:
         with open(binary + ".s", "w", encoding="utf-8") as fh:
             fh.write(asm)
         assemble(binary + ".s", binary)
-        run = subprocess.run([binary], capture_output=True, text=True, timeout=120)
+        run = subprocess.run([binary], capture_output=True, text=True, timeout=120, env=dict(os.environ, MYLA_THREADS="1"))
         return run.returncode, run.stderr
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class GeneratedObjects(unittest.TestCase):
-    def held(self, count: int, tasks: bool, runners: list) -> None:
+    def held(self, count: int, tasks: bool, runners: list, awaits: bool = False) -> None:
         for first in range(0, count, PER_PROGRAM):
             numbers = range(first, min(count, first + PER_PROGRAM))
-            cases = [gen.case(i, str(SEED), tasks) for i in numbers]
+            cases = [gen.case(i, str(SEED), tasks, awaits) for i in numbers]
             names = [f"case{i}" for i in numbers]
             want = {name: c[2] for name, c in zip(names, cases)}
             with tempfile.TemporaryDirectory() as tmp:
-                results = run_all(write_program(tmp, program(cases, tasks), "objects.my"), len(names), runners)
+                results = run_all(write_program(tmp, program(cases, tasks, awaits), "objects.my"), len(names), runners)
 
             def as_the_model(name: str, outs: dict[str, str]) -> str | None:
                 got = next(iter(outs.values()))
@@ -88,6 +105,17 @@ class GeneratedObjects(unittest.TestCase):
     def test_every_case_prints_what_the_model_says(self) -> None:
         self.held(CASES, False, RUNNERS)
 
+    def test_async_methods_without_tasks(self) -> None:
+        self.held(AWAITS, False, RUNNERS, awaits=True)
+
+    @unittest.skipUnless(READS_X86, "it reads the x86-64 assembly")
+    def test_which_programs_have_frames(self) -> None:
+        # (the two kinds of async cases differ in it: a frame maker each)
+        for tasks, awaits in ((True, False), (False, True)):
+            cases = [gen.case(i, str(SEED), tasks, awaits) for i in range(5)]
+            self.assertIn("async fun move", program(cases, tasks, awaits))
+            self.assertEqual("__new:" in assembly(program(cases, tasks, awaits)), tasks)
+
     def test_tasks_and_actors_get_copies(self) -> None:
         self.held(WITH_TASKS, True, TASK_RUNNERS)
 
@@ -97,16 +125,16 @@ class GeneratedObjects(unittest.TestCase):
         self.assertEqual(cells_left('fun main() {\n    print(f"{1}")\n}\n'), (0, ""))
         kept = 'import std.process as process\nfun main() {\n    let xs = [f"{1}"]\n    if xs.len() == 1 { process.exit(0) }\n    print(xs[0])\n}\n'
         self.assertEqual(cells_left(kept)[0], cells_left(kept.replace("== 1", "== 2"))[0] + 2)
-        for tasks in (False, True):
-            count = WITH_TASKS if tasks else CASES
-            programs = {f"cases {i}": program([gen.case(k, str(SEED), tasks) for k in range(i, min(count, i + PER_PROGRAM))], tasks)
+        for count, tasks, awaits in ((CASES, False, False), (AWAITS, False, True), (WITH_TASKS, True, False)):
+            # (what the runtime keeps to the end once a program has done these)
+            first = [("", TASKS_BEGUN)] if tasks else []
+            programs = {f"cases {i}": program(first + [gen.case(k, str(SEED), tasks, awaits) for k in range(i, min(count, i + PER_PROGRAM))], tasks, awaits)
                         for i in range(0, count, PER_PROGRAM)}
-            if not tasks:
+            if not tasks and not awaits:
                 programs["the written ones"] = driver(PRELUDE, [(decls, body) for _, decls, body, _ in WRITTEN])
-            # (what the runtime itself keeps to the end)
-            own = cells_left(program([], tasks))[0]
+            own = cells_left(program(first, tasks, awaits))[0]
             for name, source in programs.items():
-                with self.subTest(tasks=tasks, program=name):
+                with self.subTest(tasks=tasks, awaits=awaits, program=name):
                     self.assertEqual(cells_left(source), (own, ""))
 
 

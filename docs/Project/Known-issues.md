@@ -23,17 +23,11 @@ The targets are x86-64 and aarch64 Linux, wasm32 on WASI and x86-64 Windows; mac
 ## Concurrency
 
 - A non-reentrant actor method kind is still open ([[MYLA-274]]).
-- Natively, on 16 workers, armed timers make every loop top take `__timer_lock`: CPU-bound tasks about 15 % slower ([[MYLA-296]]).
-- A trait method can't be async, so there is no async `Read` or `Write` ([[MYLA-434]]).
-- The poller takes at most four events a wait (under 2 percent to gain, [[MYLA-531]]); a keep-alive request through std.http's lot costs 4 to 6 percent more than a worker waiting on its connection ([[MYLA-530]]).
-
-## Tooling in Myla
-
-- The language server's bare completion dumps the workspace, and a long check blocks every request ([[MYLA-188]]).
+- An awaited `var self` method on a map's element in an actor's state (`await self.m[k].read(4)`) runs interpreted, and `myla build` stops with an internal error ([[MYLA-2539]]).
 
 ## Editor tooling
 
-- The TextMate grammar isn't generated from `grammar/myla.ebnf` ([[MYLA-154]]); the language server's open points on Git dependencies and manifest documents ([[MYLA-155]]); no snippets for `actor` and `async` ([[MYLA-196]]).
+- The language server offers one quick fix, an `impl`'s missing methods, and none from a diagnostic's help; it has no inlay hints ([[MYLA-1266]]).
 
 ## Language
 
@@ -47,4 +41,3 @@ The targets are x86-64 and aarch64 Linux, wasm32 on WASI and x86-64 Windows; mac
 
 - Seventeen burn modules still ask the recorded Python answers about the 32 examples of the retirement, so the gates keyed by an example's text freeze it (`examples/floats.my`'s stale comments stay); token and AST expectation files would replace the recordings ([[MYLA-288]]).
 - **Website:** the skip link leaves the page and `/quickstart` scrolls sideways on a phone ([[MYLA-630]]); the playground loses output printed before a stop, a wrong-shaped progress value breaks the learn area, 26 reference signatures drop their defaults ([[MYLA-799]]).
-- The tutorial and the "Why Myla" page aren't written yet (D114, [[MYLA-234]]).

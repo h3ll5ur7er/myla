@@ -764,8 +764,7 @@ pub fun type_list_eq(a: [Type], b: [Type]) -> bool {
     return true
 }
 
-// What `become` passes freely (D87), and what lives in a frame, so it must be
-// (a part of) a parameter; a type parameter may stand for either.
+// What a `become` passes as it is (D87): a value of one word that owns nothing.
 #test(Type.TStr)[false]
 #test(Type.TInt(32, true))[true]
 #test(Type.TStruct("Named", []))[false]
@@ -779,21 +778,35 @@ fun is_scalar_type(t: Type) -> bool {
     }
 }
 
-#test(Type.TStr)[false]
-#test(Type.TStruct("Named", []))[true]
-#test(Type.TStruct("Point", []))[true]
-fun is_frame_value(t: Type) -> bool {
-    return match t {
-        Type.TStruct(n, a) => true,
-        Type.TTuple(es) => true,
-        Type.TEnum(n, a) => true,
-        Type.TFunc(ps, r) => true,
-        Type.TAsync(f) => true,
-        Type.TParam(n) => true,
-        Type.TSelf => true,
-        _ => false,
+// Whether the function type `t` and `shape` may be one in some instance: they
+// are the same but for the parts that mention a type parameter, which may
+// stand for anything.
+#test(Type.TFunc([Type.TStr], None), Type.TFunc([Type.TStr], None))[true]
+#test(Type.TFunc([Type.TStr], None), Type.TFunc([Type.TBool], None))[false]
+#test(Type.TFunc([Type.TStr], None), Type.TFunc([Type.TList(Type.TParam("T"))], None))[true]
+#test(Type.TFunc([Type.TStr], None), Type.TFunc([Type.TParam("T")], Some(Type.TStr)))[false]
+#test(Type.TFunc([], None), Type.TFunc([Type.TStr], None))[false]
+pub fun fits_shape(t: Type, shape: Type) -> bool {
+    match t {
+        Type.TFunc(ps, r) => {
+            match shape {
+                Type.TFunc(qs, q) => {
+                    if ps.len() != qs.len() { return false }
+                    for i in 0..ps.len() { if !same_or_open(ps[i], qs[i]) { return false } }
+                    return match r {
+                        Some(x) => match q { Some(y) => same_or_open(x, y), None => false }
+                        None => is_none_type(q)
+                    }
+                },
+                _ => {},
+            }
+        },
+        _ => {},
     }
+    return false
 }
+
+fun same_or_open(a: Type, b: Type) -> bool { return contains_type_param(a) || contains_type_param(b) || type_eq(a, b) }
 
 // The type `e?` expects of `e` when `expected` is expected of `e?` in a
 // function returning `ret` (MYLA-315's follow-up): `Result<X, E>` in one
@@ -2788,7 +2801,7 @@ pub struct FuncSig {
     decl_id: int32,                 // its declaration (the impl, for a method)
 }
 
-pub struct TraitMethodSig { name: str, params: [Type], ret: Option<Type>, receiver: str }
+pub struct TraitMethodSig { name: str, params: [Type], ret: Option<Type>, receiver: str, is_async: bool }
 pub struct TraitInfo { name: str, methods: [TraitMethodSig], type_params: [str], builtin: bool, line: int32, col: int32 }
 
 pub struct MethodEntry { key: str, name: str, sig: FuncSig }
@@ -2823,16 +2836,17 @@ pub struct Binding { ty: Type, mutable: bool, line: int32, col: int32, sp: SrcSp
 // block and the loops around it (`loop_depth`, which its own body starts
 // again from 0), and whether it is a collecting block (D321, `collecting`:
 // the checker's own lambda, whose parameter is `%list…`), whose errors say
-// so (MYLA-1000).
-pub struct LamAt { base: int32, line: int32, col: int32, sp: SrcSpan, defer_at: int32, loop_depth: int32, collecting: bool, action: bool }
+// so (MYLA-1000), and whether its result was `known` before its body, which a
+// `become` in it needs.
+pub struct LamAt { base: int32, line: int32, col: int32, sp: SrcSpan, defer_at: int32, loop_depth: int32, collecting: bool, action: bool, known: bool }
 // A function with a `#main` attribute: where it is, its name and declaration.
 pub struct MainAt { line: int32, col: int32, sp: SrcSpan, name: str, id: int32 }
 pub struct Frame { names: [str], binds: [Binding] }
 
-// A `become` in function `func` calling `target` (a function value's call
-// when `value`; `mutates`: a `var self` method's), with the types of its
-// arguments (the receiver first), for `check_become_words` (D119).
-pub struct BecomeWords { func: str, target: str, value: bool, mutates: bool, args: [Type], defaults: [str], line: int32, col: int32, sp: SrcSpan, decl: int32 }
+// A `become` in function `func` that calls `target` (`mutates`: a `var self`
+// method), with the types of its arguments (the receiver first), for
+// `check_become_words` (D119).
+pub struct BecomeWords { func: str, target: str, mutates: bool, args: [Type], defaults: [str], line: int32, col: int32, sp: SrcSpan, decl: int32 }
 
 // A call in the generic function `func` (its type parameters `own`) of the
 // generic function `target` (its type parameters `tps`) with the type
@@ -2840,11 +2854,20 @@ pub struct BecomeWords { func: str, target: str, value: bool, mutates: bool, arg
 // (H5, MYLA-543).
 pub struct GrowCall { func: str, own: [str], target: str, tps: [str], targs: [Type], line: int32, col: int32, sp: SrcSpan, decl: int32 }
 
-// `become` (D87; types.py: _check_become): a `become` that hands a heap value
-// over to a parameter, the first of each, and one that passes a heap-value
-// parameter on to a function value (in declaration `decl`)
-pub struct Handover { func: str, index: int32, by: str, line: int32, col: int32, sp: SrcSpan }
-pub struct PassedOn { func: str, index: int32, name: str, line: int32, col: int32, sp: SrcSpan, decl: int32 }
+// A parameter that a `become` hands a value over to (D87): of the function
+// `func`, the one at `index`.
+pub struct Handover { func: str, index: int32 }
+
+// What a `become` hands over to the method `method` of the trait `tr`, called
+// through a bound: to the method of each impl (`hand_to_impls`).
+struct TraitHandover { tr: str, method: str, index: int32 }
+
+// A function value of the type `made` that holds one of the type `calls` and
+// calls it last: a partial application of a function value, a composition; or a
+// partial application of a `var self` method (`calls` its own type). `jumps`:
+// its function makes that call in its own place (`partial_ir`, `compose_ir`),
+// so that it is a jump where the call after it is.
+pub struct FnLink { made: Type, calls: Type, jumps: bool }
 
 // a checked match-arm body value (with its source node for re-inference)
 pub struct MatchVal { ty: Type, node: Option<Expr> }
@@ -2983,8 +3006,7 @@ pub struct Checker {
     mains: [MainAt],                // the `#main` functions found so far
     // `become` (D87): the kind of the call inferred last (`function`,
     // `method` or `value`), its node and its function; the function being
-    // checked; the parameters (`function\tindex`) a `become` hands a heap value
-    // over to, and the heap-value parameters one passes on to a function value
+    // checked; the parameters (`function\tindex`) a `become` hands a value over to
     call_kind: str,
     call_kind_id: int32,
     targs_taken: int32,             // the last call whose explicit type arguments a generic function or method took (D169)
@@ -3001,7 +3023,13 @@ pub struct Checker {
     fun_name: str,
     handovers: [str: Handover],
     become_words: [BecomeWords],
-    passed_on: [PassedOn],
+    trait_handovers: [TraitHandover],
+    // the types of the function values that a `become` calls, whose second
+    // entry it goes to (MYLA-2495; `second_entries` adds what those call), and
+    // the type of the value called last
+    become_values: [Type],
+    fn_links: [FnLink],
+    call_fn: Type,
     // concurrency (D89; types.py: Checker): the actor types; the first
     // construct of concurrency met (`conc_line` 0: none), which the
     // interpreters and backends don't run yet; whether the function or lambda
@@ -3025,19 +3053,28 @@ pub struct Checker {
     lams: [LamAt],
     awaited: [int32: bool],
     call_key: str,
+    call_trait: str,       // the trait of a method called through a bound or on an object, else ""
     call_async: bool,
+    // the plain methods and functions that meet an async one of a trait, by
+    // `Type.name`: a call of one on the type itself may stand under `await`
+    // (D942)
+    awaitable: [str: bool],
+    plain_awaits: [int32: bool],   // in an actor's methods: the awaited calls that never suspend, by node id (D942), for D95
     suspended: int32,
     task_init: bool,                // checking an `async let`'s initializer, outside its lambdas
     task_base: int32,               // and the frames around it, whose variables its child task holds copies of
     task_own: int32,                // and the variable whose method the child task is (`async let r = p.bump()`), by its node, -1 for none: the child may change its copy
     in_guard: bool,                 // checking a match guard, outside its lambdas
     neg_lit: int32,                 // the integer literal under a unary minus, or -1 (MYLA-175)
-    // the first `async let`, which the compiler doesn't build yet (D91,
-    // MYLA-138; `task_line` 0: none)
+    // the first `async let` or `become await` (`task_line` 0: none), which
+    // makes a native build's async functions ones with frames (D91)
     task_line: int32,
     task_col: int32,
     task_sp: SrcSpan,
     task_node: int32,
+    // whether there is a `become await` (D946): a frame then knows where its
+    // caller keeps it
+    passes_frames: bool,
     // each builtin's code (`builtins.builtin_codes`, D346): built here once,
     // shared by the interpreter and the code generator
     bcodes: [str: int32],
@@ -3059,10 +3096,10 @@ fun new_checker(decls: [Decl]) -> Checker {
         resolved: [:], objects: false, object_casts: [:], object_misfit: None, call_defaults: [:], default_types: [:], default_wait: false, default_cycles: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), twins: [:], prelude_from: 2147483647, read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
         skipped_decls: [:], skipped_fns: [:], broken_impls: [:], redefined: [:],
         lost_methods: [:], lost_traits: [:], failed_consts: [:], bodies: false,
-        call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
+        call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], trait_handovers: [], become_values: [], fn_links: [], call_fn: Type.TBool,
         actors: [:], conc_line: 0, conc_col: 0, conc_sp: no_span(), conc_node: -1, in_async: false, self_assignable: false, actor_self: "", builtin_as_method: false, cur_key: "",
-        lams: [], awaited: [:], call_key: "", call_async: false, suspended: -1, task_init: false, task_base: 0, task_own: -1, in_guard: false, neg_lit: -1,
-        task_line: 0, task_col: 0, task_sp: no_span(), task_node: -1, bcodes: builtin_codes(), fill_decls: [:], renames: [:], mutating_calls: [:],
+        lams: [], awaited: [:], call_key: "", call_trait: "", call_async: false, awaitable: [:], plain_awaits: [:], suspended: -1, task_init: false, task_base: 0, task_own: -1, in_guard: false, neg_lit: -1,
+        task_line: 0, task_col: 0, task_sp: no_span(), task_node: -1, passes_frames: false, bcodes: builtin_codes(), fill_decls: [:], renames: [:], mutating_calls: [:],
     }
 }
 
@@ -4399,13 +4436,13 @@ impl Checker {
         // the operators take their operands' and result's types as arguments
         // (D200): `fun mul(self, other: R) -> O`, a bare `Mul` `Mul<Self, Self>`
         for tn in ["Add", "Sub", "Mul", "Div", "Rem"] {
-            self.traits.push(TraitInfo { name: tn, methods: [TraitMethodSig { name: op_trait_method(tn), params: [Type.TSelf, Type.TParam("R")], ret: Some(Type.TParam("O")), receiver: "self" }], type_params: ["R", "O"], builtin: true, line: 0, col: 0 })
+            self.traits.push(TraitInfo { name: tn, methods: [TraitMethodSig { name: op_trait_method(tn), params: [Type.TSelf, Type.TParam("R")], ret: Some(Type.TParam("O")), receiver: "self", is_async: false }], type_params: ["R", "O"], builtin: true, line: 0, col: 0 })
         }
-        self.traits.push(TraitInfo { name: "Neg", methods: [TraitMethodSig { name: "neg", params: [Type.TSelf], ret: Some(Type.TParam("O")), receiver: "self" }], type_params: ["O"], builtin: true, line: 0, col: 0 })
-        self.traits.push(TraitInfo { name: "Index", methods: [TraitMethodSig { name: "index", params: [Type.TSelf, Type.TParam("I")], ret: Some(Type.TParam("O")), receiver: "self" }], type_params: ["I", "O"], builtin: true, line: 0, col: 0 })
-        self.traits.push(TraitInfo { name: "IndexSet", methods: [TraitMethodSig { name: "set_index", params: [Type.TSelf, Type.TParam("I"), Type.TParam("V")], ret: None, receiver: "var self" }], type_params: ["I", "V"], builtin: true, line: 0, col: 0 })
-        self.traits.push(TraitInfo { name: "Eq", methods: [TraitMethodSig { name: "eq", params: [Type.TSelf, Type.TSelf], ret: Some(Type.TBool), receiver: "self" }], type_params: [], builtin: true, line: 0, col: 0 })
-        self.traits.push(TraitInfo { name: "Ord", methods: [TraitMethodSig { name: "cmp", params: [Type.TSelf, Type.TSelf], ret: Some(t_int()), receiver: "self" }], type_params: [], builtin: true, line: 0, col: 0 })
+        self.traits.push(TraitInfo { name: "Neg", methods: [TraitMethodSig { name: "neg", params: [Type.TSelf], ret: Some(Type.TParam("O")), receiver: "self", is_async: false }], type_params: ["O"], builtin: true, line: 0, col: 0 })
+        self.traits.push(TraitInfo { name: "Index", methods: [TraitMethodSig { name: "index", params: [Type.TSelf, Type.TParam("I")], ret: Some(Type.TParam("O")), receiver: "self", is_async: false }], type_params: ["I", "O"], builtin: true, line: 0, col: 0 })
+        self.traits.push(TraitInfo { name: "IndexSet", methods: [TraitMethodSig { name: "set_index", params: [Type.TSelf, Type.TParam("I"), Type.TParam("V")], ret: None, receiver: "var self", is_async: false }], type_params: ["I", "V"], builtin: true, line: 0, col: 0 })
+        self.traits.push(TraitInfo { name: "Eq", methods: [TraitMethodSig { name: "eq", params: [Type.TSelf, Type.TSelf], ret: Some(Type.TBool), receiver: "self", is_async: false }], type_params: [], builtin: true, line: 0, col: 0 })
+        self.traits.push(TraitInfo { name: "Ord", methods: [TraitMethodSig { name: "cmp", params: [Type.TSelf, Type.TSelf], ret: Some(t_int()), receiver: "self", is_async: false }], type_params: [], builtin: true, line: 0, col: 0 })
     }
 
     #test(checker_on("[int]"))[Ok(0)]
@@ -4445,10 +4482,6 @@ impl Checker {
                             self.record(terr_at(m.line, m.col, m.sp, format("duplicate method '{}' in trait '{}'", m.name, name)))?
                             continue
                         }
-                        if m.is_async {
-                            self.record(terr_at(m.line, m.col, m.sp, "a trait method can't be async"))?
-                            continue
-                        }
                         self.allow_self = true
                         self.type_params = tp_names(tps)
                         // a function without `self` (D172, receiver ""): its
@@ -4461,7 +4494,7 @@ impl Checker {
                         match m.ret_type { Some(te) => { rt = result_of(self.resolve_part(te)?) }, None => {} }
                         self.allow_self = false
                         self.type_params = []
-                        msigs.push(TraitMethodSig { name: m.name, params: params, ret: rt, receiver: recv })
+                        msigs.push(TraitMethodSig { name: m.name, params: params, ret: rt, receiver: recv, is_async: m.is_async })
                     }
                     self.traits.push(TraitInfo { name: name, methods: msigs, type_params: tp_names(tps), builtin: false, line: decl.line, col: decl.col })
                 },
@@ -4585,9 +4618,9 @@ impl Checker {
         if target_ok {
             let k0 = match self.type_key(target) { Some(k) => k, None => "" }
             let has_trait = match trait_name { Some(tn) => true, None => false }
-            if has_trait && self.is_actor(k0) {
-                // a trait's methods are called without `await` (D89)
-                self.record(terr_at(ln, cl, sp, "an actor can't implement a trait"))?
+            let plain = if has_trait && self.is_actor(k0) { self.plain_requirement(trait_name.unwrap_or("")) } else { "" }
+            if plain != "" {
+                self.record(terr_at(ln, cl, sp, format("an actor can't implement '{}': its method '{}' isn't async, and a call into an actor is awaited", trait_name.unwrap_or(""), plain)))?
                 self.lose_impl(methods, trait_name)
                 return Ok(0)
             }
@@ -5059,8 +5092,22 @@ impl Checker {
         return Ok(0)
     }
 
+    // The first method of the trait `tn` that is called without `await`, which
+    // keeps an actor from implementing it (D89, D943); "" if there is none. A
+    // function without `self` (D172) isn't called on a value, so it never
+    // enters the actor.
+    #test(checker_on("trait T { async fun f(self)\nfun g() -> int\nfun h(self) }"), "T")["h"]
+    #test(checker_on("trait T { async fun f(self)\nfun g() -> int }"), "T")[""]
+    #test(checker_on("actor A { }"), "T")[""] // an unknown trait has its own error
+    fun plain_requirement(self, tn: str) -> str {
+        let ti = self.trait_idx(tn)
+        if ti < 0 { return "" }
+        for m in self.traits[ti].methods { if m.receiver != "" && !m.is_async { return m.name } }
+        return ""
+    }
+
     // Ok(false): a method that failed earlier couldn't be compared (MYLA-110).
-    #test(checker_on("[int]"), 11, 1, SrcSpan { sline: 11, scol: 1, eline: 15, ecol: 2 }, "Sq", Type.TStruct("Sq", []), TraitInfo { name: "Shape", methods: [TraitMethodSig { name: "area", params: [Type.TSelf], ret: Some(Type.TError), receiver: "self" }], type_params: [], builtin: false, line: 5, col: 1 }, [], ["area"])[Ok(false)]
+    #test(checker_on("[int]"), 11, 1, SrcSpan { sline: 11, scol: 1, eline: 15, ecol: 2 }, "Sq", Type.TStruct("Sq", []), TraitInfo { name: "Shape", methods: [TraitMethodSig { name: "area", params: [Type.TSelf], ret: Some(Type.TError), receiver: "self", is_async: false }], type_params: [], builtin: false, line: 5, col: 1 }, [], ["area"])[Ok(false)]
     fun check_trait_conformance(var self, ln: int32, cl: int32, sp: SrcSpan, key: str, target: Type, trinfo: TraitInfo, pmap: [Subst], impl_names: [str]) -> Result<bool, CheckErr> {
         // missing: trait methods not provided by this impl
         var missing: [str] = []
@@ -5090,15 +5137,20 @@ impl Checker {
             let sig = match sig_opt { Some(x) => x, None => { return Ok(false) } }
             let recv = match sig.decl.receiver { Some(r) => r, None => "" }
             let mn = written_method(tm.name)
-            if recv != tm.receiver {
+            // an actor's handle stays the same when a method changes its state,
+            // so its `var self` meets the trait's `self` (D943)
+            let own_state = recv == "var self" && tm.receiver == "self" && self.is_actor(key)
+            if recv != tm.receiver && !own_state {
                 // a function without `self` (D172) on one side
                 if recv == "" { return Err(terr_at(sig.decl.line, sig.decl.col, sig.decl.sp, format("'{}' in impl of trait '{}' for '{}' has no receiver but the trait declares '{}'", mn, trinfo.name, key, tm.receiver))) }
                 if tm.receiver == "" { return Err(terr_at(sig.decl.line, sig.decl.col, sig.decl.sp, format("method '{}' in impl of trait '{}' for '{}' has receiver '{}' but the trait declares a function without 'self'", mn, trinfo.name, key, recv))) }
                 return Err(terr_at(sig.decl.line, sig.decl.col, sig.decl.sp, format("method '{}' in impl of trait '{}' for '{}' has receiver '{}' but the trait declares '{}'", mn, trinfo.name, key, recv, tm.receiver)))
             }
-            // a trait's method is called without `await`, by an operator, a
-            // bound or a format hole: it can't suspend (D256, until MYLA-434)
-            if sig.decl.is_async { return Err(terr_at(sig.decl.line, sig.decl.col, sig.decl.sp, format("method '{}' in impl of trait '{}' for '{}' can't be 'async': the trait's method isn't, and it is called without 'await'", mn, trinfo.name, key))) }
+            // a trait's plain method is called without `await`, by an operator,
+            // a bound or a format hole: it can't suspend (D256). An async one
+            // is awaited, so a plain method meets it too (D942)
+            if tm.is_async && !sig.decl.is_async { self.awaitable[sig.name] = true }
+            if sig.decl.is_async && !tm.is_async { return Err(terr_at(sig.decl.line, sig.decl.col, sig.decl.sp, format("method '{}' in impl of trait '{}' for '{}' can't be 'async': the trait's method isn't, and it is called without 'await'", mn, trinfo.name, key))) }
             var exp_params: [Type] = []
             for p in tm.params { exp_params.push(subst_self(p, target, pmap)) }
             let exp_ret = opt_subst_self(tm.ret, target, pmap)
@@ -6922,7 +6974,9 @@ impl Checker {
         if !matches {
             return Err(terr_at(e.line, e.col, e.sp, format("cannot compose '{}' with '{}': the left result '{}' must match the right parameter '{}'", type_name(lt), type_name(rt), opt_type_name(lret), type_name(rparams[0]))))
         }
-        return Ok(Type.TFunc([lparams[0]], rret))
+        let made = Type.TFunc([lparams[0]], rret)
+        self.fn_links.push(FnLink { made: made, calls: rt, jumps: is_scalar_type(rparams[0]) && (match rret { Some(t) => !is_aggregate_type(t) && !contains_type_param(t), None => true }) })
+        return Ok(made)
     }
 
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), [Expr { id: 47, line: 39, col: 8, sp: SrcSpan { sline: 39, scol: 8, eline: 39, ecol: 9 }, kind: ExprKind.IntLit(7, None, false, "") }], Some(Type.TTuple([Type.TInt(32, true)])))[Ok(Type.TTuple([Type.TInt(32, true)]))]
@@ -8819,12 +8873,16 @@ impl Checker {
     }
 
     // `become ve` (D87): a call of a function, a method or a function value
-    // that returns what the function does, whose arguments can be passed
-    // without the function's frame (types.py: _check_become).
+    // that returns what the function does. What it passes goes with it, so it
+    // may come from the frame that ends here (`note_handover`); the receiver
+    // of a `var self` method may not.
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"))[Err(CheckErr { line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, msg: "'become' needs a call", decl: -1, notes: [] })]
     fun check_become(var self, ve: Expr) -> Result<int32, CheckErr> {
-        if self.lambda_depth > 0 { return Err(terr_at(ve.line, ve.col, ve.sp, "'become' can't stand in a lambda")) }
-        if self.in_async { return Err(terr_at(ve.line, ve.col, ve.sp, "'become' can't stand in an async function")) }
+        if self.in_async { return self.check_become_await(ve) }
+        let in_lambda = self.lambda_depth > 0
+        if in_lambda && !self.lams[^1].known {
+            return Err(terr_at(ve.line, ve.col, ve.sp, "'become' in a lambda needs the lambda's result type: pass the lambda where a function type is expected, or annotate the variable (e.g. 'let f: (int) -> int = …')"))
+        }
         var callee = ve
         var args: [Expr] = []
         match ve.kind {
@@ -8846,19 +8904,23 @@ impl Checker {
         if kind == "" { return Err(terr_at(ve.line, ve.col, ve.sp, "'become' needs a call of a function, a method or a function value")) }
         if opt_has_error(t) || opt_has_error(self.cur_ret) { return Err(poisoned()) }
         if !opt_type_eq(t, self.cur_ret) {
-            var notes: [Note] = []
-            match self.ret_at { Some(te) => { notes = [note_at("the return type is declared here", te.line, te.col, te.sp)] }, None => {} }
-            return Err(with_notes(terr_at(ve.line, ve.col, ve.sp, format("'become' needs a call returning {}, found {}", quoted_or_nothing(self.cur_ret), quoted_or_nothing(t))), notes))
+            return Err(self.become_result(ve, t))
         }
-        if kind == "value" && !self.in_param(callee) { return Err(terr_at(callee.line, callee.col, callee.sp, "'become' can only call a function value that is (a part of) a parameter")) }
+        if kind == "value" {
+            // it goes to the value's second entry, which takes any number of words
+            self.become_values.push(self.call_fn)
+            return Ok(0)
+        }
         let target = self.call_target
         // its frame goes, and the caller's position with it (MYLA-435)
         let tfi = self.func_idx(target)
-        if kind != "value" && tfi >= 0 && tracks_caller(self.functions[tfi].decl) { return Err(terr_at(ve.line, ve.col, ve.sp, format("'become' can't call '{}', which reports its caller's position ('#track_caller')", target))) }
+        if tfi >= 0 && tracks_caller(self.functions[tfi].decl) { return Err(terr_at(ve.line, ve.col, ve.sp, format("'become' can't call '{}', which reports its caller's position ('#track_caller')", target))) }
         var all: [Expr] = []
+        var method = ""
         match callee.kind {
             ExprKind.GetField(recv, f) => {
                 if kind == "method" {
+                    method = f
                     // the method changes the receiver of the call that `become` ends
                     let on_self = match recv.kind { ExprKind.Name(n) => n == "self", _ => false }
                     if self.call_mutates && !on_self { return Err(terr_at(recv.line, recv.col, recv.sp, format("'become' can call the mutating method '{}' only on 'self'", f))) }
@@ -8867,102 +8929,161 @@ impl Checker {
             },
             _ => {},
         }
-        // named arguments in their parameters' places (D317)
-        let given = match self.rewrites.get(ve.id) { Some(c) => call_args_of(c), None => args }
-        for a in given { all.push(a) }
-        var i = 0
-        while i < all.len() {
-            let arg = all[i]
-            if self.resolved.contains(arg.id) {
-                let at = self.passed_type(arg.id)
-                if !has_error(at) && !is_scalar_type(at) {
-                    let frame = is_frame_value(at)
-                    if kind == "value" {
-                        // a function value borrows what it gets: a pointer to
-                        // an aggregate, a heap value
-                        if !self.in_param(arg) || self.object_casts.contains(arg.id) {
-                            if frame { return Err(terr_at(arg.line, arg.col, arg.sp, format("'become' can only pass a '{}' that is (a part of) a parameter", type_name(at)))) }
-                            return Err(terr_at(arg.line, arg.col, arg.sp, format("'become' can only pass a '{}' to a function value when it is (a part of) a parameter", type_name(at))))
-                        }
-                        let root = root_name(arg)
-                        self.passed_on.push(PassedOn { func: self.fun_name, index: self.param_index(root), name: root, line: arg.line, col: arg.col, sp: arg.sp, decl: self.cur_decl })
-                    } else if is_tfunc_type(at) {
-                        // a function or method takes a struct, tuple or enum
-                        // by value (D88) and a heap value owned (D87); a
-                        // function value it gets by its address
-                        if !self.in_param(arg) { return Err(terr_at(arg.line, arg.col, arg.sp, format("'become' can only pass a '{}' that is (a part of) a parameter", type_name(at)))) }
-                    } else if !(i == 0 && self.call_mutates) {
-                        // (a `var self` receiver is its caller's variable)
-                        let key = format("{}\t{}", target, i)
-                        if !self.handovers.contains(key) { self.handovers[key] = Handover { func: target, index: i, by: self.fun_name, line: arg.line, col: arg.col, sp: arg.sp } }
-                    }
-                }
-            }
-            i = i + 1
-        }
+        for a in args { all.push(a) }
+        // on an object it goes to the method's second entry (D945), which
+        // takes any number of words
+        if all.len() > 0 && self.resolved.contains(all[0].id) && is_object(self.passed_type(all[0].id)) && self.call_trait != "" { return Ok(0) }
         // its argument words, counted once every hand-over is known
         // (`check_become_words`)
         var ats: [Type] = []
         for a in all {
-            if self.resolved.contains(a.id) { ats.push(self.passed_type(a.id)) } else { ats.push(Type.TBool) }
+            let known = self.resolved.contains(a.id)
+            ats.push(if known { self.passed_type(a.id) } else { Type.TBool })
+            // (a `var self` receiver is its caller's variable)
+            if known && !(ats.len() == 1 && self.call_mutates) { self.note_handover(target, method, ats.len() as int32 - 1, ats[^1]) }
         }
         // and the defaults the call leaves to its trailing parameters (D136),
         // as their parameters' types say (the defaults may not be checked yet)
         var defaults: [str] = []
         if self.call_defaults.contains(ve.id) {
-            let fi = self.func_idx(target)
-            var k = ats.len()
             for d in self.call_defaults[ve.id] {
+                let k = ats.len() as int32
                 // (one whose type is a type parameter: the default's, D530)
                 if self.default_types.contains(d.id) { ats.push(self.default_types[d.id]) }
-                else if fi >= 0 && k < self.functions[fi].params.len() { ats.push(self.functions[fi].params[k]) } else { ats.push(Type.TBool) }
-                // handed over as an argument is, above (MYLA-1800); a
-                // function value would live in the frame that goes
-                let dt = ats[^1]
-                if !has_error(dt) && is_tfunc_type(dt) { return Err(terr_at(ve.line, ve.col, ve.sp, format("'become' can only pass a '{}' that is (a part of) a parameter, not the default this call leaves to '{}'", type_name(dt), if fi >= 0 { self.functions[fi].decl.params[k].name } else { "a parameter" }))) }
-                if !has_error(dt) && !is_scalar_type(dt) {
-                    let key = format("{}\t{}", target, k)
-                    if !self.handovers.contains(key) { self.handovers[key] = Handover { func: target, index: k, by: self.fun_name, line: ve.line, col: ve.col, sp: ve.sp } }
-                }
-                if fi >= 0 && k < self.functions[fi].decl.params.len() { defaults.push(self.functions[fi].decl.params[k].name) }
-                k = k + 1
+                else if tfi >= 0 && k < self.functions[tfi].params.len() { ats.push(self.functions[tfi].params[k]) } else { ats.push(Type.TBool) }
+                self.note_handover(target, "", k, ats[^1])
+                if tfi >= 0 && k < self.functions[tfi].decl.params.len() { defaults.push(self.functions[tfi].decl.params[k].name) }
             }
         }
-        self.become_words.push(BecomeWords { func: self.fun_name, target: target, value: kind == "value", mutates: self.call_mutates, args: ats, defaults: defaults, line: ve.line, col: ve.col, sp: ve.sp, decl: self.cur_decl })
+        // (a lambda passes on any number, `Lower.needs_second`)
+        if !in_lambda { self.become_words.push(BecomeWords { func: self.fun_name, target: target, mutates: self.call_mutates, args: ats, defaults: defaults, line: ve.line, col: ve.col, sp: ve.sp, decl: self.cur_decl }) }
         return Ok(0)
+    }
+
+    // `become` at `ve` of a call returning `t`, which isn't what the function
+    // returns.
+    fun become_result(self, ve: Expr, t: Option<Type>) -> CheckErr {
+        var notes: [Note] = []
+        if self.lambda_depth == 0 { match self.ret_at { Some(te) => { notes = [note_at("the return type is declared here", te.line, te.col, te.sp)] }, None => {} } }
+        return with_notes(terr_at(ve.line, ve.col, ve.sp, format("'become' needs a call returning {}, found {}", quoted_or_nothing(self.cur_ret), quoted_or_nothing(t))), notes)
+    }
+
+    // `become await f(x)` (`ve`: `await f(x)`, D946) in an async function: any
+    // awaited call, with any arguments, as its frame has copies of them. Only
+    // a method that changes its receiver gives that back to its caller: a
+    // struct's `var self` method may go on with another one on `self`, and
+    // nothing else may call one.
+    #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"))[Err(CheckErr { line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, msg: "'become' needs a call", decl: -1, notes: [] })]
+    fun check_become_await(var self, ve: Expr) -> Result<int32, CheckErr> {
+        let help = (s: str) => [Note { label: "help", msg: s, line: 0, col: 0, sp: no_span() }]
+        var op = ve
+        match ve.kind {
+            ExprKind.Await(x) => { op = x },
+            ExprKind.Call(c, _, _) => {
+                // (an async call says that it needs an `await`)
+                self.infer_node(ve, self.cur_ret)?
+                return Err(with_notes(terr_at(ve.line, ve.col, ve.sp, "'become' in an async function needs an 'await'"), help("write 'return': a function that isn't async can't call back into this one, so nothing piles up")))
+            },
+            ExprKind.Try(x) => { return Err(terr_at(ve.line, ve.col, ve.sp, "'become' needs a call, not a '?'")) },
+            _ => { return Err(terr_at(ve.line, ve.col, ve.sp, "'become' needs a call")) },
+        }
+        var recv: Option<Expr> = None
+        match op.kind {
+            ExprKind.Call(Expr { id: _, line: _, col: _, sp: _, kind: ExprKind.GetField(r, _) }, _, _) => { recv = Some(r) },
+            ExprKind.Call(_, _, _) => {},
+            _ => { return Err(with_notes(terr_at(op.line, op.col, op.sp, "'become await' needs a call"), help("await the child task first, then 'return'"))) },
+        }
+        self.call_kind_id = -1
+        let t = self.infer_node(ve, self.cur_ret)?
+        if opt_has_error(t) || opt_has_error(self.cur_ret) { return Err(poisoned()) }
+        // (in a lambda whose result isn't known: what it is found from, as by
+        // a `return`)
+        if self.lambda_infer_active && !self.has_cur_ret { self.lambda_infer.push(MatchVal { ty: match t { Some(r) => r, None => Type.TTuple([]) }, node: Some(ve) }) }
+        else if !opt_type_eq(t, self.cur_ret) { return Err(self.become_result(ve, t)) }
+        let changes = self.call_kind_id == op.id && self.call_kind == "method" && self.call_mutates && !self.is_actor(self.call_key)
+        var on_self = false
+        if changes {
+            if let Some(r) = recv {
+                on_self = match r.kind { ExprKind.Name(n) => n == "self", _ => false }
+                if !on_self { return Err(with_notes(terr_at(r.line, r.col, r.sp, "'become await' can call a method that changes its receiver only on 'self'"), help("await the call first, then 'return'"))) }
+            }
+        }
+        if self.lambda_depth == 0 && !on_self && !self.is_actor(self.cur_key) {
+            let gives_back = match self.functions[self.func_idx(self.fun_name)].decl.receiver { Some(r) => r == "var self", None => false }
+            if gives_back { return Err(with_notes(terr_at(ve.line, ve.col, ve.sp, "in a 'var self' method 'become await' can only call another 'var self' method of 'self'"), help("the caller gets the changed 'self' back as this method ends: await the call first, then 'return'"))) }
+        }
+        // the frames hand themselves over, so the program has frames
+        self.passes_frames = true
+        self.met_task(ve.line, ve.col, ve.sp)
+        return Ok(0)
+    }
+
+    // The program has an `async let` or a `become await`, here first: its
+    // async functions run on frames of their own.
+    fun met_task(var self, line: int32, col: int32, sp: SrcSpan) {
+        if self.task_line != 0 { return }
+        self.task_line = line
+        self.task_col = col
+        self.task_sp = sp
+        self.task_node = self.cur_decl
+    }
+
+    // A `become` passes a value of the type `t` to the parameter `index` of
+    // `target`, or of the method `method` of the trait of a bound: a struct,
+    // tuple or enum by value (D88), a heap value owned (D87). A function value
+    // goes by its address where the caller keeps it, else to the function's
+    // second entry (`Lower.call_with`).
+    fun note_handover(var self, target: str, method: str, index: int32, t: Type) {
+        if has_error(t) || is_scalar_type(t) || is_tfunc_type(t) { return }
+        let key = format("{}\t{}", target, index)
+        if !self.handovers.contains(key) { self.handovers[key] = Handover { func: target, index: index } }
+        if method != "" && self.call_trait != "" { self.trait_handovers.push(TraitHandover { tr: self.call_trait, method: method, index: index }) }
+    }
+
+    // What a `become` through a bound hands over, noted for the method of each
+    // of the trait's impls (MYLA-2476): the method that a bound's instance
+    // calls takes it over as one called by its name does.
+    fun hand_to_impls(var self) {
+        for h in self.trait_handovers {
+            for p in self.trait_impls {
+                if p.trait_name != h.tr { continue }
+                let name = p.key + "." + h.method
+                if self.func_idx(name) < 0 { continue }
+                let key = format("{}\t{}", name, h.index)
+                if !self.handovers.contains(key) { self.handovers[key] = Handover { func: name, index: h.index } }
+            }
+        }
+    }
+
+    // The types of the function values that need a second entry: those that a
+    // `become` calls, and those that the entry of one of these calls in its
+    // turn. A type with type parameters stands for each of its instances.
+    fun second_entries(self) -> [Type] {
+        var out = self.become_values
+        var i = 0
+        while i < out.len() {
+            for l in self.fn_links { if fits_shape(out[i], l.made) && !out.any((t) => type_eq(t, l.calls)) { out.push(l.calls) } }
+            i += 1
+        }
+        return out
     }
 
     // The argument words past the registers go where the function's own
     // came, which its caller pops (D119): a `become` can't pass more of them
     // than its function received. A struct, tuple or enum a `become` hands
     // over travels by value, its words in the argument words (D88), as the
-    // parameter it goes to then always does.
+    // parameter it goes to then always does. What counts is the function as it
+    // is written: its second entry, which received none there, goes to its
+    // callee's (`Lower.needs_second`).
     fun check_become_words(var self) {
         for b in self.become_words {
             if self.full() { return }
             let caller = self.functions[self.func_idx(b.func)]
-            var passed = 0
-            var received = 0
-            match caller.ret {
-                Some(rt) => {
-                    if is_aggregate_type(rt) {
-                        passed = 1
-                        received = 1
-                    }
-                },
-                None => {},
-            }
-            var i = 0
-            while i < b.args.len() {
-                passed = passed + 1
-                if !b.value && !(i == 0 && b.mutates) { passed = passed + self.by_value_words(b.target, i, b.args[i]) }
-                i = i + 1
-            }
-            i = 0
-            while i < caller.params.len() {
-                received = received + 1 + self.by_value_words(b.func, i, caller.params[i])
-                i = i + 1
-            }
+            let result = match caller.ret { Some(rt) => if is_aggregate_type(rt) { 1 } else { 0 }, None => 0 }
+            var passed = result
+            for i in 0..b.args.len() { passed += 1 + if i == 0 && b.mutates { 0 } else { self.by_value_words(b.target, i, b.args[i]) } }
+            var received = result
+            for i in 0..caller.params.len() { received += 1 + self.by_value_words(b.func, i, caller.params[i]) }
             if passed > REG_ARG_WORDS && passed > received {
                 var msg = format("'become' passes {} argument words, {} of them on the stack, but '{}' received {} there", passed, passed - REG_ARG_WORDS, b.func, max_int(received - REG_ARG_WORDS, 0))
                 // the defaults the call leaves are passed too (D136, MYLA-293)
@@ -9099,52 +9220,6 @@ impl Checker {
             _ => {},
         }
         return self.value_words(t)
-    }
-
-    // Whether `e` is a parameter of the function being checked or a field or
-    // element of one, which lives in its caller's storage.
-    #test(checker_on("[int]"), Expr { id: 5, line: 8, col: 12, sp: SrcSpan { sline: 8, scol: 12, eline: 8, ecol: 13 }, kind: ExprKind.Name("g") })[false]
-    fun in_param(self, e: Expr) -> bool {
-        var x = e
-        var walking = true
-        while walking {
-            match x.kind {
-                ExprKind.GetField(t, f) => { x = t },
-                ExprKind.TupleIndex(t, k) => { x = t },
-                _ => { walking = false },
-            }
-        }
-        let n = match x.kind { ExprKind.Name(nm) => nm, _ => "" }
-        if n == "" { return false }
-        var i = self.frames.len() - 1
-        while i >= 0 {
-            if contains_str(self.frames[i].names, n) { return i == 0 }
-            i = i - 1
-        }
-        return false
-    }
-
-    #test(checker_on("fun main() { print(1 + 2) }"), "p")[-1]
-    fun param_index(self, name: str) -> int32 {
-        var i = 0
-        while i < self.frames[0].names.len() {
-            if self.frames[0].names[i] == name { return i }
-            i = i + 1
-        }
-        return -1
-    }
-
-    // A heap value a `become` passes on to a function value stays its
-    // caller's, so a `become` can't hand one over to that parameter.
-    fun check_passed_on(var self) {
-        for p in self.passed_on {
-            let key = format("{}\t{}", p.func, p.index)
-            if !self.handovers.contains(key) { continue }
-            if self.full() { return }
-            let h = self.handovers[key]
-            let msg = format("'become' can't pass '{}' on to a function value: a 'become' in '{}' hands it over to '{}'", p.name, h.by, p.func)
-            self.errs.push(CheckErr { line: p.line, col: p.col, sp: p.sp, msg: msg, decl: p.decl, notes: [note_at("it is handed over here", h.line, h.col, h.sp)] })
-        }
     }
 
     // -- concurrency (D89; types.py: _check_isolation, _infer_await, ...) ----
@@ -9396,6 +9471,7 @@ impl Checker {
         }
         if why == "" { return Ok(0) }
         self.suspended = e.id
+        self.plain_awaits.remove(e.id)
         if !self.awaited.contains(e.id) { return Err(terr_at(e.line, e.col, e.sp, why)) }
         return Ok(0)
     }
@@ -9407,12 +9483,7 @@ impl Checker {
         if !self.in_async { return Err(terr_at(s.line, s.col, s.sp, "'async let' can only stand in an async function")) }
         // its scope would wait for the child: a suspension (D135)
         if self.defer_at >= 0 { return Err(terr_at(s.line, s.col, s.sp, "a deferred block can't start a task: it runs as its block ends, without suspending")) }
-        if self.task_line == 0 {
-            self.task_line = s.line
-            self.task_col = s.col
-            self.task_sp = s.sp
-            self.task_node = self.cur_decl
-        }
+        self.met_task(s.line, s.col, s.sp)
         var declared: Option<Type> = None
         match ty { Some(te) => { declared = Some(self.resolve_annotation(te)?) }, None => {} }
         var t: Option<Type> = None
@@ -9446,8 +9517,27 @@ impl Checker {
         self.call_target = target
         self.call_mutates = mutates
         self.call_key = key
+        self.call_trait = ""
         self.call_async = asy
-        if mutates && self.actor_self != "" { self.mutating_calls[e.id] = true }
+        // (an actor in a field: its handle stays the same, D943)
+        if mutates && self.actor_self != "" && !self.is_actor(key) { self.mutating_calls[e.id] = true }
+    }
+
+    // The call `e` of the function `what` (`T.open`) without `self` (D172),
+    // marked if it is async; a plain one is no call that `become` knows.
+    fun mark_static(var self, e: Expr, what: str, asy: bool) {
+        if asy { self.mark_call(e, "function", what, false, "", true) }
+    }
+
+    // The call `e` of `sig`, a plain method that meets a trait's async one,
+    // may stand under `await`, as it does through a bound (D942). It never
+    // suspends, unless it is a call into another actor, which
+    // `check_suspension` finds.
+    fun allow_await(var self, e: Expr, sig: FuncSig) {
+        if self.awaited.contains(e.id) && self.awaitable.contains(sig.name) {
+            self.suspended = e.id
+            if self.actor_self != "" { self.plain_awaits[e.id] = true }
+        }
     }
 
     #test(checker_on("[int]"), BindElem.BWild, Type.TParam("T"), false)[Ok(0)]
@@ -10934,18 +11024,13 @@ impl Checker {
     }
 
     // The help for a struct or enum `t` that isn't std.data.json's or std.data.toml's
-    // trait `trnm`: the derive that gives it one. A TCP stream isn't a
-    // descriptor `std.io` can wait for (`Pollable`): its lines in a task
-    // come from std.net's line reader (MYLA-548).
+    // trait `trnm`: the derive that gives it one.
     #test(checker_on("struct P { x: int }"), Type.TStruct("P", []), "ToJson")[[]]
     fun json_help(self, t: Type, trnm: str) -> [Note] {
         let name = match t {
             Type.TStruct(n, a) => n,
             Type.TEnum(n, a) => n,
             _ => "",
-        }
-        if name == "std$net$TcpStream" && trnm == "std$io$Pollable" {
-            return [Note { label: "help", msg: "in a task, read a TCP stream's lines with 'net.line_reader(s)' and 'await r.read_line_async()'", line: 0, col: 0, sp: no_span() }]
         }
         for f in [json_serial(), toml_serial()] {
             match self.serial_prefix(f) {
@@ -12636,7 +12721,7 @@ impl Checker {
             }
             waiting = rest
         }
-        self.check_passed_on()
+        self.hand_to_impls()
         self.check_become_words()
         self.check_instance_growth()
         if self.errs.len() > 0 { return Err(unmangled_all(self.errs, self.known_names())) }
@@ -12964,7 +13049,7 @@ impl Checker {
                     match fd.body {
                         Some(b) => {
                             let (changes, examines) = self.self_effects(self.actor_self)
-                            var r = Reentrancy { epoch: 0, checked: [:], locals: [:], awaits: [], out: [], changes: changes, examines: examines, mutators: self.mutating_calls }
+                            var r = Reentrancy { epoch: 0, checked: [:], locals: [:], awaits: [], out: [], changes: changes, examines: examines, mutators: self.mutating_calls, plain: self.plain_awaits }
                             r.block(b)
                             if !contains_str(self.allowed, "reentrancy") {
                                 for w in r.out { self.warnings.push(CheckErr { line: w.line, col: w.col, sp: w.sp, msg: w.msg, decl: id, notes: w.notes }) }
@@ -13081,7 +13166,7 @@ impl Checker {
     // Collect `e`, the error of a declaration's part, and go on (types.py:
     // _record): Err(stopped()) at MAX_ERRORS. A part that depends on the
     // error type has nothing to collect.
-    #test(checker_on("[int]"), CheckErr { line: 5, col: 5, sp: SrcSpan { sline: 5, scol: 5, eline: 5, ecol: 32 }, msg: "a trait method can't be async", decl: -1, notes: [] })[Ok(0)]
+    #test(checker_on("[int]"), CheckErr { line: 5, col: 5, sp: SrcSpan { sline: 5, scol: 5, eline: 5, ecol: 32 }, msg: "duplicate method 'a' in trait 'T'", decl: -1, notes: [] })[Ok(0)]
     fun record(var self, e: CheckErr) -> Result<int32, CheckErr> {
         if is_poisoned(e) { return Ok(0) }
         if is_stopped(e) { return Err(e) }
@@ -14312,6 +14397,7 @@ impl Checker {
             i = i + 1
         }
         self.mark_call(e, "value", "", false, "", is_async_func(ft))
+        self.call_fn = ft
         return Ok(rr)
     }
 
@@ -14678,6 +14764,7 @@ impl Checker {
                 if sig.type_params.len() > 0 {
                     let gr = self.infer_generic_method(e, sig, field, recv_type, args, expected)?
                     self.mark_call(e, "method", sig.name, recv == "var self", mkey, sig.decl.is_async)
+                    self.allow_await(e, sig)
                     return Ok(gr)
                 }
                 if call_targs(e).len() > 0 { return Err(not_generic(e, format("method '{}'", field))) }
@@ -14691,6 +14778,7 @@ impl Checker {
                     i = i + 1
                 }
                 self.mark_call(e, "method", sig.name, recv == "var self", mkey, sig.decl.is_async)
+                self.allow_await(e, sig)
                 return Ok(sig.ret)
             },
         }
@@ -14791,7 +14879,8 @@ impl Checker {
                 if !type_eq(at, pt) { return Err(terr_at(args[i].line, args[i].col, args[i].sp, format("argument type mismatch in call to '{}': expected '{}', found '{}'", field, type_name(pt), type_name(at)))) }
                 i += 1
             }
-            self.mark_call(e, "method", "", m.receiver == "var self", "", false)
+            self.mark_call(e, "method", "", m.receiver == "var self", "", m.is_async)
+            self.call_trait = tr
             return Ok(Some(match m.ret { Some(rt) => Some(subst_self(rt, me, pmap)), None => None }))
         }
         return Ok(None)
@@ -14847,7 +14936,12 @@ impl Checker {
         }
         self.static_calls[e.id] = st
         let what = format("{}.{}", tn, field)
-        if sig.type_params.len() > 0 { return self.infer_generic_call(e, what, sig, args, expected) }
+        if sig.type_params.len() > 0 {
+            let gr = self.infer_generic_call(e, what, sig, args, expected)?
+            self.mark_static(e, what, sig.decl.is_async)
+            self.allow_await(e, sig)
+            return Ok(gr)
+        }
         let args = self.positional_args(e, sig.decl.params, 0, args, format("function '{}'", what))?
         self.call_arity(e, sig, 0, args.len(), format("function '{}'", what))?
         if call_targs(e).len() > 0 { return Err(not_generic(e, format("function '{}'", what))) }
@@ -14860,6 +14954,8 @@ impl Checker {
             }
             i = i + 1
         }
+        self.mark_static(e, what, sig.decl.is_async)
+        self.allow_await(e, sig)
         return Ok(sig.ret)
     }
 
@@ -14900,6 +14996,7 @@ impl Checker {
                     }
                     self.static_calls[e.id] = me
                     self.on_type_params = true
+                    self.mark_static(e, format("{}.{}", pn, field), m.is_async)
                     return Ok(match m.ret { Some(rt) => Some(subst_self(rt, me, pmap)), None => None })
                 }
             }
@@ -15088,7 +15185,7 @@ impl Checker {
         self.lambda_depth = self.lambda_depth + 1
         let collecting = params.len() == 1 && params[0].name.starts_with("%list")
         let action = params.len() == 1 && params[0].name.starts_with("%acts")
-        self.lams.push(LamAt { base: self.frames.len() - 1, line: e.line, col: e.col, sp: e.sp, defer_at: self.defer_at, loop_depth: self.loop_depth, collecting: collecting, action: action })
+        self.lams.push(LamAt { base: self.frames.len() - 1, line: e.line, col: e.col, sp: e.sp, defer_at: self.defer_at, loop_depth: self.loop_depth, collecting: collecting, action: action, known: match want_ret { Some(w) => true, None => have_exp && is_none_type(exp_ret) } })
         // a loop around a lambda is no loop of its body (MYLA-1000: `break`
         // in one was accepted)
         self.loop_depth = 0
@@ -15219,7 +15316,11 @@ impl Checker {
             }
             i = i + 1
         }
-        return Ok(Type.TFunc(hole_types, pt.ret))
+        let made = Type.TFunc(hole_types, pt.ret)
+        // (a function value has no name, `func_to_partial_res`)
+        if pt.name == "" { self.fn_links.push(FnLink { made: made, calls: Type.TFunc(param_types, pt.ret), jumps: param_types.len() < REG_ARG_WORDS }) }
+        else if pt.changes { self.fn_links.push(FnLink { made: made, calls: made, jumps: false }) }
+        return Ok(made)
     }
 
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), expr_of("a.b[0]"))[Err(CheckErr { line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, msg: "'_' partial application requires a function, method, or function value", decl: -1, notes: [] })]
@@ -15245,7 +15346,7 @@ impl Checker {
         if sig.type_params.len() > 0 { return Err(terr_at(e.line, e.col, e.sp, format("cannot partially apply the generic function '{}'", nm))) }
         if sig.decl.is_async { return Err(terr_at(e.line, e.col, e.sp, "an async function can't be partially applied")) }
         if tracks_caller(sig.decl) { return Err(tracked_as_value(e, nm)) }
-        return Ok(PartialTgt { params: sig.params, ret: sig.ret, name: nm })
+        return Ok(PartialTgt { params: sig.params, ret: sig.ret, name: nm, changes: false })
     }
 
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"), expr_of("a.b[0]"), expr_of("a.b[0]"), "a")[Err(CheckErr { line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, msg: "unknown name 'a'", decl: -1, notes: [] })]
@@ -15304,7 +15405,7 @@ impl Checker {
                             rest.push(sig.params[i])
                             i = i + 1
                         }
-                        return Ok(Some(PartialTgt { params: rest, ret: sig.ret, name: field }))
+                        return Ok(Some(PartialTgt { params: rest, ret: sig.ret, name: field, changes: match sig.decl.receiver { Some(r) => r == "var self", None => false } }))
                     },
                     None => {},
                 }
@@ -15316,10 +15417,10 @@ impl Checker {
     }
 }
 
-#test(Type.TFunc([Type.TInt(32, true)], Some(Type.TInt(32, true))), expr_of("-n * 2"))[Ok(PartialTgt { params: [Type.TInt(32, true)], ret: Some(Type.TInt(32, true)), name: "" })]
+#test(Type.TFunc([Type.TInt(32, true)], Some(Type.TInt(32, true))), expr_of("-n * 2"))[Ok(PartialTgt { params: [Type.TInt(32, true)], ret: Some(Type.TInt(32, true)), name: "", changes: false })]
 fun func_to_partial_res(t: Type, e: Expr) -> Result<PartialTgt, CheckErr> {
     match t {
-        Type.TFunc(p, r) => { return Ok(PartialTgt { params: p, ret: r, name: "" }) },
+        Type.TFunc(p, r) => { return Ok(PartialTgt { params: p, ret: r, name: "", changes: false }) },
         Type.TAsync(f) => { return Err(terr_at(e.line, e.col, e.sp, "an async function can't be partially applied")) },
         _ => {},
     }
@@ -15365,7 +15466,7 @@ fun func_type(ps: [Type], r0: Option<Type>, asy: bool) -> Type {
 
 // A partially applied callee: its parameter and return types, and the name a
 // call to it reports ("" for a function value).
-pub struct PartialTgt { params: [Type], ret: Option<Type>, name: str }
+pub struct PartialTgt { params: [Type], ret: Option<Type>, name: str, changes: bool }
 
 
 
@@ -15796,11 +15897,12 @@ fun starts(s: str, prefix: str) -> bool {
 // from, `awaits` the `await` that started each epoch after the first.
 // `changes` and `examines`: the fields each synchronous method of the actor
 // changes and examines, through the methods it calls (MYLA-171); `mutators`
-// the calls of `var self` methods, by node id (MYLA-394).
-struct Reentrancy { epoch: int32, checked: [str: int32], locals: [str: Taint], awaits: [Expr], out: [CheckErr], changes: [str: [str]], examines: [str: [str]], mutators: [int32: bool] }
+// the calls of `var self` methods, by node id (MYLA-394); `plain` the awaited
+// calls that never suspend (D942), so that no epoch starts there.
+struct Reentrancy { epoch: int32, checked: [str: int32], locals: [str: Taint], awaits: [Expr], out: [CheckErr], changes: [str: [str]], examines: [str: [str]], mutators: [int32: bool], plain: [int32: bool] }
 
 impl Reentrancy {
-    #test(Reentrancy { epoch: 0, checked: [:], locals: [:], awaits: [], out: [], changes: [:], examines: [:], mutators: [:] }, expr_of("-n * 2"))[Reads { fields: [], names: [], awaits: [], examines: [:] }]
+    #test(Reentrancy { epoch: 0, checked: [:], locals: [:], awaits: [], out: [], changes: [:], examines: [:], mutators: [:], plain: [:] }, expr_of("-n * 2"))[Reads { fields: [], names: [], awaits: [], examines: [:] }]
     fun scan(self, e: Expr) -> Reads {
         var r = Reads { fields: [], names: [], awaits: [], examines: self.examines }
         r.expr(e, self.locals)
@@ -15868,13 +15970,13 @@ impl Reentrancy {
     // `if` or a `while`, a match's scrutinee and guards and the left side of
     // `&&` and `||` are conditions; a match's block arms are statements, and
     // a lambda runs elsewhere.
-    #test(Reentrancy { epoch: 0, checked: ["balance": 0], locals: [:], awaits: [], out: [], changes: [:], examines: [:], mutators: [:] }, Expr { id: 26, line: 22, col: 20, sp: SrcSpan { sline: 22, scol: 20, eline: 22, ecol: 25 }, kind: ExprKind.BoolLit(false) }, true)[0]
+    #test(Reentrancy { epoch: 0, checked: ["balance": 0], locals: [:], awaits: [], out: [], changes: [:], examines: [:], mutators: [:], plain: [:] }, Expr { id: 26, line: 22, col: 20, sp: SrcSpan { sline: 22, scol: 20, eline: 22, ecol: 25 }, kind: ExprKind.BoolLit(false) }, true)[0]
     fun ordered(var self, e: Expr, cond: bool) -> int32 {
         match e.kind {
             ExprKind.Lambda(ps, rt, body, asy) => {},
             ExprKind.Await(x) => {
                 self.ordered(x, cond)
-                self.suspend([e])
+                if !self.plain.contains(x.id) { self.suspend([e]) }
             },
             ExprKind.GetField(t, f) => {
                 match t.kind {

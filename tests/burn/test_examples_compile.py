@@ -28,7 +28,7 @@ EXAMPLES = [
     "calls.my",
     "nn_xor.my",
     "ui_counter.my", "ui_todo.my", "ui_converter.my", "ui_settings.my", "ui_timer.my", "ui_notes.my", "ui_title_bar.my", "ui_animation.my",
-    "concurrency.my",
+    "concurrency.my", "async_tail_calls.my",
 ]
 # Examples the compiler doesn't build yet (concurrency.my builds since
 # MYLA-137 and prints what the interpreter prints on any number of workers).

@@ -1,0 +1,5 @@
+type error: method 'name' in impl of trait 'Named' for 'File' can't be 'async': the trait's method isn't, and it is called without 'await'
+  --> examples/errors/type_impl_async_of_plain_method.my:13:5
+   |
+13 |     async fun name(self) -> str { return self.path }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

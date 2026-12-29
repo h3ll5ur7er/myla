@@ -424,6 +424,35 @@ FIELD_MUTATOR_WARNINGS: dict[str, tuple[str, list[str]]] = {
         []),
 }
 
+# MYLA-2489: the D95 walk where an actor implements a trait: an async method
+# of an impl is one of the actor's, a call through the trait's methods of
+# another actor suspends, and an awaited plain method of the actor itself or
+# of a struct (D942) doesn't. The warnings' first lines, then `ok`.
+_STORE = ("trait Store {\n    async fun load(self) -> int\n    async fun take(self, other: Till) -> int\n}\n"
+          "actor Till {\n    n: int,\n}\nimpl Store for Till {\n    fun load(self) -> int { return self.n }\n"
+          "    fun take(var self, other: Till) -> int { return 0 }\n}\n"
+          "struct Box {\n    n: int,\n}\nimpl Store for Box {\n    fun load(self) -> int { return self.n }\n"
+          "    fun take(self, other: Till) -> int { return 0 }\n}\n"
+          "actor Shop {\n    items: [int],\n    box: Box,\n}\nimpl Store for Shop {\n"
+          "    fun load(self) -> int { return self.items.len() }\n"
+          "    async fun take(var self, other: Till) -> int {\n        if self.items.len() == 0 { return 0 }\n"
+          "BODY    }\n}\n")
+TRAIT_ACTOR_WARNINGS: dict[str, tuple[str, list[str]]] = {
+    "another_actor": (_STORE.replace("BODY", "        let n = await other.load()\n        return self.items.pop() + n\n"),
+        ["warn 28 30 28:16-28:32 " + _W.format(f="items")]),
+    "through_a_bound": (_STORE.replace("BODY", "        let n = await size(other)\n        return self.items.pop() + n\n") +
+        "async fun size<S: Store>(s: S) -> int { return await s.load() }\n",
+        ["warn 28 30 28:16-28:32 " + _W.format(f="items")]),
+    "quiet_own_plain_method": (_STORE.replace("BODY", "        let n = await self.load()\n        return self.items.pop() + n\n"), []),
+    "quiet_plain_method_of_a_struct": (_STORE.replace("BODY", "        let n = await self.box.load() + await Box { n: 1 }.load()\n        return self.items.pop() + n\n"), []),
+    # an actor's `var self` method doesn't change the field that holds its handle
+    "quiet_actor_in_a_field": ("actor Log {\n    n: int,\n}\nimpl Log {\n    fun size(self) -> int { return self.n }\n"
+                               "    fun clear(var self) { self.n = 0 }\n}\nactor Shop {\n    log: Log,\n}\nimpl Shop {\n"
+                               "    async fun tidy(self) {\n        if await self.log.size() > 3 { await self.log.clear() }\n    }\n}\n", []),
+    "own_async_method": (_STORE.replace("BODY", "        let n = await self.take(other)\n        return self.items.pop() + n\n"),
+        ["warn 28 30 28:16-28:32 " + _W.format(f="items")]),
+}
+
 # Verdicts a later decision changed from the retired Python checker's
 # recording, pinned here.
 SUPERSEDED: dict[str, str] = {
@@ -646,6 +675,17 @@ class SelfHostedCheckerParity(unittest.TestCase):
         # MYLA-394: a field's mutator inside an expression, as a statement's
         with tempfile.TemporaryDirectory() as tmp:
             for name, (source, warns) in FIELD_MUTATOR_WARNINGS.items():
+                with self.subTest(case=name):
+                    path = os.path.join(tmp, name + ".my")
+                    with open(path, "w", encoding="utf-8") as fh:
+                        fh.write(source)
+                    lines = self._myla_check(path).split("\n")
+                    self.assertEqual([l for l in lines if l.startswith("warn ")], warns)
+                    self.assertEqual(lines[-1], "ok")
+
+    def test_warnings_where_actors_implement_traits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, (source, warns) in TRAIT_ACTOR_WARNINGS.items():
                 with self.subTest(case=name):
                     path = os.path.join(tmp, name + ".my")
                     with open(path, "w", encoding="utf-8") as fh:

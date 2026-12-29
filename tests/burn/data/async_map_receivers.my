@@ -1,0 +1,28 @@
+import std.task as task
+trait Adds {
+    async fun go(var self, by: int) -> int
+    async fun at(self) -> int
+}
+struct A { xs: [int] }
+impl Adds for A {
+    async fun go(var self, by: int) -> int {
+        self.xs.push(1)
+        for i in 0..by { await task.sleep(5) }
+        return self.xs.len()
+    }
+    async fun at(self) -> int { return self.xs.len() }
+}
+struct H { m: [str: any Adds], n: [int: [A]] }
+async fun key(k: str) -> str {
+    await task.yield()
+    return k
+}
+async fun main() {
+    let a = A { xs: [] }
+    var h = H { m: ["x": a, "y": a], n: [1: [a, a]] }
+    let kept = h
+    print(await h.m[await key("x")].go(1))
+    print(await h.m["x"].go(await h.m["y"].at()))
+    print(await h.n[1][^1].go(1))
+    print(f"{await h.m["x"].at()} {await h.m["y"].at()} {await h.n[1][1].at()} {await kept.m["x"].at()} {kept.n[1][1].xs.len()}")
+}

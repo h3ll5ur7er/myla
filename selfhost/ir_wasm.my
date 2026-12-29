@@ -1072,7 +1072,7 @@ impl CodeGen {
             Inst.Loc(p) => {},
             Inst.Bind(name, s) => {},
             Inst.Scope(open) => {},
-            _ => { panic("internal error: an ownership instruction reached the wasm translation") },
+            _ => { panic(self.internal("an ownership instruction reached the wasm translation")) },
         }
     }
 
@@ -1191,7 +1191,7 @@ impl CodeGen {
         else if op == ">>" {
             if signed { self.emit("i64.shr_s") } else { self.emit("i64.shr_u") }
         } else {
-            panic(format("internal error: wasm: the integer operation {}", op))
+            panic(self.internal(format("wasm: the integer operation {}", op)))
         }
         self.wasm_wrap(rt)
     }
@@ -1216,7 +1216,7 @@ impl CodeGen {
         self.wasm_get_float(w, a, t)
         self.wasm_get_float(w, b, t)
         let o = if op == "+" { "add" } else if op == "-" { "sub" } else if op == "*" { "mul" } else if op == "/" { "div" } else { "" }
-        if o == "" { panic(format("internal error: wasm: the float operation {}", op)) }
+        if o == "" { panic(self.internal(format("wasm: the float operation {}", op))) }
         self.emit(wasm_ftype(t) + o)
         self.wasm_float_word(t)
     }
@@ -1471,8 +1471,8 @@ impl CodeGen {
             Intrinsic.LeadingZeros(bits) => { self.wasm_bits(w, d, "clz", bits, args) },
             Intrinsic.TrailingZeros(bits) => { self.wasm_bits(w, d, "ctz", bits, args) },
             Intrinsic.CountOnes => { self.wasm_bits(w, d, "popcnt", 64, args) },
-            Intrinsic.SwapBytes(bits) => { panic("internal error: wasm32 has no instruction that swaps bytes") },
-            Intrinsic.MulHigh(signed) => { panic("internal error: wasm32 has no instruction for the high half of a product") },
+            Intrinsic.SwapBytes(bits) => { panic(self.internal("wasm32 has no instruction that swaps bytes")) },
+            Intrinsic.MulHigh(signed) => { panic(self.internal("wasm32 has no instruction for the high half of a product")) },
             Intrinsic.Select => {
                 self.wasm_get(w, args[1])
                 self.wasm_get(w, args[2])
@@ -1644,7 +1644,7 @@ impl CodeGen {
                 self.wasm_table_code(w, table, off, table_words(r, args))
                 self.emit(format("return_call_indirect {}", wasm_sig(table_words(r, args).len())))
             },
-            _ => { panic("internal error: wasm: `become` without a call") },
+            _ => { panic(self.internal("wasm: `become` without a call")) },
         }
     }
 

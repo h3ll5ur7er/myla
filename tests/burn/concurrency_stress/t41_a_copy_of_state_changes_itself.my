@@ -1,0 +1,59 @@
+// As t37, a variable that shares the state's list, changed by its own async
+// method, which runs off the actor (MYLA-2485).
+import std.task as task
+
+struct Buffer { b: [int] }
+
+impl Buffer {
+    async fun add(var self, x: int) -> int {
+        self.b.push(x)
+        await task.yield()
+        return self.b.len()
+    }
+    async fun len(self) -> int { return self.b.len() }
+}
+
+actor Store { xs: [int] }
+
+impl Store {
+    async fun work(self, r: int) -> int {
+        var n = 0
+        for i in 0..r {
+            var b = Buffer { b: self.xs }
+            n += await b.add(i)
+            n += b.b.len() - 4
+            n += await b.len()
+        }
+        return n
+    }
+
+    // Many references to the state, taken and dropped in the actor.
+    fun touch(self, r: int) -> int {
+        var zs: [[int]] = []
+        for i in 0..r { zs.push(self.xs) }
+        return zs.len()
+    }
+
+    fun grow(var self) -> int {
+        self.xs.push(4)
+        return self.xs.len()
+    }
+}
+
+async fun poke(s: Store, k: int) -> int {
+    var n = 0
+    for i in 0..k { n += await s.touch(20) }
+    return n
+}
+
+async fun main() {
+    for round in 0..3 {
+        let s = Store { xs: [1, 2, 3] }
+        async let a = s.work(5000)
+        async let b = poke(s, 5000)
+        async let c = poke(s, 5000)
+        async let d = s.work(5000)
+        let sum = await a + await b + await c + await d
+        print(f"{sum} {await s.grow()}")
+    }
+}

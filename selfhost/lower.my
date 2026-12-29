@@ -36,14 +36,15 @@ from .checker import arith_trait
 from .checker import is_diverging_builtin
 from .codegen import codegen_on, type_job_name, recv_by_address, may_write_expr, list_has_str, contains_int, is_actor_t, is_sb_t, is_async_t, CodeGen, LamJob, PartialJob, Cap, DropEntry, tfunc_params, tfunc_ret, is_hole_expr, mangle_fn, is_aggregate, tuple_elems, is_struct_or_enum_t, is_tfunc, is_overloadable_op, arith_method_cg, enum_name_of, is_tstr, is_cmp, place_root, is_aggregate_opt, arms_may_write, is_cell_t, list_elem, is_list_t, is_map_t, is_str_t, map_key, map_val, format_segments, args_have_hole, success_variant, failure_variant
 from .util import format_specs, written_type_name
-from .tokens import Note, no_span
+from .tokens import Note, SrcSpan, no_span
 from .ir_x86 import slots_at, frame_size
 from .ir import IrFunc, IrBlock, Inst, Term, Slot, Pos, Instance, ENV_WORD, Intrinsic, primitive_intrinsic
 from .ir_util import is_char_type
 from .vector_ops import is_vector, VECTOR_BYTES
 import .vectors as vectors  // `vec` and what it needs, methods of Lower
 import .int_ops as int_ops  // `int_op`, a method of Lower
-from .object_code import ObjectUse, call_inst, is_plain_spec, ANY_FORMAT  // and `into_object`, `object_call`, `object_format`, methods of Lower
+from .second_entry import ComposeJob, changes_self, compose_job, is_second, KEPT, OWNED  // and `second_call`, `become_value`, `own_params`, methods of Lower
+from .object_code import ObjectUse, call_inst, is_plain_spec, is_taken, is_awaiting, TAKEN, ANY_FORMAT  // and `into_object`, `object_call`, `object_format`, methods of Lower
 from .objects import is_object
 from .parser import fused_compound
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
@@ -82,7 +83,7 @@ struct LoopTarget { cont: int32, brk: int32, owners: int32, temps: int32 }
 // `frame_fn`: an async function's frame function (D90), `result` the slot its
 // result goes to (-1: none); `tasks`: the child tasks of the open scopes;
 // `actor_self`: the slot of an actor method's `self`, whose actor its frame
-// function holds between suspensions (D92), or -1; `deep_res`: an actor
+// function holds between suspensions (D92), or -1; `deep_res`: an actor's async
 // method's result is copied deeply before it leaves the actor (D92).
 // `scope_ids`: the open scopes' indices in `f.scope_parent` (MYLA-183).
 // `checked`: integer overflow traps here (D175's checked build, but not in
@@ -92,8 +93,13 @@ struct LoopTarget { cont: int32, brk: int32, owners: int32, temps: int32 }
 // after it runs (`if_stmt`, MYLA-1731). `widths`: the `let`s that hold a
 // vector type's `width()`, each its constant (MYLA-2242). `objects`: the
 // values it puts into trait objects and the traits whose methods it calls
-// through them (`ObjectUse`).
-pub struct Lower { f: IrFunc, cur: int32, scopes: [[Local]], scope_ids: [int32], owners: [[int32]], temps: [[int32]], loops: [LoopTarget], sret: int32, arm_binds: [Local], err: str, lams: [LamJob], partials: [PartialJob], fnvals: [str], holder: [int32], into: int32, placed: [bool], tail: bool, tailed: bool, frame_fn: bool, result: int32, tasks: [TaskSlot], actor_self: int32, actor_off: int32, deep_res: bool, narrow: [int32: int32], wants: [Want], defers: [LDefer], received: int32, refused: [CheckErr], fn_name: str, by_addr: int32, by_addr_t: Type, resized: [str], scanned: bool, below: [LenFact], len_lets: [LenFact], nonneg: [int32], checked: bool, fused: int32, fused_val: int32, caller: int32, cut: bool, widths: [int32: int64], objects: [ObjectUse] }
+// through them (`ObjectUse`). `at`: the statement (or the lambda's expression)
+// being lowered, once `err` is set the one that can't be. `received`: the
+// argument words that a named function's ordinary entry gets (-1: a lambda),
+// `room` those that this entry got (`second_entry.my`), `base` the function's name
+// without its entry's, `keeps_self`: this entry owns the `self` it changes,
+// `composes`: the compositions with functions of their own.
+pub struct Lower { f: IrFunc, cur: int32, scopes: [[Local]], scope_ids: [int32], owners: [[int32]], temps: [[int32]], loops: [LoopTarget], sret: int32, arm_binds: [Local], err: str, lams: [LamJob], partials: [PartialJob], fnvals: [str], holder: [int32], into: int32, placed: [bool], tail: bool, tailed: bool, frame_fn: bool, result: int32, tasks: [TaskSlot], actor_self: int32, actor_off: int32, deep_res: bool, narrow: [int32: int32], wants: [Want], defers: [LDefer], received: int32, refused: [CheckErr], fn_name: str, by_addr: [int32: Type], env_lends: bool, room: int32, base: str, keeps_self: bool, composes: [ComposeJob], resized: [str], scanned: bool, below: [LenFact], len_lets: [LenFact], nonneg: [int32], checked: bool, fused: int32, fused_val: int32, caller: int32, cut: bool, widths: [int32: int64], objects: [ObjectUse], at: Site }
 
 // A per-type routine a routine built as IR calls, for the code generator to
 // emit (MYLA-162): `kind` 0 a cell's deep copy, 1 an inline value's deep
@@ -101,6 +107,20 @@ pub struct Lower { f: IrFunc, cur: int32, scopes: [[Local]], scope_ids: [int32],
 // release walk, 5 a retain walk, 6 a cell type's drop routine; of
 // type `t`, a deep clone's when `clone`.
 pub struct Want { kind: int32, t: Type, clone: bool }
+
+// A place in a function's source; line 0 for none.
+pub struct Site { line: int32, col: int32, sp: SrcSpan }
+
+#test()[Site { line: 0, col: 0, sp: no_span() }]
+pub fun nowhere() -> Site { return Site { line: 0, col: 0, sp: no_span() } }
+
+// Why a function can't be lowered, a compiler bug, and at which of its
+// statements (`nowhere`: before the first one).
+pub struct Unlowered { why: str, at: Site }
+
+// The same of a function whose body isn't looked at.
+#test("its result type")[Unlowered { why: "its result type", at: nowhere() }]
+fun unlowered(why: str) -> Unlowered { return Unlowered { why: why, at: nowhere() } }
 
 // A routine's IR and the routines it calls.
 pub struct Routine { f: IrFunc, wants: [Want] }
@@ -199,7 +219,7 @@ fun boxed_drop_walk(cg: CodeGen, t: Type) -> str {
 
 // `refused`: what the function can't be built for, at its place (an
 // instance's `become` passing more stack words than it received, MYLA-272).
-pub struct Lowered { f: IrFunc, lams: [LamJob], partials: [PartialJob], fnvals: [str], refused: [CheckErr], wants: [Want], objects: [ObjectUse] }
+pub struct Lowered { f: IrFunc, lams: [LamJob], partials: [PartialJob], fnvals: [str], refused: [CheckErr], wants: [Want], objects: [ObjectUse], composes: [ComposeJob] }
 
 // A deferred block (D135): the owners' scope it belongs to, and the names it
 // sees, those of the first `nscopes` scopes, of the last only the first
@@ -212,7 +232,7 @@ struct LDefer { depth: int32, nscopes: int32, nnames: int32, body: Block, cg: Co
 // entry block, the receiver of `#test` cases of the lowering's methods
 // (MYLA-184), with a code generator from `codegen_on` as their `cg`.
 pub fun lower_on() -> Lower {
-    var lw = Lower { f: IrFunc { name: "test", ret: None, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [] }
+    var lw = Lower { f: IrFunc { name: "test", ret: None, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: [:], env_lends: false, room: -1, base: "", keeps_self: false, composes: [], resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [], at: nowhere() }
     lw.start(lw.new_block())
     return lw
 }
@@ -229,15 +249,16 @@ fun lower_with(temps: [Type], insts: [Inst]) -> Lower {
 
 // The IR of the function `fd`, generated as `mangled`; Err: why it can't be
 // lowered yet.
-#test(codegen_on("struct P { x: int }; fun h(xs: [int]) -> int { return 0 }"), fun_of("fun h(xs: [int]) -> int { return len(xs) }"), "add")[Err("the builtin len")]
-#test(codegen_on("fun get() -> int { return 1 }"), unread_fun(fun_of("fun get() -> int { return 1 }")), "get")[Err("its body was never read")]
-pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered, str> {
+#test(codegen_on("struct P { x: int }; fun h(xs: [int]) -> int { return 0 }"), fun_of("fun h(xs: [int]) -> int { return len(xs) }"), "add")[Err(Unlowered { why: "the builtin len", at: Site { line: 1, col: 27, sp: SrcSpan { sline: 1, scol: 27, eline: 1, ecol: 41 } } })]
+#test(codegen_on("fun get() -> int { return 1 }"), unread_fun(fun_of("fun get() -> int { return 1 }")), "get")[Err(unlowered("its body was never read"))]
+pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered, Unlowered> {
     // a library's body the checker never read (D179): nothing to compile
-    match fd.body { Some(b) => { if is_unread_body(b) { return Err("its body was never read") } }, None => {} }
+    match fd.body { Some(b) => { if is_unread_body(b) { return Err(unlowered("its body was never read")) } }, None => {} }
     let sig = cg.sig_of(fd.name)
     let ret = opt_subst_type(sig.ret, cg.subst)
-    var lw = Lower { f: IrFunc { name: mangled, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [] }
+    var lw = Lower { f: IrFunc { name: mangled, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: [:], env_lends: false, room: -1, base: "", keeps_self: false, composes: [], resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [], at: nowhere() }
     lw.fn_name = fd.name
+    lw.base = mangled
     lw.checked = cg.checked && checked_code(mangled)
     var first_word = 0
     // an async function, when tasks take turns: its frame function, its
@@ -249,7 +270,7 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
     }
     match ret {
         Some(t) => {
-            if !lowerable(cg, t) { return Err("its result type") }
+            if !lowerable(cg, t) { return Err(unlowered("its result type")) }
             if frame {
                 var rsize = 8
                 if is_aggregate(t) { rsize = cg.size(t) }
@@ -266,16 +287,71 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
     lw.start(entry)
     var word = first_word
     var i = 0
+    // a second entry owns every argument (`second_entry.my`), one in a trait's
+    // tables the object too (D945); a `var self` receiver is the caller's
+    // variable, or in a partial application a value of its own
+    let taken = is_taken(mangled)
+    lw.keeps_self = mangled.ends_with(KEPT)
+    let changes = match fd.receiver { Some(r) => r == "var self", None => false }
+    if taken || is_second(mangled) {
+        var params: [(str, Type)] = []
+        for k in 0..fd.params.len() {
+            let t = subst_type(sig.params[k], cg.subst)
+            if !lowerable(cg, t) { return Err(unlowered("a parameter's type")) }
+            if k > 0 || !(taken || (changes && !lw.keeps_self)) { params.push((fd.params[k].name, t)) }
+        }
+        if taken { lw.taken_receiver(cg, fd.params[0].name, subst_type(sig.params[0], cg.subst), word) }
+        else if params.len() < fd.params.len() { lw.lent_self(sig, subst_type(sig.params[0], cg.subst), word) }
+        lw.own_params(cg, params, fd.params.len() as int32 - params.len() as int32, lw.keeps_self)
+        i = fd.params.len() as int32
+        lw.room = 0
+        let entry = if taken { TAKEN } else if lw.keeps_self { KEPT } else { OWNED }
+        lw.base = mangled[:mangled.len() - entry.len()]
+    }
+    // the function as a partial application's (MYLA-2494): what was given
+    // beforehand is read from the environment, which the caller holds as it
+    // does the words that come; nothing is owned
+    let given = cg.given.get(mangled)
+    var env = -1
+    lw.env_lends = match given { Some(job) => true, None => false }
+    if let Some(job) = given { lw.base = job.target }
+    if lw.env_lends {
+        env = lw.new_slot("__env", Type.TPtr, 8, ENV_WORD, false)
+    }
     while i < fd.params.len() {
         let t = subst_type(sig.params[i], cg.subst)
-        if !lowerable(cg, t) { return Err("a parameter's type") }
+        if !lowerable(cg, t) { return Err(unlowered("a parameter's type")) }
+        if let Some(job) = given {
+            let name = fd.params[i].name
+            var s = -1
+            if job.slots[i] < 0 {
+                s = lw.new_slot(name, t, 8, word, false)
+                word = word + 1
+                lw.add(Inst.Bind(name, s))
+            } else if is_aggregate(t) {
+                s = lw.new_slot(name, Type.TPtr, 8, -1, false)
+                lw.add(Inst.Store(s, lw.offset(lw.read_ptr(env), job.slots[i])))
+                lw.by_addr[s] = t
+            } else {
+                s = lw.new_slot(name, t, 8, -1, false)
+                let v = lw.temp(t)
+                lw.add_load(v, lw.read_ptr(env), job.slots[i])
+                lw.add(Inst.Store(s, v))
+                lw.add(Inst.Bind(name, s))
+            }
+            lw.declare_as(name, s, true)
+            i = i + 1
+            continue
+        }
         if frame {
             // an owned copy in the frame, which `__new` makes; a `var self`
             // method's struct goes back to its caller, which takes it at the
             // end (`await_let`), so the frame doesn't drop it
             var psize = 8
             if is_aggregate(t) { psize = cg.size(t) }
-            let goes_back = i == 0 && is_aggregate(t) && match fd.receiver { Some(r) => r == "var self", None => false }
+            // (an actor's is a handle; but what awaits a method for a table
+            // gives back whatever is in the object, `CodeGen.awaiting`)
+            let goes_back = i == 0 && changes && (is_aggregate(t) || is_awaiting(mangled))
             let ps = lw.new_slot(fd.params[i].name, t, psize, i, cg.owns_heap(t) && !goes_back)
             lw.f.slots[ps].inline = true
             lw.declare_as(fd.params[i].name, ps, i > 0 || match fd.receiver { Some(r) => r != "var self", None => true })
@@ -289,16 +365,17 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
         // passed by value holds the aggregate in its argument words, owning
         // what it holds (D88)
         var s = -1
+        let byval = cg.byval_param(sig, i, t)
+        let owned = cg.owned_param(sig, i, t)
         if recv_by_address(sig, i, t) {
             // a built-in value's `var self`: the address of the caller's
             // place, read and written through (D144)
             s = lw.new_slot(fd.params[i].name, Type.TPtr, 8, word, false)
-            lw.by_addr = s
-            lw.by_addr_t = t
-        } else if cg.byval_param(sig, i, t) {
+            lw.by_addr[s] = t
+        } else if byval {
             s = lw.new_slot(fd.params[i].name, t, cg.word_size(t), word, cg.owns_heap(t))
             lw.f.slots[s].inline = true
-        } else { s = lw.new_slot(fd.params[i].name, t, 8, word, cg.owned_param(sig, i, t)) }
+        } else { s = lw.new_slot(fd.params[i].name, t, 8, word, owned) }
         word = word + lw.f.slots[s].size / 8
         let writes_self = i == 0 && match fd.receiver { Some(r) => r == "var self", None => false }
         lw.declare_as(fd.params[i].name, s, !writes_self)
@@ -314,24 +391,25 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
     }
     // the argument words it received, which a `become` may pass on the
     // stack again (D131): known per instance (MYLA-272)
-    if !frame { lw.received = word }
-    // an actor's async method holds the actor while it runs (D92)
-    let actor_method = cg.frames && fd.params.len() > 0 && has_receiver(fd) && is_actor_t(lw.f.slots[lw.lookup(fd.params[0].name)].ty)
+    if !frame {
+        if lw.room < 0 { lw.room = word }
+        var ptypes: [Type] = []
+        for p in sig.params { ptypes.push(subst_type(p, cg.subst)) }
+        lw.received = cg.first_entry_words(sig, ptypes, ret)
+    }
+    // an actor's async method holds the actor while it runs (D92); what awaits
+    // one for a table doesn't
+    let actor_method = cg.frames && !is_awaiting(mangled) && fd.params.len() > 0 && has_receiver(fd) && is_actor_t(lw.f.slots[lw.lookup(fd.params[0].name)].ty)
     if frame && actor_method {
         lw.actor_self = lw.lookup(fd.params[0].name)
         lw.actor_off = actor_record_offset(cg, lw.f.slots[lw.actor_self].ty)
         lw.enter_self()
     }
-    // an actor method's arguments and result are copied deeply, as they
-    // cross between the caller and the actor (D92)
-    if actor_method {
-        lw.deep_res = match ret { Some(t) => cg.owns_heap(t) && !is_actor_t(t), None => false }
-        var pi = 1
-        while pi < fd.params.len() {
-            let pt = subst_type(sig.params[pi], cg.subst)
-            if cg.owns_heap(pt) && !is_actor_t(pt) { lw.deep_param(cg, fd.params[pi].name, pt) }
-            pi = pi + 1
-        }
+    // an actor's async method copies its result deeply before it leaves the
+    // actor for its caller (D92); its arguments were copied by the call, and
+    // so is a synchronous method's result (`actor_call`)
+    if frame && actor_method {
+        lw.deep_res = match ret { Some(t) => copied_across(cg, t), None => false }
     }
     match fd.body {
         Some(b) => {
@@ -341,23 +419,47 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
         },
         None => {},
     }
-    if lw.refused.len() > 0 { return Ok(Lowered { f: lw.f, lams: [], partials: [], fnvals: [], refused: lw.refused, wants: [], objects: [] }) }
-    if lw.err != "" { return Err(lw.err) }
+    if lw.refused.len() > 0 { return Ok(Lowered { f: lw.f, lams: [], partials: [], fnvals: [], refused: lw.refused, wants: [], objects: [], composes: [] }) }
+    if lw.err != "" { return Err(Unlowered { why: lw.err, at: lw.at }) }
     // the end of the body falls through to the epilogue
     lw.drop_owners(0)
     lw.exit_fn(-1, true)
-    if lw.err != "" { return Err(lw.err) }
-    return Ok(Lowered { f: lw.f, lams: lw.lams, partials: lw.partials, fnvals: lw.fnvals, refused: lw.refused, wants: lw.wants, objects: lw.objects })
+    if lw.err != "" { return Err(Unlowered { why: lw.err, at: lw.at }) }
+    return Ok(Lowered { f: lw.f, lams: lw.lams, partials: lw.partials, fnvals: lw.fnvals, refused: lw.refused, wants: lw.wants, objects: lw.objects, composes: lw.composes })
+}
+
+// Where the frame of a method with the result `ret` has its `self`: after the
+// result's slot, the first that `lower_function` makes.
+#test(codegen_on("[int]"), None)[72]
+#test(codegen_on("[int]"), Some(Type.TBool))[80]
+pub fun frame_self(cg: CodeGen, ret: Option<Type>) -> int32 {
+    return match ret {
+        Some(t) => FRAME_RESULT + if is_aggregate(t) { (cg.size(t) + 7) / 8 * 8 } else { 8 }
+        None => FRAME_RESULT
+    }
+}
+
+// Whether a value of type `t` crosses into or out of an actor as a deep copy
+// (D92): one that owns heap values, but an actor's handle, which is shared.
+#test(codegen_on("[int]"), Type.TStr)[true]
+#test(codegen_on("[int]"), Type.TInt(32, true))[false]
+#test(codegen_on("[int]"), Type.TActor("Account", []))[false]
+pub fun copied_across(cg: CodeGen, t: Type) -> bool {
+    return cg.owns_heap(t) && !is_actor_t(t)
 }
 
 // The IR of a lambda's body, lifted into `job.lifted` (MYLA-106): called with
 // the result's address (if any) and its arguments, its environment a hidden
 // parameter outside the argument words (`ENV_WORD`, D119). Each capture is copied out of the environment into a slot of its
 // own at entry, borrowed as a parameter is (captures are immutable, D48).
-pub fun lower_lambda(cg: CodeGen, job: LamJob) -> Result<Lowered, str> {
+// With `second` its second entry, which owns the environment and every
+// argument (`second_entry.my`): the captures are borrowed from the environment
+// until it ends.
+pub fun lower_lambda(cg: CodeGen, job: LamJob, second: bool) -> Result<Lowered, Unlowered> {
     let ret = opt_subst_type(tfunc_ret(job.ftype), cg.subst)
-    var lw = Lower { f: IrFunc { name: job.lifted, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [] }
+    var lw = Lower { f: IrFunc { name: if second { job.lifted + OWNED } else { job.lifted }, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: [:], env_lends: false, room: -1, base: "", keeps_self: false, composes: [], resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [], at: nowhere() }
     lw.checked = cg.checked && checked_code(job.lifted)
+    lw.base = job.lifted
     // an async lambda, when tasks take turns: a frame function, as an async
     // function's (D90); its frame holds the environment and the arguments
     let frame = cg.frames && is_async_t(job.ftype)
@@ -368,7 +470,7 @@ pub fun lower_lambda(cg: CodeGen, job: LamJob) -> Result<Lowered, str> {
     var first_word = 0
     match ret {
         Some(t) => {
-            if !lowerable(cg, t) { return Err("its result type") }
+            if !lowerable(cg, t) { return Err(unlowered("its result type")) }
             if frame {
                 var rsize = 8
                 if is_aggregate(t) { rsize = cg.size(t) }
@@ -383,13 +485,24 @@ pub fun lower_lambda(cg: CodeGen, job: LamJob) -> Result<Lowered, str> {
     }
     let entry = lw.new_block()
     lw.start(entry)
-    let env = lw.new_slot("__env", Type.TPtr, 8, ENV_WORD, false)
+    let env = if second { lw.own_env() } else { lw.new_slot("__env", Type.TPtr, 8, ENV_WORD, false) }
     if frame { lw.f.slots[env].inline = true }
     let ptypes = tfunc_params(job.ftype)
     var i = 0
+    lw.room = if second { 0 } else { first_word + job.params.len() as int32 }
+    if second {
+        var params: [(str, Type)] = []
+        for k in 0..job.params.len() {
+            let t = subst_type(ptypes[k], cg.subst)
+            if !lowerable(cg, t) { return Err(unlowered("a parameter's type")) }
+            params.push((job.params[k].name, t))
+        }
+        lw.own_params(cg, params, 1, false)
+        i = job.params.len() as int32
+    }
     while i < job.params.len() {
         let t = subst_type(ptypes[i], cg.subst)
-        if !lowerable(cg, t) { return Err("a parameter's type") }
+        if !lowerable(cg, t) { return Err(unlowered("a parameter's type")) }
         if frame {
             var psize = 8
             if is_aggregate(t) { psize = cg.size(t) }
@@ -407,12 +520,11 @@ pub fun lower_lambda(cg: CodeGen, job: LamJob) -> Result<Lowered, str> {
         i = i + 1
     }
     for c in job.caps {
-        if !lowerable(cg, c.ty) { return Err("a capture's type") }
+        if !lowerable(cg, c.ty) { return Err(unlowered("a capture's type")) }
         // a frame's copy owns what it holds: the environment goes before
         // the frame does
         let s = lw.value_slot(cg, c.name, c.ty, frame)
-        let e = lw.temp(Type.TPtr)
-        lw.add(Inst.Load(e, env))
+        let e = lw.read_ptr(env)
         if is_aggregate(c.ty) {
             lw.add(Inst.Copy(lw.slot_addr(s), lw.offset(e, c.off), cg.size(c.ty)))
             if frame { lw.retain(cg, c.ty, lw.slot_addr(s)) }
@@ -440,6 +552,7 @@ pub fun lower_lambda(cg: CodeGen, job: LamJob) -> Result<Lowered, str> {
             lw.block(cg, b)
         },
         ExprOrBlock.EB_Expr(ex) => {
+            lw.at = Site { line: ex.line, col: ex.col, sp: ex.sp }
             lw.add(Inst.Loc(Pos { line: ex.line, col: ex.col, file: 0 }))
             lw.begin_temps()
             match ret {
@@ -449,16 +562,17 @@ pub fun lower_lambda(cg: CodeGen, job: LamJob) -> Result<Lowered, str> {
             lw.end_temps()
         },
     }
-    if lw.refused.len() > 0 { return Ok(Lowered { f: lw.f, lams: [], partials: [], fnvals: [], refused: lw.refused, wants: [], objects: [] }) }
-    if lw.err != "" { return Err(lw.err) }
+    if lw.refused.len() > 0 { return Ok(Lowered { f: lw.f, lams: [], partials: [], fnvals: [], refused: lw.refused, wants: [], objects: [], composes: [] }) }
+    if lw.err != "" { return Err(Unlowered { why: lw.err, at: lw.at }) }
     if frame {
         lw.drop_owners(0)
         lw.exit_fn(-1, true)
-        if lw.err != "" { return Err(lw.err) }
+        if lw.err != "" { return Err(Unlowered { why: lw.err, at: lw.at }) }
     } else {
+        lw.drop_owners(0)
         lw.finish(Term.Ret(-1))
     }
-    return Ok(Lowered { f: lw.f, lams: lw.lams, partials: lw.partials, fnvals: lw.fnvals, refused: lw.refused, wants: lw.wants, objects: lw.objects })
+    return Ok(Lowered { f: lw.f, lams: lw.lams, partials: lw.partials, fnvals: lw.fnvals, refused: lw.refused, wants: lw.wants, objects: lw.objects, composes: lw.composes })
 }
 
 // Whether `t` is a scalar: an integer, float, bool, char or address.
@@ -501,7 +615,7 @@ fun is_none_type(t: Option<Type>) -> bool {
 // builders, function values, and structs, tuples and enums (recursive ones
 // too, whose members are boxed) of such values.
 #test(codegen_on("[int]"), Type.TStr)[true]
-fun lowerable(cg: CodeGen, t: Type) -> bool {
+pub fun lowerable(cg: CodeGen, t: Type) -> bool {
     return member_lowerable(t, cg.ir_blocked)
 }
 
@@ -602,6 +716,10 @@ const FRAME_RESULT: int32 = 72
 // it to stop, D96) and its parent task.
 const FRAME_ROOT: int32 = 40
 const FRAME_PARENT: int32 = 56
+
+// In any other frame that word is where its caller keeps it, in a program with
+// a `become await` (`pass_on`).
+const FRAME_KEPT: int32 = 56
 
 // An actor's executor (D92), after its fields: `[lock][running][first
 // frame waiting][last]`.
@@ -839,7 +957,7 @@ fun settled_path(e: Expr) -> bool {
 #test(codegen_on("[int]"), [expr_of("xs[0]"), expr_of("push(xs, 1)")], 0)[true]
 #test(codegen_on("[int]"), [expr_of("xs[0]"), expr_of("push(ys, 1)")], 0)[false]
 #test(codegen_on("[int]"), [expr_of("push(xs, 1)"), expr_of("xs[0]")], 0)[false] // the write comes first
-fun later_writes(cg: CodeGen, argv: [Expr], i: int32) -> bool {
+pub fun later_writes(cg: CodeGen, argv: [Expr], i: int32) -> bool {
     return written_after(cg, argv[i], argv[i + 1:])
 }
 
@@ -1220,17 +1338,17 @@ impl Lower {
     // The type of the variable in slot `s` (a built-in value's `var self`
     // receiver's slot holds an address, D144).
     fun var_type(self, s: int32) -> Type {
-        if s == self.by_addr { return self.by_addr_t }
+        if self.by_addr.contains(s) { return self.by_addr[s] }
         return self.f.slots[s].ty
     }
 
     // The value of the scalar variable in slot `s`: through the address it
     // holds for a built-in value's `var self` receiver (D144).
     fun read_var(var self, s: int32) -> int32 {
-        if s == self.by_addr {
+        if self.by_addr.contains(s) {
             let p = self.temp(Type.TPtr)
             self.add(Inst.Load(p, s))
-            let v = self.temp(self.by_addr_t)
+            let v = self.temp(self.by_addr[s])
             self.add(Inst.LoadAt(v, p, 0, 8))
             return v
         }
@@ -1240,10 +1358,12 @@ impl Lower {
     }
 
     // The address of the aggregate in slot `s`: an aggregate parameter's slot
-    // holds the caller's address, another slot holds the value itself.
+    // holds the caller's address, as a second entry's `self` that of the value
+    // in the object (`taken_receiver`) and an argument given beforehand the
+    // one in the environment; another slot holds the value itself.
     fun slot_addr(var self, s: int32) -> int32 {
         let d = self.temp(Type.TPtr)
-        if self.f.slots[s].word >= 0 && !self.f.slots[s].inline { self.add(Inst.Load(d, s)) } else { self.add(Inst.Addr(d, s)) }
+        if self.by_addr.contains(s) || (self.f.slots[s].word >= 0 && !self.f.slots[s].inline) { self.add(Inst.Load(d, s)) } else { self.add(Inst.Addr(d, s)) }
         return d
     }
 
@@ -1357,15 +1477,37 @@ impl Lower {
         }
     }
 
+    // On the way out of the scopes from `owners` on: what they own and the
+    // statements' temporaries from `temps` on dropped. A deferred block may
+    // read a `match`'s bindings, parts of a temporary, so it runs before that
+    // is dropped (MYLA-2546).
+    fun leave_scopes(var self, temps: int32, owners: int32) {
+        if self.defers.len() == 0 { self.drop_temps(temps) }
+        self.drop_owners(owners)
+        if self.defers.len() > 0 { self.drop_temps(temps) }
+    }
+
+    // `self` of the type `t`, which this `var self` method changes in its
+    // caller's variable: its address, in the word `word`.
+    fun lent_self(var self, sig: FuncSig, t: Type, word: int32) {
+        let by_address = recv_by_address(sig, 0, t)
+        let s = self.new_slot("self", if by_address { Type.TPtr } else { t }, 8, word, false)
+        if by_address { self.by_addr[s] = t }
+        self.declare_as("self", s, false)
+        self.add(Inst.Bind("self", s))
+    }
+
     // Whether `e` is a parameter of this function, or a field or element of
     // a tuple of one, that its caller holds (it came as an argument word and
     // this function doesn't own it): what a `become` may pass on borrowed,
-    // since nothing of the frame it leaves keeps it (MYLA-253).
+    // since nothing of the frame it leaves keeps it (MYLA-253). What a partial
+    // application's function finds in the environment is: the function value
+    // called is the caller's.
     fun caller_holds(self, e: Expr) -> bool {
         let root = field_root(e)
         if root == "" { return false }
         let slot = self.lookup(root)
-        return slot >= 0 && self.f.slots[slot].word >= 0 && !self.f.slots[slot].owns
+        return slot >= 0 && ((self.f.slots[slot].word >= 0 && !self.f.slots[slot].owns) || (self.env_lends && self.by_addr.contains(slot)))
     }
 
     // The deferred blocks of the owners' scope `s`, the last met first (D135),
@@ -1594,6 +1736,8 @@ impl Lower {
 
     fun stmt(var self, cg: CodeGen, s: Stmt) {
         if self.err != "" { return }
+        let outer = self.at
+        self.at = Site { line: s.line, col: s.col, sp: s.sp }
         self.add(Inst.Loc(Pos { line: s.line, col: s.col, file: 0 }))
         self.begin_temps()
         self.cut = false
@@ -1604,6 +1748,7 @@ impl Lower {
         }
         self.end_temps()
         self.cut = cut
+        if self.err == "" { self.at = outer }
     }
 
     fun stmt_body(var self, cg: CodeGen, s: Stmt) {
@@ -1680,16 +1825,15 @@ impl Lower {
                 }
                 if unit_ret {
                     match ov { Some(e) => { self.discard(cg, e) }, None => {} }
-                    self.drop_temps(0)
-                    self.drop_owners(0)
+                    self.leave_scopes(0, 0)
                     self.exit_fn(-1, false)
                     return
                 }
                 match ov {
+                    Some(Expr { id: _, line: _, col: _, sp: _, kind: ExprKind.Await(op) }) if tail && self.frame_fn => { self.become_await(cg, s, op) },
                     Some(e) => { if tail { self.become_call(cg, e) } else { self.ret_value(cg, e) } },
                     None => {
-                        self.drop_temps(0)
-                        self.drop_owners(0)
+                        self.leave_scopes(0, 0)
                         self.exit_fn(-1, false)
                     },
                 }
@@ -1728,14 +1872,12 @@ impl Lower {
             StmtKind.ForS(vn, start, end, body, iter) => { self.for_range(cg, vn, start, end, body, iter) },
             StmtKind.BreakS => {
                 let lp = self.loops[self.loops.len() - 1]
-                self.drop_temps(lp.temps)
-                self.drop_owners(lp.owners)
+                self.leave_scopes(lp.temps, lp.owners)
                 self.leave(Term.Jmp(lp.brk))
             },
             StmtKind.ContinueS => {
                 let lp = self.loops[self.loops.len() - 1]
-                self.drop_temps(lp.temps)
-                self.drop_owners(lp.owners)
+                self.leave_scopes(lp.temps, lp.owners)
                 self.leave(Term.Jmp(lp.cont))
             },
             StmtKind.DestructDecl(k, binding, ty, init) => {
@@ -1814,8 +1956,7 @@ impl Lower {
                 } else { self.add(Inst.Copy(dst, src, cg.size(t))) }
                 if !took { self.retain(cg, t, dst) }
             }
-            self.drop_temps(0)
-            self.drop_owners(0)
+            self.leave_scopes(0, 0)
             self.exit_fn(dst, false)
             return
         }
@@ -1825,13 +1966,11 @@ impl Lower {
             // in the frame before the scopes end, which may wait for their
             // children (no temporary lives across a suspension)
             if self.result >= 0 { self.add(Inst.Store(self.result, v)) }
-            self.drop_temps(0)
-            self.drop_owners(0)
+            self.leave_scopes(0, 0)
             self.exit_fn(-1, false)
             return
         }
-        self.drop_temps(0)
-        self.drop_owners(0)
+        self.leave_scopes(0, 0)
         self.exit_fn(v, false)
     }
 
@@ -1840,7 +1979,8 @@ impl Lower {
     // with copies of the arguments, the call is made in place of this
     // function (`suspend` after it) and this one goes on when it ends, its
     // result moved out of its frame, which is freed. Any other call is made
-    // here, and then the other tasks take a turn.
+    // here; after an actor's method the other tasks take a turn. With `k`
+    // "become" the call is the last thing this function does (`become_await`).
     fun await_let(var self, cg: CodeGen, s: Stmt, k: str, name: str, op: Expr) {
         // `await __yield()`: a turn for the others, nothing else (MYLA-228)
         match op.kind {
@@ -1961,7 +2101,9 @@ impl Lower {
             _ => {},
         }
         // a call through an async function value
-        let via = self.frame_of_value(cg, op)
+        self.begin_temps()
+        let via = self.frame_of_value(cg, op, self.actor_self >= 0 && !cg.wasm)
+        self.end_temps()
         if via >= 0 {
             let held = self.run_frame(cg, k, name, via, "__resume", cg.has_type(op.id), cg.type_of(op.id), false)
             return
@@ -1978,10 +2120,13 @@ impl Lower {
                         }
                     },
                     ExprKind.GetField(recv, field) => {
-                        let mname = format("{}.{}", cg.type_key(cg.type_of(recv.id)), field)
+                        // `T.open(x)`, a function without `self` (D172), or a method
+                        let st = cg.static_calls.get(op.id)
+                        let on = match st { Some(t) => subst_type(t, cg.subst), None => cg.type_of(recv.id) }
+                        let mname = format("{}.{}", cg.type_key(on), field)
                         if cg.is_async_fn(mname) {
                             target = mname
-                            argv.push(recv)
+                            if is_none_type(st) { argv.push(recv) }
                             for a in args { argv.push(a) }
                         }
                     },
@@ -1991,16 +2136,20 @@ impl Lower {
             _ => {},
         }
         if target == "" {
+            if self.object_awaited(cg, k, name, op) { return }
+            if k == "become" {
+                self.become_plain(cg, s, op)
+                return
+            }
             if self.actor_call(cg, s, k, name, op) { return }
-            // made here, its value bound as a `let`'s; then a turn for the others
+            // a plain method that meets a trait's async one, made here, its
+            // value bound as a `let`'s. It gives the others no turn, as an
+            // async one that never waits gives none (D942)
             if cg.has_type(op.id) {
                 self.stmt_body(cg, Stmt { id: s.id, line: s.line, col: s.col, sp: s.sp, kind: StmtKind.VarDecl(k, name, None, op) })
             } else {
                 self.discard(cg, op)
             }
-            self.leave_self()
-            self.yield_turn()
-            self.enter_self()
             return
         }
         let sig = cg.sig_of(target)
@@ -2019,79 +2168,108 @@ impl Lower {
                 let d = self.unsupported("an awaited 'var self' method on that receiver")
                 return
             }
-            argv[0] = self.fixed_receiver(cg, argv[0], op.id)
+            argv[0] = self.fixed_receiver(cg, argv[0], op.id, name)
             back = true
         }
+        // what leaves this actor or enters another is copied deeply here
+        // (`crossing`): the callee runs while others use this actor's state
+        let crosses = !cg.wasm && (self.actor_self >= 0 || (sig.has_decl && has_receiver(sig.decl) && is_actor_t(ct.params[0])))
         var vals: [int32] = []
         var i = 0
+        // the copies and the arguments' temporaries go once the frame has its
+        // own references, before anything else runs
+        self.begin_temps()
         while i < argv.len() && i < ct.params.len() {
-            if !lowerable(cg, ct.params[i]) {
+            let pt = ct.params[i]
+            if !lowerable(cg, pt) {
                 let d = self.unsupported("a call with an argument of that type")
                 return
             }
-            if i == 0 && in_actor {
-                // the method runs off the actor: a copy of its own, deep, so
-                // it shares no counts with the actor's state (D92)
-                let t0 = ct.params[0]
-                let tmp = self.new_slot("__receiver", t0, cg.size(t0), -1, cg.owns_heap(t0))
-                let dst = self.slot_addr(tmp)
-                self.add(Inst.Copy(dst, self.addr(cg, argv[0]), cg.size(t0)))
-                self.retain(cg, t0, dst)
-                if cg.owns_heap(t0) { self.add(Inst.Deep(t0, dst)) }
-                self.own_temp(tmp)
-                vals.push(self.slot_addr(tmp))
-            } else if is_aggregate(ct.params[i]) { vals.push(self.addr(cg, argv[i])) } else { vals.push(self.expr(cg, argv[i])) }
+            if crosses && copied_across(cg, pt) {
+                let c = self.crossing(cg, argv[i], pt, "__crossing")
+                if is_aggregate(pt) { vals.push(self.slot_addr(c)) } else { vals.push(self.read_cell(c)) }
+            } else if is_aggregate(pt) { vals.push(self.addr(cg, argv[i])) } else { vals.push(self.expr(cg, argv[i])) }
             i = i + 1
         }
         let fr = self.temp(Type.TPtr)
         self.add(Inst.Call(fr, ct.name + "__new", vals))
+        self.end_temps()
+        if k == "become" {
+            self.pass_on(cg, fr, ct.name, ct.ret, if back { frame_self(cg, ct.ret) } else { -1 })
+            return
+        }
+        // the receiver moves into the frame: the place, which nobody reads
+        // while this function waits, lets go of its value, so that the
+        // method's writes don't copy what the two would share (MYLA-2487). An
+        // actor's keeps it, as the actor's other calls read it meanwhile
+        if back && !in_actor { self.drop_place(cg, argv[0], ct.params[0]) }
         var rt = Type.TBool
         var has = false
-        var self_off = FRAME_RESULT
         match ct.ret {
             Some(r) => {
                 rt = r
                 has = true
-                // after the result slot `lower_function` makes
-                var rsize = 8
-                if is_aggregate(r) { rsize = cg.size(r) }
-                self_off = FRAME_RESULT + (rsize + 7) / 8 * 8
             },
             None => {},
         }
         let held = self.run_frame(cg, k, name, fr, ct.name, has, rt, back)
         if back {
-            // the receiver's old value goes, the method's `self` moves in,
-            // then the callee's frame (kept by `run_frame` for it) is freed
+            // the method's `self` moves back in, then the callee's frame (kept
+            // by `run_frame` for it) is freed
             let done = self.temp(Type.TPtr)
             self.add(Inst.Load(done, held))
             let t = ct.params[0]
-            let local = match argv[0].kind {
-                ExprKind.Name(n) => self.lookup(n)
-                _ => -1
-            }
-            var dst = -1
-            if local >= 0 && self.f.slots[local].owns {
-                self.add(Inst.DropSlot(t, local))
-                dst = self.slot_addr(local)
-            } else {
-                dst = self.place(cg, argv[0])
-                if cg.owns_heap(t) { self.add(Inst.DropAt(t, dst)) }
-            }
-            self.add(Inst.Copy(dst, self.offset(done, self_off), cg.size(t)))
+            let local = self.owned_local(argv[0])
+            let dst = if local >= 0 { self.slot_addr(local) } else { self.value_place(cg, t, argv[0]) }
+            if in_actor { self.release_value(cg, t, dst) }
+            self.add(Inst.Copy(dst, self.offset(done, frame_self(cg, ct.ret)), cg.size(t)))
             self.add(Inst.Rt(-1, "__free", [done]))
         }
     }
 
-    // Whether `e` is a local variable or a field of one, through structs
-    // only: a place no other task or call reaches while this function waits
+    // `await_object` for a method called on an object; false for another.
+    fun object_awaited(var self, cg: CodeGen, k: str, name: str, op: Expr) -> bool {
+        match op.kind {
+            ExprKind.Call(Expr { id: _, line: _, col: _, sp: _, kind: ExprKind.GetField(recv, field) }, args, _) => {
+                match cg.type_of(recv.id) {
+                    Type.TAny(traits) => { return self.await_object(cg, k, name, op, recv, traits, field, args) },
+                    _ => {},
+                }
+            },
+            _ => {},
+        }
+        return false
+    }
+
+    // The slot of the local variable `e` that owns its value, or -1.
+    #test(lower_on(), expr_of("a.b[0]"))[-1]
+    fun owned_local(self, e: Expr) -> int32 {
+        let s = match e.kind {
+            ExprKind.Name(n) => self.lookup(n)
+            _ => -1
+        }
+        return if s >= 0 && self.f.slots[s].owns { s } else { -1 }
+    }
+
+    // The value of type `t` at the place `e` released: another moves in next.
+    fun drop_place(var self, cg: CodeGen, e: Expr, t: Type) {
+        let local = self.owned_local(e)
+        if local >= 0 {
+            self.add(Inst.DropSlot(t, local))
+            return
+        }
+        if cg.owns_heap(t) { self.release_value(cg, t, self.value_place(cg, t, e)) }
+    }
+
+    // Whether `e` is a local variable or a field, a list's or a map's element
+    // of one: a place no other task or call reaches while this function waits
     // (an actor's field could change meanwhile, D89).
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("a.b[0]"))[false]
     fun local_place(var self, cg: CodeGen, e: Expr) -> bool {
         return match e.kind {
             ExprKind.Name(n) => self.lookup(n) >= 0,
             ExprKind.GetField(recv, f) => !is_actor_t(cg.type_of(recv.id)) && self.local_place(cg, recv),
-            ExprKind.Index(base, idx) => is_list_t(cg.type_of(base.id)) && self.local_place(cg, base),
+            ExprKind.Index(base, idx) => (is_list_t(cg.type_of(base.id)) || is_map_t(cg.type_of(base.id))) && self.local_place(cg, base),
             _ => false,
         }
     }
@@ -2112,12 +2290,14 @@ impl Lower {
 
     // The place `e` (`local_place`) with each index computed now into a slot
     // of its own, so that reading the receiver and writing it back after the
-    // method name the same element.
-    fun fixed_receiver(var self, cg: CodeGen, e: Expr, call: int32) -> Expr {
+    // method name the same element. The result is bound to `bound`: a
+    // receiver in a variable of that name gets another for its slot, as in
+    // `let r = await r.read(1)` in an inner block.
+    fun fixed_receiver(var self, cg: CodeGen, e: Expr, call: int32, bound: str) -> Expr {
         return match e.kind {
-            ExprKind.GetField(recv, f) => Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.GetField(self.fixed_receiver(cg, recv, call), f) },
+            ExprKind.GetField(recv, f) => Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.GetField(self.fixed_receiver(cg, recv, call, bound), f) },
             ExprKind.Index(base, idx) => {
-                let b2 = self.fixed_receiver(cg, base, call)
+                let b2 = self.fixed_receiver(cg, base, call, bound)
                 let nm = format("%index{}_{}", call, idx.id)
                 var n = idx
                 match from_end_of(idx) {
@@ -2129,6 +2309,11 @@ impl Lower {
                 // a `^n` keeps its `^` (MYLA-811)
                 if n.id != idx.id { i2 = Expr { id: idx.id, line: idx.line, col: idx.col, sp: idx.sp, kind: ExprKind.Unary("^", i2) } }
                 Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Index(b2, i2) }
+            },
+            ExprKind.Name(n) if n == bound => {
+                let nm = format("%receiver{}", call)
+                self.declare_as(nm, self.lookup(n), false)
+                Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Name(nm) }
             },
             _ => e,
         }
@@ -2173,51 +2358,39 @@ impl Lower {
         return self.held_operand(cg, idx, nm)
     }
 
-    // The parameter `name` (of type `t`) of an actor's method as a deep copy
-    // of its own (D92): in place when its slot owns its value, else a new
-    // owned slot copied from the borrowed one.
-    fun deep_param(var self, cg: CodeGen, name: str, t: Type) {
-        let s = self.lookup(name)
-        if self.f.slots[s].owns {
-            // an owned argument that isn't held inline (a string, list or
-            // map passed owned, MYLA-127) is the cell itself in its slot, not
-            // an address to read through: the slot's own address (H2)
-            if self.f.slots[s].inline { self.add(Inst.Deep(t, self.slot_addr(s))) }
-            else {
-                let a = self.temp(Type.TPtr)
-                self.add(Inst.Addr(a, s))
-                self.add(Inst.Deep(t, a))
-            }
-            return
-        }
-        let c = self.value_slot(cg, name, t, true)
+    // The value of `e`, of type `t`, on its way out of an actor or into one: a
+    // deep copy (D92) in a new slot `nm`, a temporary of the statement. Made
+    // while this function still holds its own actor, whose state may share the
+    // cells `e` holds and which others use once it is left: their counts are
+    // plain ones (MYLA-2485).
+    fun crossing(var self, cg: CodeGen, e: Expr, t: Type, nm: str) -> int32 {
+        let slot = self.scoped_slot(cg, nm, t, true)
         if is_aggregate(t) {
-            var src = -1
-            if self.f.slots[s].inline { src = self.slot_addr(s) }
-            else {
-                src = self.temp(Type.TPtr)
-                self.add(Inst.Load(src, s))
-            }
-            let dst = self.slot_addr(c)
+            let src = self.operand_addr(cg, e, [])
+            let took = self.took(cg, t, src)
+            let dst = self.slot_addr(slot)
             self.add(Inst.Copy(dst, src, cg.size(t)))
-            self.retain(cg, t, dst)
+            if !took { self.retain(cg, t, dst) }
         } else {
-            let v = self.temp(t)
-            self.add(Inst.Load(v, s))
-            self.add(Inst.Store(c, v))
-            self.retain(cg, t, v)
+            let v = self.expr(cg, e)
+            self.add(Inst.Store(slot, v))
+            self.retain_or_take(cg, t, v)
         }
-        self.add(Inst.Deep(t, self.slot_addr(c)))
-        self.declare_as(name, c, true)
-        self.own(c)
-        self.add(Inst.Bind(name, c))
+        self.add(Inst.Deep(t, self.slot_addr(slot)))
+        self.own_temp(slot)
+        return slot
     }
 
     // `let name = await recv.m(args)` of an actor's synchronous method (D92):
     // the receiver and the arguments into slots of their own while this
-    // function still holds its own actor, which it leaves; the call made in
-    // the receiver's actor, entered and left around it; then a turn for the
-    // others, and its own actor entered again. False when `op` isn't one.
+    // function still holds its own actor, the arguments as deep copies
+    // (`crossing`); its actor left, the call made in the receiver's, entered
+    // and left around it, the result copied deeply (it may share the state's
+    // cells, D92) and the arguments' copies gone before it is left (the state
+    // may hold them now); then a turn for the others, and its own actor entered
+    // again. False when `op` isn't one: the actor's own (`await self.m()`, a
+    // plain method awaited for its trait's sake, D942) is an ordinary call, as
+    // this function is in the actor already.
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), stmt_of("x = x + 1"), "let", "b", expr_of("a.b[0]"))[false]
     fun actor_call(var self, cg: CodeGen, s: Stmt, k: str, name: str, op: Expr) -> bool {
         match op.kind {
@@ -2225,14 +2398,16 @@ impl Lower {
                 match callee.kind {
                     ExprKind.GetField(recv, m) => {
                         let at = cg.type_of(recv.id)
-                        if !is_actor_t(at) { return false }
+                        if !is_actor_t(at) || match recv.kind { ExprKind.Name(n) => self.shared_self(n), _ => false } { return false }
                         let rs = self.held_value(cg, recv, format("%actor{}", op.id))
                         var args2: [Expr] = []
                         var i = 0
+                        self.begin_temps()
                         while i < args.len() {
                             let a = args[i]
                             let an = format("%arg{}_{}", op.id, i)
-                            let held = self.held_value(cg, a, an)
+                            let pt = cg.type_of(a.id)
+                            if copied_across(cg, pt) { self.declare_as(an, self.crossing(cg, a, pt, an), false) } else { let held = self.held_value(cg, a, an) }
                             args2.push(Expr { id: a.id, line: a.line, col: a.col, sp: a.sp, kind: ExprKind.Name(an) })
                             i = i + 1
                         }
@@ -2244,9 +2419,12 @@ impl Lower {
                         self.enter_actor(rs, off)
                         if cg.has_type(op.id) {
                             self.stmt_body(cg, Stmt { id: s.id, line: s.line, col: s.col, sp: s.sp, kind: StmtKind.VarDecl(k, name, None, op2) })
+                            let rt = cg.type_of(op.id)
+                            if copied_across(cg, rt) { self.add(Inst.Deep(rt, self.slot_addr(self.lookup(name)))) }
                         } else {
                             self.discard(cg, op2)
                         }
+                        self.end_temps()
                         self.leave_actor(rs, off)
                         self.yield_turn()
                         self.enter_self()
@@ -2370,6 +2548,10 @@ impl Lower {
     // the frame freed unless the caller `keep`s it, in the slot returned.
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), "let", "%aw1", 1, "fetch", true, Type.TInt(32, true), false)[0]
     fun run_frame(var self, cg: CodeGen, k: str, name: str, fr: int32, resume: str, has: bool, rt: Type, keep: bool) -> int32 {
+        if k == "become" {
+            self.pass_on(cg, fr, resume, if has { Some(rt) } else { None }, -1)
+            return -1
+        }
         let me = self.temp(Type.TPtr)
         self.add(Inst.Frame(me))
         self.add_store(fr, FRAME_CALLER, me)
@@ -2379,6 +2561,7 @@ impl Lower {
         self.add_store(fr, FRAME_ROOT, root)
         let held = self.new_slot("__callee", Type.TPtr, 8, -1, false)
         self.add(Inst.Store(held, fr))
+        if cg.passes_frames { self.add_store(fr, FRAME_KEPT, self.slot_addr(held)) }
         self.leave_self()
         self.add(Inst.Call(-1, resume, [fr]))
         let resumed = self.new_block()
@@ -2410,11 +2593,137 @@ impl Lower {
         return held
     }
 
+    // `become await op` (`s`, D946) in a frame function: the call takes this
+    // function's place, once what `op` needs is computed and this function's
+    // scopes have ended.
+    fun become_await(var self, cg: CodeGen, s: Stmt, op: Expr) {
+        self.tailed = false
+        self.await_let(cg, s, "become", "%tail", op)
+        if !self.tailed { let d = self.unsupported("a 'become await' of that call") }
+        self.tailed = false
+    }
+
+    // The frame `fr` made for a `become await`, called by `resume(fr)`, takes
+    // the place of this one, whose scopes end first: it gets this frame's task
+    // and caller, which finds the result in the frame that finished, as each
+    // knows where its caller keeps it; then this frame is freed. A task's
+    // first frame has no caller and stays, as other tasks wait for it: it ends
+    // with the result `ret` of the other. `self_at`: where the frame of a
+    // `var self` method has its `self` (else -1), which is this function's as
+    // its deferred blocks leave it.
+    fun pass_on(var self, cg: CodeGen, fr: int32, resume: str, ret: Option<Type>, self_at: int32) {
+        // (a scope's end may wait for its children: no temporary lives on)
+        let next = self.new_slot("__next", Type.TPtr, 8, -1, false)
+        self.add(Inst.Store(next, fr))
+        self.leave_scopes(0, 0)
+        self.leave_self()
+        if self.actor_self >= 0 { self.add(Inst.DropSlot(self.f.slots[self.actor_self].ty, self.actor_self)) }
+        if self_at >= 0 {
+            let s = self.lookup("self")
+            let t = self.f.slots[s].ty
+            let to = self.offset(self.read_ptr(next), self_at)
+            self.release_value(cg, t, to)
+            self.add(Inst.Copy(to, self.slot_addr(s), cg.size(t)))
+        }
+        let me = self.temp(Type.TPtr)
+        self.add(Inst.Frame(me))
+        let to = self.temp(Type.TPtr)
+        self.add(Inst.Load(to, next))
+        let root = self.temp(Type.TPtr)
+        self.add_load(root, me, FRAME_ROOT)
+        self.add_store(to, FRAME_ROOT, root)
+        let caller = self.temp(Type.TPtr)
+        self.add_load(caller, me, FRAME_CALLER)
+        let is_first = self.temp(Type.TBool)
+        self.add(Inst.Cmp(is_first, "==", Type.TPtr, caller, self.konst(Type.TPtr, 0)))
+        let first = self.new_block()
+        let called = self.new_block()
+        self.finish(Term.Br(is_first, first, called))
+        self.start(called)
+        self.add_store(to, FRAME_CALLER, caller)
+        let kept = self.temp(Type.TPtr)
+        self.add_load(kept, me, FRAME_KEPT)
+        self.add_store(to, FRAME_KEPT, kept)
+        self.add_store(kept, 0, to)
+        self.add(Inst.Rt(-1, "__free", [me]))
+        self.add(Inst.Call(-1, resume, [to]))
+        self.finish(Term.Become)
+        self.start(first)
+        self.add_store(to, FRAME_CALLER, me)
+        self.add_store(to, FRAME_KEPT, self.slot_addr(next))
+        self.add(Inst.Call(-1, resume, [to]))
+        let resumed = self.new_block()
+        self.finish(Term.Suspend(resumed))
+        self.start(resumed)
+        let done = self.temp(Type.TPtr)
+        self.add(Inst.Load(done, next))
+        if let Some(rt) = ret {
+            // (its references move)
+            if is_aggregate(rt) { self.add(Inst.Copy(self.slot_addr(self.result), self.offset(done, FRAME_RESULT), cg.size(rt))) }
+            else {
+                let v = self.temp(rt)
+                self.add_load(v, done, FRAME_RESULT)
+                self.add(Inst.Store(self.result, v))
+            }
+        }
+        self.add(Inst.Rt(-1, "__free", [done]))
+        let end = self.temp(Type.TPtr)
+        self.add(Inst.Frame(end))
+        self.add(Inst.Call(-1, "__finish", [end]))
+        self.leave(Term.Become)
+        self.tailed = true
+    }
+
+    // `become await` of a plain method, which has no frame (one that meets a
+    // trait's async one, D942, or an actor's): its receiver and arguments
+    // computed, this function's scopes ended, then the call made here and its
+    // value returned.
+    fun become_plain(var self, cg: CodeGen, s: Stmt, op: Expr) {
+        match op.kind {
+            ExprKind.Call(callee, args, targs) => {
+                var c2 = callee
+                match callee.kind {
+                    ExprKind.GetField(recv, m) => {
+                        // (`self` stays: an actor's, or the caller's to be)
+                        let slot = match recv.kind {
+                            ExprKind.Name(n) if n == "self" => self.lookup(n),
+                            _ => -1,
+                        }
+                        let stays = cg.static_calls.contains(op.id) || (slot >= 0 && (slot == self.actor_self || !self.f.slots[slot].owns))
+                        if !stays { c2 = Expr { id: callee.id, line: callee.line, col: callee.col, sp: callee.sp, kind: ExprKind.GetField(self.held_operand(cg, recv, format("%on{}", op.id)), m) } }
+                    },
+                    _ => {},
+                }
+                var args2: [Expr] = []
+                for a in args { args2.push(self.held_operand(cg, a, format("%last{}_{}", op.id, args2.len()))) }
+                self.drop_owners(0)
+                // what the call needs from here on is all there is to end
+                let (owners, defers, tasks) = (self.owners, self.defers, self.tasks)
+                self.owners = [[]]
+                self.defers = []
+                self.tasks = []
+                self.await_let(cg, s, "let", "%tail", Expr { id: op.id, line: op.line, col: op.col, sp: op.sp, kind: ExprKind.Call(c2, args2, targs) })
+                if cg.has_type(op.id) { self.ret_value(cg, Expr { id: op.id, line: op.line, col: op.col, sp: op.sp, kind: ExprKind.Name("%tail") }) }
+                else {
+                    self.leave_scopes(0, 0)
+                    self.exit_fn(-1, false)
+                }
+                self.owners = owners
+                self.defers = defers
+                self.tasks = tasks
+                self.tailed = true
+            },
+            _ => {},
+        }
+    }
+
     // The frame a call through an async function value makes (its code, the
     // async function's `__new`, takes the environment and the arguments),
-    // or -1 when `op` is no such call.
-    #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("a.b[0]"))[-1]
-    fun frame_of_value(var self, cg: CodeGen, op: Expr) -> int32 {
+    // or -1 when `op` is no such call. `crosses`: the call leaves an actor,
+    // so the function value, whose captures its frame reads, and the
+    // arguments go as deep copies (`crossing`).
+    #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("a.b[0]"), false)[-1]
+    fun frame_of_value(var self, cg: CodeGen, op: Expr, crosses: bool) -> int32 {
         if !cg.frames { return -1 }
         match op.kind {
             ExprKind.Call(callee, args, _) => {
@@ -2422,6 +2731,8 @@ impl Lower {
                 match callee.kind {
                     ExprKind.Name(nm) => { through_value = self.lookup(nm) >= 0 || cg.called_as_value(callee) },
                     ExprKind.GetField(recv, field) => {
+                        // (`T.open(x)` is no value's, D172)
+                        if cg.static_calls.contains(op.id) { return -1 }
                         let mname = format("{}.{}", cg.type_key(cg.type_of(recv.id)), field)
                         through_value = !cg.has_func(mname) && !is_object(cg.type_of(recv.id))
                     },
@@ -2431,11 +2742,14 @@ impl Lower {
                 let ft = self.place_type(cg, callee)
                 if !is_async_t(ft) || !lowerable(cg, ft) { return -1 }
                 let params = tfunc_params(ft)
-                let fv = self.operand_addr(cg, callee, args)
+                let fv = if crosses { self.slot_addr(self.crossing(cg, callee, ft, "__crossing")) } else { self.operand_addr(cg, callee, args) }
                 var vals: [int32] = []
                 var i = 0
                 while i < args.len() && i < params.len() {
-                    if is_aggregate(params[i]) { vals.push(self.operand_addr(cg, args[i], args[i + 1:])) } else { vals.push(self.operand(cg, args[i], args[i + 1:])) }
+                    if crosses && copied_across(cg, params[i]) {
+                        let c = self.crossing(cg, args[i], params[i], "__crossing")
+                        if is_aggregate(params[i]) { vals.push(self.slot_addr(c)) } else { vals.push(self.read_cell(c)) }
+                    } else if is_aggregate(params[i]) { vals.push(self.operand_addr(cg, args[i], args[i + 1:])) } else { vals.push(self.operand(cg, args[i], args[i + 1:])) }
                     i = i + 1
                 }
                 let fr = self.temp(Type.TPtr)
@@ -2458,7 +2772,7 @@ impl Lower {
         // the lambda value released before the child is queued: the child
         // alone then holds its env (D92)
         self.begin_temps()
-        let fr = self.frame_of_value(cg, init)
+        let fr = self.frame_of_value(cg, init, false)
         if fr < 0 {
             let d = self.unsupported("an 'async let' not made a call of an async lambda")
             return
@@ -2604,24 +2918,7 @@ impl Lower {
     // `__finish`, which resumes its caller or ends its task (D90).
     fun exit_fn(var self, v: int32, fall: bool) {
         if !self.frame_fn {
-            var rv = v
-            if self.deep_res {
-                match self.f.ret {
-                    Some(t) => {
-                        if self.sret >= 0 { self.add(Inst.Deep(t, self.slot_addr(self.sret))) }
-                        else if v >= 0 {
-                            // through a slot of its own, which `deep` works on
-                            let r = self.new_slot("__deep_result", t, 8, -1, false)
-                            self.add(Inst.Store(r, v))
-                            self.add(Inst.Deep(t, self.slot_addr(r)))
-                            rv = self.temp(t)
-                            self.add(Inst.Load(rv, r))
-                        }
-                    },
-                    None => {},
-                }
-            }
-            if fall { self.finish(Term.Ret(rv)) } else { self.leave(Term.Ret(rv)) }
+            if fall { self.finish(Term.Ret(v)) } else { self.leave(Term.Ret(v)) }
             return
         }
         if v >= 0 && self.result >= 0 && self.sret < 0 { self.add(Inst.Store(self.result, v)) }
@@ -2641,23 +2938,6 @@ impl Lower {
     // function's owners dropped and the call made in place of the function
     // (`tail_call`).
     fun become_call(var self, cg: CodeGen, e: Expr) {
-        // an actor method's result is copied before it leaves (D92), which a
-        // call in its place would skip: a `return` of the call instead
-        if self.deep_res {
-            self.ret_value(cg, e)
-            return
-        }
-        // and so is a method called on an object that this function owns, or
-        // with something it owns
-        if self.object_keeps(cg, e) {
-            if is_none_type(self.f.ret) {
-                self.discard(cg, e)
-                self.drop_temps(0)
-                self.drop_owners(0)
-                self.exit_fn(-1, false)
-            } else { self.ret_value(cg, e) }
-            return
-        }
         match e.kind {
             ExprKind.Call(callee, args, _) => {
                 self.tail = true
@@ -2675,16 +2955,14 @@ impl Lower {
     // more on the stack than it received: the checker's error, naming the
     // instance's type arguments (MYLA-272). Nothing more is lowered.
     fun refuse_become(var self, cg: CodeGen, e: Expr, passed: int32) {
-        var recv_stack = self.received - REG_ARG_WORDS
-        if recv_stack < 0 { recv_stack = 0 }
-        let msg = format("'become' passes {} argument words, {} of them on the stack, but '{}' received {} there", passed, passed - REG_ARG_WORDS, self.fn_name, recv_stack)
+        let recv_stack = if self.received > REG_ARG_WORDS { self.received - REG_ARG_WORDS } else { 0 }
         var with = ""
         for sb in cg.subst {
             if with != "" { with = with + ", " }
             with = with + sb.name + " = " + type_name(sb.ty)
         }
-        let note = format("in '{}' with {}: a value of a type parameter takes the words of its type", self.fn_name, with)
-        self.refused.push(CheckErr { line: e.line, col: e.col, sp: e.sp, msg: msg, decl: e.id, notes: [Note { label: "note", msg: note, line: 0, col: 0, sp: no_span() }] })
+        let msg = format("'become' passes {} argument words, {} of them on the stack, but '{}' received {} there", passed, passed - REG_ARG_WORDS, self.fn_name, recv_stack)
+        self.refused.push(CheckErr { line: e.line, col: e.col, sp: e.sp, msg: msg, decl: e.id, notes: [Note { label: "note", msg: format("in '{}' with {}: a value of a type parameter takes the words of its type", self.fn_name, with), line: 0, col: 0, sp: no_span() }] })
         let d = self.unsupported("a refused 'become'")
     }
 
@@ -2700,11 +2978,10 @@ impl Lower {
     }
 
     // The call `c` ending the function by `become`: the owners dropped first,
-    // since what the arguments need is theirs (owned, or kept by the caller's
-    // caller: the checker sees to it), and the call jumped to.
+    // since what the arguments need is theirs or is kept by the caller's
+    // caller, and the call jumped to.
     fun tail_call(var self, c: Inst) {
-        self.drop_temps(0)
-        self.drop_owners(0)
+        self.leave_scopes(0, 0)
         self.add(c)
         self.leave(Term.Become)
         self.tailed = true
@@ -2812,7 +3089,7 @@ impl Lower {
             },
             _ => {},
         }
-        if local >= 0 && local != self.by_addr && (self.f.slots[local].owns || !is_aggregate(t)) {
+        if local >= 0 && !self.by_addr.contains(local) && (self.f.slots[local].owns || !is_aggregate(t)) {
             // a variable: nothing is evaluated between the value and the store
             if is_aggregate(t) {
                 let src = self.addr(cg, value)
@@ -2836,16 +3113,48 @@ impl Lower {
             self.add(Inst.Store(local, v))
             return
         }
-        if local >= 0 && cg.is_boxed(t) {
-            let d = self.unsupported("an assignment to a recursive enum through a parameter")
-            return
-        }
         // a member (or what a `var self` parameter points at): the value
         // first, then the place, which may still return early (`?`)
         let staged = self.stage(cg, t, value)
         let dst = self.place(cg, target)
+        if local >= 0 && is_aggregate(t) {
+            // the parameter points at the value itself, a recursive enum's
+            // too, whose members are boxes (MYLA-2475)
+            self.replace_value(cg, t, dst, staged.1)
+            self.moved(staged.0)
+            return
+        }
         if cg.owns_heap(t) { self.add(Inst.DropAt(t, dst)) }
         self.store_staged(cg, t, dst, staged)
+    }
+
+    // The value of type `t` at `dst` (not a member's box) released, and the
+    // one at `src` moved there.
+    fun replace_value(var self, cg: CodeGen, t: Type, dst: int32, src: int32) {
+        self.release_value(cg, t, dst)
+        self.add(Inst.Copy(dst, src, cg.size(t)))
+    }
+
+    // The value of type `t` at `at` (not a member's box) released.
+    fun release_value(var self, cg: CodeGen, t: Type, at: int32) {
+        if cg.is_boxed(t) {
+            // (`drop T [%p]` releases a member, a word pointing at a box)
+            self.wants.push(Want { kind: 4, t: t, clone: false })
+            self.add(Inst.Rt(-1, cg.walk_label(t, false), [at]))
+        } else if cg.owns_heap(t) { self.add(Inst.DropAt(t, at)) }
+    }
+
+    // The address of the value itself at the place `e` of the aggregate type
+    // `t`, for a `var self` method to write: a recursive enum's in a member
+    // is in the member's box, which gets no other holder first (MYLA-2475).
+    #test(lower_on(), codegen_on("enum E { A, B(int) }"), Type.TEnum("E", []), expr_of("(a, 'c')"))[0]
+    fun value_place(var self, cg: CodeGen, t: Type, e: Expr) -> int32 {
+        let p = self.place(cg, e)
+        let held = match e.kind { ExprKind.Name(n) => true, _ => !cg.is_boxed(t) }
+        if held { return p }
+        let box = self.temp(Type.TPtr)
+        self.add(Inst.Cow(box, t, p))
+        return box
     }
 
     // `target op= rhs` (`fused_compound`) at a scalar or a string of type `t`:
@@ -4040,7 +4349,18 @@ impl Lower {
             self.add_store(p, off + w, self.int_const(0))
             w = w + 8
         }
-        for fi in fields { self.store_member(cg, fi.value, p, cg.field_offset(t, fi.name)) }
+        // a field's value enters the actor: what it was made of stays with the
+        // code here, which goes on while the actor's methods use theirs
+        for fi in fields {
+            let ft = cg.type_of(fi.value.id)
+            var v = fi.value
+            if cg.frames && !cg.wasm && copied_across(cg, ft) {
+                let nm = format("%field{}", v.id)
+                self.declare_as(nm, self.crossing(cg, v, ft, nm), true)
+                v = Expr { id: v.id, line: v.line, col: v.col, sp: v.sp, kind: ExprKind.Name(nm) }
+            }
+            self.store_member(cg, v, p, cg.field_offset(t, fi.name))
+        }
         return self.owned_value(cg, p, t)
     }
 
@@ -4261,8 +4581,7 @@ impl Lower {
                         // it calls nothing that comes back: with `become` it returns
                         if tail {
                             self.retain_or_take(cg, Type.TStr, text)
-                            self.drop_temps(0)
-                            self.drop_owners(0)
+                            self.leave_scopes(0, 0)
                             self.exit_fn(text, false)
                             self.tailed = true
                         }
@@ -4298,8 +4617,7 @@ impl Lower {
         let res = self.temp(Type.TBool)
         self.add(Inst.Call(res, name, [pa, pb]))
         if tail {
-            self.drop_temps(0)
-            self.drop_owners(0)
+            self.leave_scopes(0, 0)
             self.exit_fn(res, false)
             self.tailed = true
         }
@@ -4308,25 +4626,18 @@ impl Lower {
 
     // A call through the function value `callee` (evaluated first): its
     // code called with its environment as the first word after the result's
-    // address, the arguments as for `direct_call`; with `tail`, by `become`.
+    // address, the arguments as for `direct_call`; with `tail`, by `become`:
+    // its second entry (`become_value`), or its code where nothing has to be
+    // handed over (`passes_on`).
     fun indirect_call(var self, cg: CodeGen, e: Expr, callee: Expr, args: [Expr], tail: bool) -> int32 {
         let ft = self.place_type(cg, callee)
         if !is_tfunc(ft) || !lowerable(cg, ft) { return self.unsupported("a call through a value of that type") }
-        let params = tfunc_params(ft)
+        if tail && !self.passes_on(cg, ft, callee, args) { return self.become_value(cg, ft, callee, args) }
         let fv = self.operand_addr(cg, callee, args)
-        var vals: [int32] = []
-        var i = 0
-        while i < args.len() && i < params.len() {
-            // a later argument may write the variable this one is read from:
-            // a copy taken now (MYLA-237)
-            if later_writes(cg, args, i) && (is_aggregate(params[i]) || cg.owns_heap(params[i])) { vals.push(self.stage(cg, params[i], args[i]).1) }
-            else if is_aggregate(params[i]) { vals.push(self.addr(cg, args[i])) } else { vals.push(self.expr(cg, args[i])) }
-            i = i + 1
-        }
+        let vals = self.lent_args(cg, tfunc_params(ft), args, 0)
         if tail {
-            // the result into the caller's storage, as this function's goes
-            if self.sret >= 0 { self.tail_call(Inst.CallIndSret(fv, self.slot_addr(self.sret), vals)) }
-            else { self.tail_call(Inst.CallInd(-1, fv, vals)) }
+            let r = self.result_address()
+            self.tail_call(if r >= 0 { Inst.CallIndSret(fv, r, vals) } else { Inst.CallInd(-1, fv, vals) })
             return -1
         }
         match tfunc_ret(ft) {
@@ -4402,7 +4713,9 @@ impl Lower {
     fun fn_value(var self, cg: CodeGen, e: Expr, n: str) -> int32 {
         if cg.sig_of(n).type_params.len() > 0 { return self.unsupported("a generic function as a value") }
         if !has_name(self.fnvals, n) { self.fnvals.push(n) }
-        let made = self.fat_value(cg, cg.type_of(e.id), format("myla_{}__fnval", n), -1, "")
+        // (an environment that names its second entry, and holds nothing)
+        let t = cg.type_of(e.id)
+        let made = self.fat_value(cg, t, format("myla_{}__fnval", n), if cg.has_second(t) { 8 } else { -1 }, format("myla_{}__fnval_env_drop", n))
         self.made_value(made.0)
         return made.1
     }
@@ -4412,7 +4725,7 @@ impl Lower {
     fun lambda_value(var self, cg: CodeGen, e: Expr, params: [Param], body: ExprOrBlock) -> int32 {
         let t = cg.type_of(e.id)
         if !lowerable(cg, t) { return self.unsupported("a lambda of that type") }
-        let lifted = format("{}__lam{}", self.f.name, e.id)
+        let lifted = format("{}__lam{}", self.base, e.id)
         var bound: [str] = []
         for p in params { bound.push(p.name) }
         var caps: [Cap] = []
@@ -4439,9 +4752,9 @@ impl Lower {
             }
         }
         self.lams.push(LamJob { lifted: lifted, params: params, ftype: t, body: body, caps: caps, subst: cg.subst, id: e.id, line: e.line, col: e.col })
-        if caps.len() == 0 { size = -1 }
+        if caps.len() == 0 && !cg.has_second(t) { size = -1 }
         var drop = "__free"
-        if owns { drop = format("myla_{}_env_drop", lifted) }
+        if owns || cg.has_second(t) { drop = format("myla_{}_env_drop", lifted) }
         // an async lambda's code makes its frame (D90)
         var code = "myla_" + lifted
         if cg.frames && is_async_t(t) { code = code + "__new" }
@@ -4467,10 +4780,17 @@ impl Lower {
     }
 
     // `l >> r`: an environment holding both function values (retained), and
-    // the runtime's `__compose_call`.
+    // the runtime's `__compose_call`, or a function of its own (`compose_job`).
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("(a, 'c')"), expr_of("(a, 'c')"), expr_of("(a, 'c')"))[0]
     fun compose(var self, cg: CodeGen, e: Expr, l: Expr, r: Expr) -> int32 {
-        let made = self.fat_value(cg, cg.type_of(e.id), "__compose_call", 40, "__compose_env_drop")
+        var code = "__compose_call"
+        var drop = "__compose_env_drop"
+        if let Some(job) = compose_job(cg, cg.type_of(l.id), cg.type_of(r.id)) {
+            self.composes.push(job)
+            drop = format("myla_{}_env_drop", job.name)
+            if job.typed { code = "myla_" + job.name }
+        }
+        let made = self.fat_value(cg, cg.type_of(e.id), code, 40, drop)
         self.store_env(cg, made.2, 8, l, cg.type_of(l.id))
         self.store_env(cg, made.2, 24, r, cg.type_of(r.id))
         self.made_value(made.0)
@@ -4543,9 +4863,13 @@ impl Lower {
             }
             i = i + 1
         }
-        let lifted = format("{}__partial{}", self.f.name, e.id)
+        let second = cg.has_second(t)
+        var lifted = format("{}__partial{}", self.base, e.id)
+        // the function compiled once more for what is given, where a thunk
+        // would have to come back (MYLA-2494): one for all that give the same
+        if !fn_value && cg.needs_given(target, slots) { lifted = given_name(target, slots) }
         var drop = "__free"
-        if owned.len() > 0 { drop = format("myla_{}_env_drop", lifted) }
+        if owned.len() > 0 || second { drop = format("myla_{}_env_drop", lifted) }
         let made = self.fat_value(cg, t, "myla_" + lifted, size, drop)
         if fn_value {
             let src = self.addr(cg, callee)
@@ -4558,7 +4882,7 @@ impl Lower {
             self.store_env(cg, made.2, offs[k], fills[k], cg.type_of(fills[k].id))
             k = k + 1
         }
-        self.partials.push(PartialJob { lifted: lifted, target: target, fn_off: fn_off, slots: slots, aggs: aggs, sret: is_aggregate_opt(ret), owned: owned })
+        self.partials.push(PartialJob { lifted: lifted, target: target, fn_off: fn_off, slots: slots, aggs: aggs, sret: is_aggregate_opt(ret), owned: owned, params: params, second: second })
         self.made_value(made.0)
         return made.1
     }
@@ -4585,7 +4909,7 @@ impl Lower {
         // recursion: a written deep type wrapped once more is none (MYLA-624)
         if too != "" && !cg.cur_chain.contains(sig.name) { too = "" }
         if too != "" { self.refuse_instance(cg, call, if sig.has_decl { sig.decl.name } else { sig.name }, too) }
-        else { self.f.instances.push(Instance { orig: sig.name, targs: targs }) }
+        else { self.f.instances.push(Instance { orig: sig.name, targs: targs, entry: "" }) }
         var sub: [Subst] = []
         var k = 0
         while k < sig.type_params.len() {
@@ -4628,11 +4952,12 @@ impl Lower {
         var sig = cg.sig_of(name)
         // `list.filled(n, v)` of an element holding no heap cell: std.list's
         // `filled_bytes`, given the element's size too (MYLA-949)
-        let fill_stride = self.plain_fill(cg, name, argv0, e)
+        // (a `become` calls the function itself)
+        let fill_stride = if tail { 0 } else { self.plain_fill(cg, name, argv0, e) }
         if fill_stride > 0 { sig = cg.sig_of("std$list$filled_bytes") }
         // `xs.copy_within(dst, src, n)` likewise: `copy_within_bytes`
         // (MYLA-1225)
-        let move_stride = self.plain_move(cg, name, argv0)
+        let move_stride = if tail { 0 } else { self.plain_move(cg, name, argv0) }
         if move_stride > 0 { sig = cg.sig_of("__list.copy_within_bytes") }
         return self.call_with(cg, e, sig, self.call_target(cg, sig, argv0, e), argv0, into, tail, if fill_stride > 0 { fill_stride } else { move_stride }, -1)
     }
@@ -4640,7 +4965,9 @@ impl Lower {
     // The call `e` of `ct`, declared as `sig`, with the argument list `argv0`
     // (see `call_target`). `stride` > 0: an element's size, a last argument.
     // `table` >= 0: a method of a trait object, the first argument, by the
-    // word at `table` in its method table (`object_call`).
+    // word at `table` in its method table (`object_call`). With `tail`, by
+    // `become`: an object's method always by its second entry (D945), another
+    // where it has to be (`needs_second`).
     fun call_with(var self, cg: CodeGen, e: Expr, sig: FuncSig, ct: CallTarget, argv0: [Expr], into: int32, tail: bool, stride: int32, table: int32) -> int32 {
         let target = ct.name
         let params = ct.params
@@ -4658,6 +4985,8 @@ impl Lower {
             },
             None => {},
         }
+        if tail && (table >= 0 || self.needs_second(cg, e, sig, params, ret, argv0)) { return if self.err == "" { self.second_call(cg, e, sig, target, params, argv0, table) } else { -1 } }
+        if self.err != "" { return -1 }
         // a method writing its receiver gets a copy of an argument read from
         // the same variable (passed by address or owning heap memory), taken
         // before the call (MYLA-123, MYLA-129): its writes would change or
@@ -4695,10 +5024,6 @@ impl Lower {
             // temporary's, or one retained for it (MYLA-127)
             let owned = i < owns.len() && owns[i]
             let byval = any_byval && cg.byval_param(sig, i, params[i])
-            // nothing keeps a borrowed value alive once `become` has gone
-            // (unless it is a parameter, or a part of one, that the caller
-            // holds: it outlives the jump, MYLA-253)
-            if tail && !owned && !byval && !(i == 0 && root != "") && (is_aggregate(params[i]) || cg.owns_heap(params[i])) && !self.caller_holds(argv[i]) { return self.unsupported("a 'become' passing a value to a borrowed parameter") }
             // a copy of its own, which the method's writes can't reach either
             if byval { for w in self.value_words(cg, params[i], self.addr(cg, argv[i])) { vals.push(w) } }
             // a built-in value's `var self`: its place's address (D144)
@@ -4706,7 +5031,7 @@ impl Lower {
                 if root == "" || self.lookup(root) < 0 { return self.unsupported("a 'var self' method on that receiver") }
                 // after a `become` only the receiver this function was given
                 // outlives it
-                if tail && self.lookup(root) != self.by_addr { return self.unsupported("a 'become' passing a place of this function as 'var self'") }
+                if tail && !self.by_addr.contains(self.lookup(root)) { return self.unsupported("a 'become' passing a place of this function as 'var self'") }
                 let at = self.place(cg, argv[0])
                 if self.width_at(at, 0) < 8 {
                     if tail { return self.unsupported("a 'become' with a list element narrower than a word as 'var self'") }
@@ -4733,7 +5058,7 @@ impl Lower {
             // a method writing its receiver writes the place it names, each
             // list on the way made unshared first (MYLA-143): a copy of the
             // list must not see the write
-            else if i == 0 && root != "" && is_aggregate(params[0]) && self.lookup(root) >= 0 { vals.push(self.place(cg, argv[0])) }
+            else if i == 0 && root != "" && is_aggregate(params[0]) && self.lookup(root) >= 0 { vals.push(self.value_place(cg, params[0], argv[0])) }
             else if is_aggregate(params[i]) { vals.push(self.addr(cg, argv[i])) }
             else {
                 let v = self.expr(cg, argv[i])
@@ -4751,20 +5076,10 @@ impl Lower {
             let through = self.object_receiver(sig, params[0], vals)
             methods = through.0
             vals = through.1
-            if sig.name == ANY_FORMAT && !is_plain_spec(argv[1]) { self.spec_fits(self.object_misfit(cg, methods, table, vals), Pos { line: e.line, col: e.col, file: 0 }) }
+            if sig.name == ANY_FORMAT && !is_plain_spec(argv[1]) { self.spec_fits(self.object_misfit(cg, methods, vals), Pos { line: e.line, col: e.col, file: 0 }) }
         }
         if tail {
-            // the checker counts a value of a type parameter as one word; an
-            // instance passing more on the stack than it received is refused
-            // here, as the checker refuses the rest (D131, MYLA-272)
-            var passed = vals.len() as int32
-            if has_ret && is_aggregate(ret_t) { passed = passed + 1 }
-            if self.received >= 0 && passed > REG_ARG_WORDS && passed > self.received {
-                self.refuse_become(cg, e, passed)
-                return -1
-            }
-            let r = if has_ret && is_aggregate(ret_t) { self.slot_addr(self.sret) } else { -1 }
-            self.tail_call(call_inst(-1, target, methods, table, r, vals))
+            self.tail_call(call_inst(-1, target, -1, -1, self.result_address(), vals))
             return -1
         }
         if !has_ret {
@@ -4937,13 +5252,13 @@ impl Lower {
         if stride > 0 && !cg.owns_heap(et) && cg.has_func("std$slice$take_bytes") {
             var with_stride: [int32] = [cell, self.konst(i64, stride as int64)]
             for v in vals[1:] { with_stride.push(v) }
-            self.f.instances.push(Instance { orig: "std$slice$take_bytes", targs: [et] })
+            self.f.instances.push(Instance { orig: "std$slice$take_bytes", targs: [et], entry: "" })
             let d = self.temp(bt)
             self.add(Inst.Call(d, mangle_fn("std$slice$take_bytes", [et]), with_stride))
             return self.owned_value(cg, d, bt)
         }
         let name = mangle_fn("std$slice$take", [et])
-        self.f.instances.push(Instance { orig: "std$slice$take", targs: [et] })
+        self.f.instances.push(Instance { orig: "std$slice$take", targs: [et], entry: "" })
         let d = self.temp(bt)
         self.add(Inst.Call(d, name, vals))
         return self.owned_value(cg, d, bt)
@@ -5760,7 +6075,7 @@ impl Lower {
         let sig = cg.sig_of(name)
         if sig.type_params.len() == 0 { return name }
         let targs = cg.solve_targs(sig, args, -1, [])
-        self.f.instances.push(Instance { orig: sig.name, targs: targs })
+        self.f.instances.push(Instance { orig: sig.name, targs: targs, entry: "" })
         return mangle_fn(sig.name, targs)
     }
 
@@ -5850,8 +6165,7 @@ impl Lower {
         let dst = self.slot_addr(self.sret)
         self.add(Inst.Copy(dst, c, nbytes))
         self.retain(cg, self.f.slots[self.sret].ty, dst)
-        self.drop_temps(0)
-        self.drop_owners(0)
+        self.leave_scopes(0, 0)
         self.exit_fn(dst, true)
         self.start(ok_b)
         let rt = cg.type_of(e.id)
@@ -6703,7 +7017,7 @@ fun calls_nothing(e: Expr) -> bool {
 // An empty lowering of the routine `name` with result type `ret`, its entry
 // block started.
 pub fun routine(name: str, ret: Option<Type>) -> Lower {
-    var lw = Lower { f: IrFunc { name: name, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: -1, by_addr_t: Type.TBool, resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [] }
+    var lw = Lower { f: IrFunc { name: name, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: [:], env_lends: false, room: -1, base: "", keeps_self: false, composes: [], resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [], at: nowhere() }
     let entry = lw.new_block()
     lw.start(entry)
     return lw
@@ -6770,7 +7084,9 @@ pub fun derived_eq_ir(cg: CodeGen, name: str, is_enum: bool) -> Routine {
 // `__eq_<T>(a, b) -> bool`, `==` on the tuple or list type `t` (D163,
 // MYLA-313): a tuple's elements in turn, at the two tuples' addresses; a
 // list's lengths and then its elements, of the two lists' cells (the same
-// cell is equal at once). Each element compared as `==` compares it.
+// cell is equal at once). Each element compared as `==` compares it,
+// those that are equal exactly when their bytes are (`equal_by_bytes`) all at
+// once (MYLA-1400).
 pub fun compound_eq_ir(cg: CodeGen, t: Type, name: str) -> Routine {
     var lw = routine(name, Some(Type.TBool))
     // a list's cells are numbers here, to step through
@@ -6802,6 +7118,24 @@ pub fun compound_eq_ir(cg: CodeGen, t: Type, name: str) -> Routine {
         let walk = lw.new_block()
         lw.finish(Term.Br(lens, walk, unequal))
         lw.start(walk)
+        if equal_by_bytes(et) {
+            var starts: [int32] = []
+            for s in [sa, sb] {
+                let start = lw.temp(i64)
+                lw.add(Inst.Bin(start, "+", i64, i64, lw.read_cell(s), lw.int_const(16), pos))
+                starts.push(start)
+            }
+            let size = lw.temp(i64)
+            lw.add(Inst.Bin(size, "*", i64, i64, na, lw.int_const(cg.elem_size(et)), pos))
+            let same = lw.temp(Type.TBool)
+            lw.add(Inst.Rt(same, "__equal_bytes", [starts[0], starts[1], size]))
+            lw.finish(Term.Ret(same))
+            lw.start(equal)
+            lw.finish(Term.Ret(lw.konst(Type.TBool, 1)))
+            lw.start(unequal)
+            lw.finish(Term.Ret(lw.konst(Type.TBool, 0)))
+            return Routine { f: lw.f, wants: lw.wants }
+        }
         let si = lw.new_slot("i", i64, 8, -1, false)
         let sn = lw.new_slot("n", i64, 8, -1, false)
         lw.add(Inst.Store(si, lw.int_const(0)))
@@ -6838,6 +7172,22 @@ pub fun compound_eq_ir(cg: CodeGen, t: Type, name: str) -> Routine {
     lw.start(unequal)
     lw.finish(Term.Ret(lw.konst(Type.TBool, 0)))
     return Routine { f: lw.f, wants: lw.wants }
+}
+
+// Whether two elements of type `t` in a list are equal exactly when their
+// bytes are: integers, `char` and `bool`; not a float (a NaN, and 0.0 and
+// -0.0).
+#test(Type.TInt(16, false))[true]
+#test(Type.TBool)[true]
+#test(Type.TFloat(32))[false]
+#test(Type.TStr)[false]
+fun equal_by_bytes(t: Type) -> bool {
+    return match t {
+        Type.TInt(w, signed) => true
+        Type.TChar => true
+        Type.TBool => true
+        _ => false
+    }
 }
 
 // Whether `t`'s `==` is built in and reflexive, every value equal to itself:
@@ -6913,7 +7263,7 @@ impl Lower {
         var name = ""
         if is_list_t(ft) {
             name = mangle_fn("__list.hash", [list_elem(ft)])
-            self.f.instances.push(Instance { orig: "__list.hash", targs: [list_elem(ft)] })
+            self.f.instances.push(Instance { orig: "__list.hash", targs: [list_elem(ft)], entry: "" })
         } else {
             name = self.type_method(cg, ft, "hash")
         }
@@ -7509,7 +7859,7 @@ impl Lower {
     fun type_method(var self, cg: CodeGen, t: Type, m: str) -> str {
         let (name, targs) = cg.type_method(t, m)
         if targs.len() == 0 { return name }
-        self.f.instances.push(Instance { orig: name, targs: targs })
+        self.f.instances.push(Instance { orig: name, targs: targs, entry: "" })
         return mangle_fn(name, targs)
     }
 
@@ -7519,6 +7869,42 @@ impl Lower {
     fun want_eq(var self, t: Type) -> str {
         self.wants.push(Want { kind: 7, t: t, clone: false })
         return type_job_name(Want { kind: 7, t: t, clone: false })
+    }
+}
+
+// Whether a function called with `came` words can make a call of `words` in
+// its place: they go in registers or where its own came.
+#test(6, 1)[true]
+#test(8, 8)[true]
+#test(8, 7)[false]
+fun thunk_jumps(words: int32, came: int32) -> bool { return words <= REG_ARG_WORDS || words <= came }
+
+// The name of the function `target` compiled for a partial application, by
+// which of its arguments are given (a slot in the environment) and which not.
+#test("step", [8, 16, -1])["step$given110"]
+fun given_name(target: str, slots: [int32]) -> str {
+    return target + "$given" + slots.map((x) => if x < 0 { "0" } else { "1" }).join("")
+}
+
+impl CodeGen {
+    // Whether a partial application of the function `target`, its arguments
+    // at `slots` in the environment (-1: not given), needs `target` compiled
+    // once more, reading them there: a thunk's call of all its words would
+    // not fit where its own came, and so come back, a `become` through it
+    // using the stack (MYLA-2494). (Not of a function that writes its
+    // receiver, nor of an async or an actor's, whose calls aren't plain.)
+    fun needs_given(self, target: str, slots: [int32]) -> bool {
+        let sig = self.sig_of(target)
+        if !sig.has_decl || sig.decl.is_async || match sig.decl.receiver { Some(r) => r == "var self", None => false } { return false }
+        if sig.params.len() != slots.len() || (slots.len() > 0 && is_actor_t(sig.params[0])) { return false }
+        match sig.decl.body { None => { return false }, Some(b) => {} }
+        var words = if is_aggregate_opt(sig.ret) { 1 } else { 0 }
+        var came = words
+        for i in 0..slots.len() {
+            words += if self.byval_param(sig, i, sig.params[i]) { self.word_size(sig.params[i]) / 8 } else { 1 }
+            if slots[i] < 0 { came += 1 }
+        }
+        return !thunk_jumps(words, came)
     }
 }
 
@@ -7995,10 +8381,10 @@ impl Lower {
 }
 
 // A copy-on-write clone (`__clone_list_<E>`, `__clone_map_<K>_<V>`,
-// `__sb_clone`; `t` the list's, map's or builder's type): the shared cell
-// given copied into a new one (count 1), each element or occupied slot it
-// now shares retained, the original's count down by one (the caller saw it
-// above 1); the copy returned.
+// `__clone_box_<E>`, `__sb_clone`; `t` the list's, map's, recursive enum's or
+// builder's type): the shared cell given copied into a new one (count 1), each
+// element, occupied slot or payload it now shares retained, the original's
+// count down by one (the caller saw it above 1); the copy returned.
 pub fun clone_ir(cg: CodeGen, t: Type, name: str) -> IrFunc {
     let i64 = Type.TInt(64, true)
     var lw = routine(name, Some(i64))
@@ -8023,6 +8409,8 @@ pub fun clone_ir(cg: CodeGen, t: Type, name: str) -> IrFunc {
                 lw.each_entry(cg, sc, 8, cg.map_slot_size(t), true, kt, vt, true)
             }
         },
+        // a recursive enum's box
+        Type.TEnum(n, args) => { lw.add(Inst.Retain(t, lw.read_cell(sc))) },
         _ => {},
     }
     lw.add(Inst.Intr(-1, Intrinsic.RcDec, [lw.read_cell(sp)]))
@@ -8551,6 +8939,8 @@ pub fun frame_new_ir(cg: CodeGen, f: IrFunc, mangled: str) -> Routine {
 // owned a reference of its own (MYLA-127). In its place (`become`) when the
 // words fit where they came (no more than six, or than it got), so a
 // `become` through one keeps the stack flat (MYLA-130); else a call.
+// (`become` goes to its second entry: `partial_second_ir`.) A `var self`
+// method changes a copy of the receiver given, which is released after it.
 pub fun partial_ir(cg: CodeGen, job: PartialJob) -> Routine {
     let i64 = Type.TInt(64, true)
     let n = job.slots.len()
@@ -8561,6 +8951,7 @@ pub fun partial_ir(cg: CodeGen, job: PartialJob) -> Routine {
         if sl < 0 { holes = holes + 1 }
     }
     let named = job.fn_off < 0
+    var changed = -1
     var tsig = cg.funcs[0]
     if named { tsig = cg.sig_of(job.target) }
     var ret_t: Option<Type> = Some(i64)
@@ -8599,6 +8990,25 @@ pub fun partial_ir(cg: CodeGen, job: PartialJob) -> Routine {
             v = lw.temp(i64)
             lw.add(Inst.LoadAt(v, env, job.slots[pos], 8))
         }
+        if pos == 0 && named && changes_self(tsig) {
+            // the method changes a copy (it changed the one in the
+            // environment, and a value that is no aggregate was passed as if
+            // it were an address: MYLA-2532)
+            let t = tsig.params[0]
+            changed = lw.value_slot(cg, "__self", t, true)
+            if is_aggregate(t) {
+                lw.add(Inst.Copy(lw.slot_addr(changed), v, cg.size(t)))
+                lw.retain(cg, t, lw.slot_addr(changed))
+            } else {
+                let x = lw.temp(t)
+                lw.add(Inst.Mov(x, v))
+                lw.retain(cg, t, x)
+                lw.add(Inst.Store(changed, x))
+            }
+            words.push(lw.slot_addr(changed))
+            pos = pos + 1
+            continue
+        }
         let typed = named && pos < tsig.params.len()
         if typed && cg.byval_param(tsig, pos, tsig.params[pos]) {
             let t = tsig.params[pos]
@@ -8616,8 +9026,7 @@ pub fun partial_ir(cg: CodeGen, job: PartialJob) -> Routine {
         }
         pos = pos + 1
     }
-    let in_words = first + holes
-    let jumps = words.len() <= 6 || words.len() <= in_words
+    let jumps = changed < 0 && thunk_jumps(words.len() as int32, (first + holes) as int32)
     // the function value called: its two words in the environment
     var fv = -1
     if !named {
@@ -8633,11 +9042,13 @@ pub fun partial_ir(cg: CodeGen, job: PartialJob) -> Routine {
     if job.sret {
         let r = words[0]
         if named { lw.add(Inst.CallSret(job.target, r, args)) } else { lw.add(Inst.CallIndSret(fv, r, args)) }
+        if changed >= 0 && lw.f.slots[changed].owns { lw.add(Inst.DropSlot(lw.f.slots[changed].ty, changed)) }
         if jumps { lw.finish(Term.Become) } else { lw.finish(Term.Ret(-1)) }
     } else {
         var d = -1
         if !jumps { d = lw.temp(i64) }
         if named { lw.add(Inst.Call(d, job.target, args)) } else { lw.add(Inst.CallInd(d, fv, args)) }
+        if changed >= 0 && lw.f.slots[changed].owns { lw.add(Inst.DropSlot(lw.f.slots[changed].ty, changed)) }
         if jumps { lw.finish(Term.Become) } else { lw.finish(Term.Ret(d)) }
     }
     return Routine { f: lw.f, wants: lw.wants }

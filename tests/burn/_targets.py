@@ -75,6 +75,10 @@ SUITES = [
     "tests.burn.test_element_checks",
     # and those made before a loop (MYLA-1919)
     "tests.burn.test_loop_checks",
+    # and what else a loop doesn't do again every turn (MYLA-1401)
+    "tests.burn.test_hot_loops",
+    # lists of integers compared as one block (MYLA-1400)
+    "tests.burn.test_list_equality",
     # std.simd's operations, each target's own instructions or the bodies (MYLA-2241)
     "tests.burn.test_simd",
     # and std.int's: rotations, bit counts, the high half of a product (MYLA-2240)
@@ -104,6 +108,10 @@ SUITES = [
     # trait objects, written and generated: tables, copies, tasks (MYLA-2444)
     "tests.burn.test_trait_objects",
     "tests.burn.test_generated_objects",
+    # function values called by `become`, generated (MYLA-2495)
+    "tests.burn.test_generated_becomes",
+    # `become await`, deep, cancelled and among actors (MYLA-2493)
+    "tests.burn.test_become_await",
     # each write to a place in async code against its sync twin (MYLA-809)
     "tests.burn.test_async_place_writes",
     "tests.burn.test_generated_widths",

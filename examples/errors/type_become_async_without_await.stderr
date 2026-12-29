@@ -1,0 +1,5 @@
+type error: a call to the async function 'count' needs 'await'
+  --> examples/errors/type_become_async_without_await.my:5:17
+  |
+5 |     become count(n - 1)
+  |            ^^^^^^^^^^^^

@@ -1,0 +1,84 @@
+// 44. Async methods of traits, called through a bound from many tasks at
+// once (MYLA-2488): each task's receiver is its own, whether its type's
+// method is a plain one or waits, and the actor all of them report to
+// counts every read once.
+import std.task as task
+
+trait Source {
+    async fun open(name: str, n: int) -> Self
+    async fun read(var self, n: int) -> [str]
+}
+
+// everything is there: plain methods
+struct Memory { rows: [str] }
+
+impl Source for Memory {
+    fun open(name: str, n: int) -> Memory {
+        var rows: [str] = []
+        for i in 0..n { rows.push(f"{name}{i}") }
+        return Memory { rows: rows }
+    }
+
+    fun read(var self, n: int) -> [str] {
+        let out = self.rows[:n]
+        self.rows = self.rows[n:]
+        return out
+    }
+}
+
+// the same, but each call lets the others run
+struct Slow { inner: Memory }
+
+impl Source for Slow {
+    async fun open(name: str, n: int) -> Slow {
+        await task.yield()
+        return Slow { inner: Memory.open(name, n) }
+    }
+
+    async fun read(var self, n: int) -> [str] {
+        await task.yield()
+        let out = self.inner.read(n)
+        await task.yield()
+        return out
+    }
+}
+
+actor Total { rows: int, bytes: int }
+
+impl Total {
+    fun add(var self, rows: [str]) {
+        self.rows += rows.len()
+        for r in rows { self.bytes += r.len() }
+    }
+
+    fun text(self) -> str { return f"{self.rows} rows, {self.bytes} bytes" }
+}
+
+// Reads all rows of a source of its own, and of a copy taken half way.
+async fun drain<S: Source>(name: str, n: int, all: Total) -> bool {
+    var s: S = await S.open(name, n)
+    var got: [str] = []
+    var half = s
+    while true {
+        if got.len() == n / 2 { half = s }
+        let rows = await s.read(5)
+        if rows.len() == 0 { break }
+        await all.add(rows)
+        got = got.concat(rows)
+    }
+    let rest = await half.read(n)
+    return got.len() == n && rest == got[n / 2:]
+}
+
+async fun main() {
+    let all = Total { rows: 0, bytes: 0 }
+    var jobs: [async () -> bool] = []
+    for i in 0..16 {
+        jobs.push(async () => await drain<Memory>(f"m{i % 10}.", 100, all))
+        jobs.push(async () => await drain<Slow>(f"s{i % 10}.", 100, all))
+    }
+    var right = 0
+    for ok in await task.all(jobs) { if ok { right += 1 } }
+    print(f"{right} right")
+    print(await all.text())
+}

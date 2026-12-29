@@ -10,12 +10,12 @@ Myla has no global variables and no reflection, so the two usual mechanisms don'
 
 Two things work against that today:
 
-- **The standard library's effects are free functions.** `time.now_ms()`, `fs.read_to_string(p)`, `http.get(url)`, `random.seeded(n)`: a function that calls them can't be given others. The `Read` and `Write` traits are the exception, and the model to follow.
+- **The standard library's effects are free functions.** `time.now_ms()`, `fs.read_to_string(p)`, `http.get(url)`, `random.seeded(n)`: a function that calls them can't be given others. `std.io`'s traits (`Read`, `Write`, and `AsyncRead`, `AsyncWrite` and `Close` for tasks) are the exception, and the model to follow.
 - **Passing is by hand**, through every function between the one that provides and the one that uses.
 
 ## Four forms that work today
 
-The first three ran on 2026-11-18 at `c507ef2`, under `myla run`, `myla test` and natively. The fourth came with trait objects ([[Project/Proposals/Trait-objects]]) in December 2026; its program below is run by the doc-block tests.
+The first three ran on 2026-11-18 at `c507ef2`, under `myla run`, `myla test` and natively. The fourth came with trait objects ([[Project/Proposals/Trait-objects]]) in December 2026; its programs below are run by the doc-block tests.
 
 ### 1. A record of functions
 
@@ -53,7 +53,7 @@ async fun saves_what_it_fetched() {
 ```
 
 - A field that holds a function is called like a method (`d.http.get(url)`, D178), so the use site reads as an object's.
-- It is the only form that covers **async services** and **actors**: a trait can't have async methods yet ([[MYLA-434]], [[MYLA-2449]]) and `impl Saver for Notes` on an actor is `an actor can't implement a trait`.
+- It keeps an **actor** in a field without a type parameter. So does an object ([[#4-an-object]]), without the record beside the actor.
 - One `Deps` struct for the program keeps signatures short: one parameter, not five.
 - The cost: a record per service written by hand beside its implementation, an indirect call, and a struct literal that names every field (no defaults, no `..base`), so a test that fakes one service of ten spells ten.
 
@@ -67,7 +67,7 @@ fun stamp<C: TimeSource>(c: C, s: str) -> str { return f"[{c.now_ms()}] {s}" }
 stamp(Fixed { at: 7 }, "x")
 ```
 
-Static, monomorphized, no indirect call: how `std.io`'s `Read` and `Write` and `std.compress`'s readers are injected today. The cost: every function on the way carries the type parameter, a struct that stores the service becomes generic, and it doesn't cover async methods or actors.
+Static, monomorphized, no indirect call: how `std.io`'s `Read` and `Write` and `std.compress`'s readers are injected today. The cost: every function on the way carries the type parameter, and a struct that stores the service becomes generic. Async methods and actors can be behind a bound ([[MYLA-2488]], [[MYLA-2489]]).
 
 ### 3. A type alone
 
@@ -124,25 +124,88 @@ fun main() {
 
 The program itself writes `Deps { clock: SystemClock {}, rates: file_rates() }`.
 
-- **The natural form for a service that answers at once**: a clock, a table of rates, a formatter. A provider is an ordinary struct with an `impl`; nothing is written twice, as a record beside its implementation is.
-- **Not for async services and actors**, as form 2 ([[MYLA-2449]]). `lib/ui`'s timer example keeps its record for that reason: its clock's `sleep` is async.
-- **An object is a value.** Two holders of one `any Store` have two stores, and a job gets a copy. A fake that remembers what it was called with, and is looked at afterwards, is an actor behind a record (form 1).
+- **The natural form for most services**: a clock, a table of rates, a client, a store. A provider is an ordinary struct or actor with an `impl`; nothing is written twice, as a record beside its implementation is.
+- **An object is a value.** With a struct inside, two holders of one `any Store` have two stores, and a job gets a copy.
+- **A shared service is an actor behind the object** ([[MYLA-2449]]). The copies of the object are copies of the handle, so two screens and a job with one `Deps` have one store. Its trait's methods are all async; the actor's own are ordinary ones.
+- **A fake needs nothing async**: a plain `fun` meets the trait's async method ([[MYLA-2491]]). One that remembers what it was called with, and is looked at afterwards, is an actor.
+
+```myla
+trait Store {
+    async fun load(self, key: str) -> Option<str>
+    async fun save(self, key: str, value: str)
+}
+
+trait Http {
+    async fun get(self, url: str) -> Result<str, str>
+}
+
+// the shared service
+actor Memory { rows: [str: str] }
+
+impl Store for Memory {
+    fun load(self, key: str) -> Option<str> { return self.rows.get(key) }
+    fun save(var self, key: str, value: str) { self.rows[key] = value }
+}
+
+// a fake, with nothing to wait for
+struct Canned { pages: [str: str] }
+
+impl Http for Canned {
+    fun get(self, url: str) -> Result<str, str> {
+        return match self.pages.get(url) { Some(page) => Ok(page), None => Err("no route to " + url) }
+    }
+}
+
+struct Deps { store: any Store, http: any Http }
+
+struct Screen { deps: Deps, title: str }
+
+impl Screen {
+    async fun open(self, url: str) -> str {
+        if let Some(page) = await self.deps.store.load(url) { return f"{self.title}: {page} (stored)" }
+        return match await self.deps.http.get(url) {
+            Ok(page) => {
+                await self.deps.store.save(url, page)
+                f"{self.title}: {page}"
+            },
+            Err(why) => f"{self.title}: {why}",
+        }
+    }
+}
+
+async fun main() {
+    let deps = Deps { store: Memory { rows: [:] }, http: Canned { pages: ["/news": "news"] } }
+    let left = Screen { deps: deps, title: "left" }
+    let right = Screen { deps: deps, title: "right" }
+    print(await left.open("/news"))
+    print(await right.open("/news"))                 // the same store
+    async let job = right.open("/nothing")           // and a job's
+    print(await job)
+}
+// output:
+// left: news
+// right: news (stored)
+// right: no route to /nothing
+```
+
 - An object isn't `Eq`, so it belongs in the dependencies and not in the model, as a function does.
 
 ### Which, when
 
 | | Record of functions | Bound | Type alone | Object |
 | --- | --- | --- | --- | --- |
-| Async, actors | yes | no | no | not yet |
-| State in the provider | yes (captured) | yes | no | yes, a copy for each holder |
+| Async, actors | yes | yes | async | yes |
+| State in the provider | yes (captured) | yes | no | yes: a copy for each holder, or one actor for all |
 | Changes signatures on the way | one parameter | a type parameter and a parameter | a type parameter | one parameter |
 | Cost of a call | indirect | direct, inlined | direct, inlined | indirect, less than a record's |
-| Best for | Async services, actors | Hot paths, streams | Policies | Services that answer at once |
+| Best for | A single function | Hot paths, streams | Policies | Services, shared ones as actors |
 
 ## In the GUI
 
 - **Services stay out of the model.** A model that holds a function can't be compared or saved: `#derive(Eq)` on a struct with a function field is `field 'now' has type '() -> int32', which is not Eq`. Tests, undo and record-and-replay ([[Project/GUI-plan/Testing-and-automation]]) all want the model to be plain data. (The probe on [[Project/GUI-plan/Concurrency]] keeps an actor handle in the model; this is why it shouldn't.)
 - **So the dependencies are a third thing**, beside the model and the message: `ui.run(model, deps)`, and `update(var self, msg: M, cx: Context<M, D>)`, where `cx.deps` is the program's `Deps` and `cx.send`, `cx.sender` are what `ui` was. Jobs capture the services they need from it.
+- **A service there is an object.** [[examples/ui_timer.my]] is `Model<Msg, any Clock>`: the program runs with `SystemClock {}`, its tests with `FakeClock { ms: 0 }`, an actor, so that each tick's job reads one clock that moves on. With one service the object itself is `D`; with several, a `Deps` of objects.
+- **lib/ui does it itself**: the automation server's client is an `any AsyncRead + AsyncWrite + Close`, over TCP or a Unix socket ([[Architecture/UI#the-automation-server]]).
 - **A test's app is the same model with other dependencies**: `ui.test(model, fake_deps())`. This is what "effects are swapped at the edge" on the testing page means, made part of the API.
 - **Values that flow down the view tree** (theme, locale, text size) are SwiftUI's `@Environment`. The framework's own are a fixed struct. A program's own, keyed by type as in SwiftUI (`.environment(session)`, read anywhere below), need type-erased storage ([[Project/GUI-plan/Gaps#l1-type-erased-storage]]); until then they travel in `D` or as parameters of the program's view functions.
 
@@ -200,8 +263,7 @@ Zero language cost: the loader already takes another file for a module per targe
 | Change | Helps |
 | --- | --- |
 | Struct field defaults or a copy-with expression (`Deps { ..real, clock: fixed }`) | A test replaces one service and keeps the rest; also on [[Project/GUI-plan/Data-bindings]] and [[Project/GUI-plan/Styling]] |
-| Async methods in traits ([[MYLA-434]]) and traits for actors | Forms 2 and 4 for async services; a record wouldn't have to be written beside every actor |
-| A derive that writes the record for a trait or an actor (`#derive(Service)`) | The boilerplate of form 1 |
+| A derive that writes the record for a trait or an actor (`#derive(Service)`) | The boilerplate of form 1, where an object doesn't do |
 | std's effects behind values (`time.system()`, `fs.local()`, `http.client()` as records or traits, the free functions kept as shorthands for them) | Library code can be given a clock or a file system; std's own modules become testable without a real one |
 
 ### Not proposed
@@ -212,7 +274,7 @@ Zero language cost: the loader already takes another file for a module per targe
 
 ## Recommendation
 
-1. **Now, as a convention**: one `Deps` struct, passed explicitly, with a field for each service: an object for one that answers at once, a record of functions for an async one or an actor; documented with the test pattern above. The GUI framework takes it as `D` and keeps services out of the model.
+1. **Now, as a convention**: one `Deps` struct, passed explicitly, with a field for each service, an object of its trait, with an actor inside where it is shared; documented with the test pattern above. The GUI framework takes it as `D` and keeps services out of the model.
 2. **In std, gradually**: the effectful modules offer their service as a value beside their free functions, starting with what tests fake most (the clock, random, HTTP, the file system).
 3. **Context parameters (A)** as a language proposal of their own, decided with named arguments, since both are filled in by the checker at the call and their syntax should agree. It is small (no new node reaches the backends) and general.
 4. **Module replacement (B)** if std's own tests want it; it is independent of the rest.

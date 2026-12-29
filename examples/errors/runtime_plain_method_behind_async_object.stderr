@@ -1,0 +1,5 @@
+runtime error: map key 'a' not found
+  --> examples/errors/runtime_plain_method_behind_async_object.my:12:55
+   |
+12 |     fun load(self, key: str) -> str { return self.rows[key] }
+   |                                              ^^^^^^^^^^^^^^

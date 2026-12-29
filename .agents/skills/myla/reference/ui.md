@@ -109,9 +109,8 @@ A program that names no font draws with the font the tools carry: Myla Mono (`ui
 1. **`self = defaults()` in `update`** is `cannot reassign 'self'` (a struct's `var self` changes fields): reset field by field.
 2. **A model with `deps`** is tested with `let cx: Context<Msg, Store> = context_with(store)` (`context_for_tests()` has none).
 3. **An actor in `deps` needs `await`** in a test too: `assert(await shelf.count() == 3)`, not `shelf.count()`.
-4. **`async (ms: int) => await task.sleep(ms)`** checks and runs interpreted but stops `myla run`/`build` with `internal error: … can't be lowered to the IR` when std.task is imported (MYLA-1240): write the body as a block, `async (ms: int) => { await task.sleep(ms) }`.
-5. **Counting Tabs** in a scripted headless run (`window.headless`, `w.inject`, `run_on`): disabled controls aren't in the focus order, a row added by an earlier key shifts the rest, Tab wraps. Prefer `ui.test` with `by.id` for anything but an example's printed line.
-6. **`from` is a keyword**: a parameter or variable named `from` is a parse error (`expected variable name, found 'from'`); write `source`, `was`.
-7. **A view helper in `examples/`** that returns a `View` needs a `#test` it can't have (no `Eq`): build the row inline in `body`, or mark the function `#preview`.
+4. **Counting Tabs** in a scripted headless run (`window.headless`, `w.inject`, `run_on`): disabled controls aren't in the focus order, a row added by an earlier key shifts the rest, Tab wraps. Prefer `ui.test` with `by.id` for anything but an example's printed line.
+5. **`from` is a keyword**: a parameter or variable named `from` is a parse error (`expected variable name, found 'from'`); write `source`, `was`.
+6. **A view helper in `examples/`** that returns a `View` needs a `#test` it can't have (no `Eq`): build the row inline in `body`, or mark the function `#preview`.
 
 Also: `.theme(dark())` on the root view colours the window's background too. A job whose message asks for the next job (a ticking clock) never lets `settle()` return: `settle_for(n)`. Functions that return a `View` can't have `#test(args)[expected]` (no `Eq`): test them through `ui.test`.

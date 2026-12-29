@@ -65,6 +65,25 @@ SAMPLES_PER_SEED = 5000
 TREE_SITTER_SAMPLES = 2000
 
 
+# What async methods in traits write (MYLA-2499), with `any` as a name too.
+_ASYNC = """trait Clock {
+    async fun now(self) -> int
+}
+
+struct Fake {}
+
+impl Clock for Fake {
+    async fun now(self) -> int { return 1 }
+}
+
+async fun run(c: any Clock, any: int) -> int {
+    let n = await c.now()
+    let more = [n].any((x) => x > any)
+    become await run(c, n)
+}
+"""
+
+
 def _tree_sitter() -> str | None:
     """The tree-sitter CLI, if it and a C compiler are available."""
     if shutil.which("cc") is None:
@@ -286,6 +305,41 @@ class GrammarDescription(unittest.TestCase):
             with self.subTest(word=line):
                 self.assertIn(line.split()[1], words)
 
+    def test_the_textmate_grammar_colours_async(self) -> None:
+        # MYLA-2499: `async` before a trait's method, `become await`, and
+        # `any` only before a trait's name. The patterns are tried as an
+        # editor does (at each place the first that matches wins), with \\p{…}
+        # for ASCII letters, as this text has no others
+        with open(_TEXTMATE, encoding="utf-8") as fh:
+            grammar = json.load(fh)
+        rules = []
+        for include in grammar["patterns"]:
+            for rule in grammar["repository"][include["include"][1:]]["patterns"]:
+                if "match" in rule:
+                    pattern = rule["match"].replace("\\p{L}", "A-Za-z").replace("\\p{Nd}", "0-9")
+                    rules.append((re.compile(re.sub(r"\\p\{\w+\}", "", pattern)), rule))
+        words = []
+        for line in _ASYNC.splitlines():
+            at = 0
+            while at < len(line):
+                found = min(((m.start(), k, m) for k, (p, _) in enumerate(rules) if (m := p.search(line, at)) and m.end() > at),
+                            default=None, key=lambda f: f[:2])
+                if found is None:
+                    break
+                _, k, m = found
+                scopes = rules[k][1].get("captures")
+                if scopes and "0" not in scopes:
+                    words += [(m.group(int(g)), c["name"]) for g, c in scopes.items()]
+                else:
+                    words.append((m.group(), rules[k][1]["name"]))
+                at = m.end()
+        scopes = {w: [s for t, s in words if t == w] for w in ("async", "await", "become", "any", "now")}
+        self.assertEqual(scopes["async"], ["keyword.control.async.myla"] * 3)
+        self.assertEqual(scopes["await"], ["keyword.control.async.myla"] * 2)
+        self.assertEqual(scopes["become"], ["keyword.control.flow.myla"])
+        self.assertEqual(scopes["now"], ["entity.name.function.myla"] * 2 + ["entity.name.function.call.myla"])
+        self.assertEqual([s for s in scopes["any"] if s.startswith("keyword")], ["keyword.other.object.myla"], scopes["any"])
+
     def test_the_snippets(self) -> None:
         # MYLA-196: each VS Code snippet starts with a keyword of the grammar
         # (or an attribute), parses with its placeholders' defaults (a
@@ -486,6 +540,23 @@ class TreeSitterGrammar(unittest.TestCase):
                         trailing += 1
         self.assertEqual(trailing, 3, tree)
         self.assertIn("(field_expression", tree)   # `send(Msg.Rename)`, a variant as a function
+
+    def test_the_query_colours_async(self) -> None:
+        # MYLA-2499: as test_the_textmate_grammar_colours_async, by the tree
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "async.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(_ASYNC)
+            check = subprocess.run([selfhost_tool("main"), "check", path, "--stdlib", STDLIB_ROOT],
+                                   capture_output=True, text=True)
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            proc = subprocess.run([self.ts, "query", "--captures", os.path.join(_PACKAGE, "queries", "highlights.scm"), path],
+                                  cwd=_PACKAGE, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        got = re.findall(r"capture: \d+ - ([\w.]+), start: \((\d+), (\d+)\), end: \(\d+, \d+\), text: `(\w+)`", proc.stdout)
+        keywords = {w: len({(r, c) for name, r, c, t in got if t == w and name == "keyword"})
+                    for w in ("async", "await", "become", "any")}
+        self.assertEqual(keywords, {"async": 3, "await": 2, "become": 1, "any": 1}, proc.stdout)
 
     def test_queries_compile(self) -> None:
         sample = os.path.join(_REPO, "examples", "control_flow.my")

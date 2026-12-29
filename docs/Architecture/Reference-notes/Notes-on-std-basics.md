@@ -335,7 +335,7 @@ The standard library is a package of its own ([[Language/Modules#private-fields-
 
 - handles and what goes with them: `task.Notifier`, `Listener`, `Channel` and `Group`, `net`'s sockets and listeners, `signal.Signals`, `window.Window` and its backends, `dbus.Bus` and `Subscription`, `process.Command` and `Child`;
 - a collection's storage: `Deque`, `Heap`, `KeyedHeap`, `Set`, `SortedMap`, `SortedSet`, `BitSet`, `Lru`, `Memo`, `UnionFind`, `BigInt`, and every iterator's state;
-- the state of readers, writers and hashers: `io.Buffered`, `BufferedWriter`, `MemoryStream`, the streams of `std.compress`, `std.data.csv`, `std.archive` and `std.data.xml`, `net.LineReader`, `std.digest`'s hashers;
+- the state of readers, writers and hashers: `io.Buffered`, `BufferedWriter`, `MemoryStream`, the streams of `std.compress`, `std.data.csv`, `std.archive` and `std.data.xml`, `std.digest`'s hashers;
 - what a program compiles or builds step by step: `regex.Regex`, `glob.Pattern`, `args.Spec`, `http.Router`, `font.Font`'s table offsets, `i18n.Catalog`, `draw.Canvas`'s scratch and layers;
 - the steps of a public method (`Heap.sift_down`, `Lru.unlink`, `Buffered.take_line`).
 

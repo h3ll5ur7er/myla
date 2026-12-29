@@ -18,10 +18,15 @@ awaited slice bounds of M11.
 """
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 
-from ._native import CAN_BUILD_NATIVE, SKIP_REASON, Program, build_and_run_full, selfhost_run, write_program
+from ._native import (CAN_BUILD_NATIVE, HOST_TARGET, SKIP_REASON, TEST_TARGET, Program, build_and_run_full, native_build,
+                      selfhost_run, write_program)
+from .test_check_cost import COUNTER, instructions
+
+_DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 
 # (name, statement): `{i0}`, `{i1}` an index, `{v}` an int and `{s}` a str
 # value, awaited in the async twin
@@ -194,6 +199,68 @@ class AsyncPlaceWrites(unittest.TestCase):
             path = write_program(tmp, src)
             self.assertEqual(selfhost_run(path), ("3\n3\n2\n", "", 0))
             self.assertEqual(build_and_run_full(Program(path)), ("3\n3\n2\n", "", 0))
+
+    def test_the_result_has_the_receiver_s_name(self):
+        # `let r = await r.take()` wrote the receiver back to the result: an
+        # internal error for a struct
+        src = ("import std.task as task\n\ntrait Takes { async fun take(var self) -> [int] }\n\nstruct Bag { xs: [int] }\n\n"
+               "impl Takes for Bag {\n    async fun take(var self) -> [int] {\n        await task.yield()\n        return [self.xs.pop()]\n    }\n}\n\n"
+               "async fun left(b: OF) -> int {\n    var r = b\n    if true {\n        let r = await r.take()\n        print(r[0])\n    }\n"
+               "    let more = await r.take()\n    return more[0]\n}\n\n"
+               "async fun main() {\n    async let n = left(Bag { xs: [1, 2, 3] })\n    print(await n)\n}\n")
+        for of in ("Bag", "any Takes"):
+            with self.subTest(of=of), tempfile.TemporaryDirectory() as tmp:
+                path = write_program(tmp, src.replace("OF", of))
+                self.assertEqual(selfhost_run(path), ("3\n2\n", "", 0))
+                self.assertEqual(build_and_run_full(Program(path)), ("3\n2\n", "", 0))
+
+    def test_a_map_s_element_is_the_receiver(self):
+        # `main can't be lowered to the IR` at build
+        with open(os.path.join(_DATA, "async_map_receivers.my"), encoding="utf-8") as fh:
+            src = fh.read()
+        for of in ("A", "any Adds"):
+            with self.subTest(of=of), tempfile.TemporaryDirectory() as tmp:
+                path = write_program(tmp, src.replace("any Adds", of))
+                want = ("1\n2\n1\n2 0 1 0 0\n", "", 0)
+                self.assertEqual(selfhost_run(path), want)
+                self.assertEqual(build_and_run_full(Program(path)), want)
+
+    def test_a_receiver_is_right_after_its_method(self):
+        # MYLA-2487: moved into the method's frame and back, seen by nobody:
+        # a variable, a field, a list's element, in an actor's state; the
+        # method suspends, is cancelled, times out, ends by `?`
+        path = os.path.join(_DATA, "async_receivers.my")
+        with open(os.path.join(_DATA, "async_receivers.out"), encoding="utf-8") as fh:
+            want = fh.read()
+        self.assertEqual(selfhost_run(path), (want, "", 0))
+        for _ in range(5):
+            self.assertEqual(build_and_run_full(Program(path)), (want, "", 0))
+
+    @unittest.skipUnless(COUNTER and TEST_TARGET in ("", HOST_TARGET), "no instruction counter (valgrind or perf) here")
+    def test_a_call_costs_the_same_however_long_the_receiver(self):
+        # MYLA-2487: the frame's copy shared the receiver's list, so each push
+        # copied it: four times the instructions for twice the calls
+        src = ("import std.task as task\n\nstruct Buf { b: [uint8] }\n\nstruct Desk { buf: Buf, n: int }\n\n"
+               "impl Buf {\n    async fun put(var self, x: uint8) { self.b.push(x) }\n}\n\n"
+               "async fun main() {\n    async let q = task.yield()\n    await q\n"
+               "    var s = Buf { b: [] }\n    var d = Desk { buf: s, n: 0 }\n    var l = [s, s]\n"
+               "    for i in 0..CALLS { await PLACE.put(1u8) }\n    print(PLACE.b.len())\n}\n")
+        # MYLA-2490: and so do those of an object
+        behind = src.replace("struct Buf", "trait Sink {\n    async fun put(var self, x: uint8)\n    fun size(self) -> int\n}\n\nstruct Buf").replace(
+            "buf: Buf, n", "buf: any Sink, n").replace("impl Buf {", "impl Sink for Buf {\n    fun size(self) -> int { return self.b.len() }").replace(
+            "var s =", "var s: any Sink =").replace("PLACE.b.len()", "PLACE.size()")
+        # MYLA-2491: a plain method behind one
+        plain = behind.replace("    async fun put(var self, x: uint8) {", "    fun put(var self, x: uint8) {")
+        self.assertNotEqual(plain, behind)
+        for src, place in [(src, "s"), (src, "d.buf"), (src, "l[1]"), (behind, "s"), (behind, "d.buf"), (behind, "l[1]"), (plain, "s"), (plain, "d.buf"), (plain, "l[1]")]:
+            with self.subTest(receiver=place, behind=src is behind, plain=src is plain), tempfile.TemporaryDirectory() as tmp:
+                counts = []
+                for calls in (10000, 20000):
+                    path = write_program(tmp, src.replace("CALLS", str(calls)).replace("PLACE", place), f"p{calls}.my")
+                    exe = os.path.join(tmp, f"p{calls}")
+                    native_build(Program(path), exe)
+                    counts.append(instructions([exe], tmp))
+                self.assertLess(counts[1], 2.3 * counts[0], counts)
 
 
 if __name__ == "__main__":

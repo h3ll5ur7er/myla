@@ -140,6 +140,23 @@ How the back ends build objects: [[Architecture/Native-backend#trait-objects]].
 
 D89, [[MYLA-135]], [[Language/Concurrency]]. The checker keeps the actor types (`actors`), whether the function or lambda being checked is async (`in_async`), the actor whose method it is (`actor_self`, whose `self` reaches the actor's fields: `check_isolation`), and the calls under an `await` (`awaited`). After a call is inferred, `check_suspension` decides whether it may suspend (an async function, method or function value, or a method of an actor called from outside it, with the kind of call the inference recorded) and requires the `await`; `infer_await` requires such a call, or the name of an `async let` (a binding with `task` set, which reads only under `await`). The first construct of concurrency met is recorded (`conc_line`); `async let` is checked by `check_async_let`. `task.cancel(a)` is taken by what its name resolves to (`is_task_cancel`, [[MYLA-388]]): `std$task$cancel` from any other module, or std.task's own `cancel` when `lib/std/task.my` is the entry file, whose names the loader leaves unqualified but whose functions' origins it gives (`std_impls`); `fill_in` gives such a callee the qualified name, which the interpreter and the lowering know. All of this is gated on cheap tests so that a program without concurrency pays little (+0.35% instructions compiling itself, user time unchanged).
 
+### Async methods of traits
+
+The trait's signature decides at a call through the trait, the type's own at a call on the type. The checker settles only that. How each kind of method then gets its frame is the runners' affair ([[Architecture/Native-backend#async-methods-of-traits]], [[Architecture/Interpreter#concurrency]]).
+
+- **A call by a bound or on an object** (D941, [[MYLA-2488]]). `TraitMethodSig.is_async` marks it (`trait_method_call`, which `object_method_call` uses too, and `bound_static_call` for a function without `self`), so it needs `await` whatever the method of the instance, or of the type inside, is.
+- **A plain method meets an async one** (D942). `check_trait_conformance` allows it and notes the method in `awaitable`, which allows `await` on a call of it on the type itself (`allow_await`). The other way round is an error (D256).
+- **An actor** implements a trait whose methods are all async (D943, [[MYLA-2489]]). `plain_requirement` names the first that isn't, a function without `self` aside, as it never enters the actor. `check_trait_conformance` lets an actor's `var self` meet the trait's `self`, since its handle stays the same.
+- **D95's walk** (`Reentrancy`) starts a new epoch at every `await` but those that never suspend: of a plain method allowed by `allow_await` (`plain_awaits`: a struct's, or the actor's own through `self`). A `var self` method of an actor in a field is no change of that field.
+
+### become await
+
+`become await f(x)` (D946, [[MYLA-2493]], `check_become_await`) is an awaited call of the function's result type. The callee's frame has copies of its arguments, so nothing of what a `become` counts or hands over (`handovers`, `become_words`, [[Architecture/Native-backend#become-and-second-entries]]) applies.
+
+- In a lambda whose result isn't known it counts as a `return` does (`lambda_infer`).
+- A call that changes a receiver which is no actor's handle must be a method of `self`, and a `var self` method may only make such a one: the receiver goes back to the caller (D967).
+- It sets `task_line`, which gives a build frames, and `passes_frames`.
+
 ## Recursion classification
 
 `resolve_recursion` finds by-value cycles between aggregates. Every enum on a cycle is marked recursive (`recursive_enums`), which the native backend boxes; a cycle that remains once boxed enums are cut (only structs and tuples) is an "infinite size" error.

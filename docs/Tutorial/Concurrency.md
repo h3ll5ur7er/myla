@@ -121,6 +121,53 @@ async fun main() {
 
 Calls from outside need `await`, because the actor may be busy. In many other languages, two tasks adding to one number sometimes lose an addition. Here that can't happen.
 
+## One actor for several owners
+
+In [[Tutorial/Values-of-different-types]], each copy of an `any Account` was an account of its own. An actor behind a trait is different: every copy reaches the same actor. So several parts of a program can share something without knowing what it is:
+
+```myla
+trait Desk {
+    async fun put(self, amount: int)
+    async fun total(self) -> int
+}
+
+actor RealDesk { money: int }
+
+impl Desk for RealDesk {
+    fun put(var self, amount: int) { self.money += amount }
+    fun total(self) -> int { return self.money }
+}
+
+struct TrainingDesk {}                        // for practice: keeps nothing
+
+impl Desk for TrainingDesk {
+    fun put(self, amount: int) {}
+    fun total(self) -> int { return 0 }
+}
+
+struct Seller { name: str, desk: any Desk }
+
+async fun two_sales(desk: any Desk) -> int {
+    let ann = Seller { name: "Ann", desk: desk }
+    let bob = Seller { name: "Bob", desk: desk }
+    await ann.desk.put(5)
+    await bob.desk.put(7)
+    return await desk.total()
+}
+
+async fun main() {
+    print(await two_sales(RealDesk { money: 0 }))
+    print(await two_sales(TrainingDesk {}))
+}
+// output:
+// 12
+// 0
+```
+
+- The trait's methods are `async`: whoever calls them has to await, because the desk may be an actor.
+- The types write plain `fun`s, as their methods have nothing to wait for. One that had could write `async fun`.
+- The actor's `put` says `var self` where the trait says `self`. Only an actor may do that: the actor changes, the seller's `desk` stays the same.
+
 ## Sending values: channels
 
 A **channel** is a queue between tasks. One sends, another receives:
@@ -189,15 +236,17 @@ async fun main() {
 - **`await` right after each `async let`**: then nothing overlaps. Start all, then await.
 - **Relying on the order of output**: tasks that run at once can print in any order. Collect the results and print them at the end.
 - **Reading an actor's field from outside**: `'money' belongs to the actor 'Till': only its own methods reach it`.
+- **An actor for a trait with a plain method**: `an actor can't implement 'Desk': its method 'total' isn't async, and a call into an actor is awaited`. Write `async fun total` in the trait.
 
 ## Summary
 
 - `async fun` can wait, `await` waits for a result.
 - `async let` starts a task beside the others; `task.all` starts many.
 - Values are copied between tasks; an actor is what they can share; a channel passes values along.
+- A trait with `async fun`s works for actors and structs alike, and every copy of an `any Desk` with an actor inside reaches that actor.
 
 ## Look it up
 
-[[Language/Concurrency]], [[Language/Standard-library/Task]], [[Language/Standard-library/Http]].
+[[Language/Concurrency]], [[Language/Methods-and-traits#async-methods]], [[Language/Standard-library/Task]], [[Language/Standard-library/Http]].
 
 You know the language now. The next two lessons are optional and put it to work: [[Tutorial/Building-a-user-interface]] and [[Tutorial/Translating-a-program]].

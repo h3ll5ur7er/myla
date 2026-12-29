@@ -159,6 +159,36 @@ EXPECTED = {
         "1 101 1 right 32\n1 101 1 right 32\n1 202 2 right 32\n1 101 1 right 32\n"
         "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 100 200 300 400\n"
         "channel true 25250\n200000\n", 0),
+    # 37 to 42. an actor's state shares no plain count with what runs beside
+    # it (MYLA-2485): passed to an async function, to another actor's methods
+    # of both kinds, through function values, as a receiver that changes
+    # itself; nor does the variable an actor is made of. Without the copy each
+    # hangs or crashes on 4 workers, not in every run
+    "t37_state_to_an_async_function": ("138000 4\n" * 3, 0),
+    "t38_state_to_another_actor": ("138000 4\n" * 3, 0),
+    "t39_state_to_another_actors_async_method": ("138000 4\n" * 3, 0),
+    "t40_state_through_a_function_value": ("270000 4\n" * 3, 0),
+    "t41_a_copy_of_state_changes_itself": ("280000 4\n" * 3, 0),
+    "t42_an_actor_made_of_a_variable": ("300000 4 3\n" * 3, 0),
+    # ... nor does what a method of either kind returns, by a `become` too
+    # (the call makes the copy, MYLA-2486)
+    "t43_a_result_shared_with_the_state": ("208000\n" * 3, 0),
+    # 44. async methods through a bound (MYLA-2488), met by plain and by
+    # waiting ones: each task's receiver and its copies its own, every read
+    # counted once
+    "t44_async_methods_through_a_bound": ("32 right\n3200 rows, 15680 bytes\n", 0),
+    # 45. an actor and a struct behind one bound (MYLA-2489): what crosses is
+    # a copy, and an actor's awaits of its own plain methods are one step
+    "t45_actors_and_structs_behind_one_bound": (
+        "actor: 640 right\na struct with an actor: 640 right\ntwo of them: 320 right\n"
+        "1 keys, 801 rows, 0 torn\n200\nall\ncached: 320 right\n100\n", 0),
+    # 46. async methods of objects, in an actor's state and the clients' own
+    # (MYLA-2490)
+    "t46_async_methods_of_objects": ("480\n", 0),
+    # 47. an actor behind an object is a shared service (MYLA-2449, MYLA-2491),
+    # and a struct's plain methods behind one change the holder's value
+    "t47_a_shared_service_behind_an_object": (
+        'an actor: 320 right, 320 in all\n9 keys, 640 rows, 640 saves\na struct with an actor: 320 right, 320 in all\ntwo of them: 160 right, 160 in all\nan actor over an actor: 100 right, 100 in all\n2 2\nhub: 320 steps, 320 rows, true\n', 0),
 }
 
 # program -> what it writes to standard error (the others write nothing

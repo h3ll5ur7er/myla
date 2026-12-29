@@ -8,11 +8,2008 @@ import tempfile
 import unittest
 
 from tests.burn._targets import program_excuse
-from tests.burn._tools import STDLIB_ROOT, peak_memory, selfhost_tool
+from tests.burn._tools import STDLIB_ROOT, native_compiler, peak_memory, selfhost_tool
 from tests.burn._native import (CAN_BUILD_NATIVE, HOST_TARGET, SKIP_REASON, TEST_TARGET, Program, build_and_run, build_and_run_full, interpret,
                                 native_build, run_argv, run_file_both_now, selfhost_run, shown, wine_run, write_program)
 
 PROGRAMS = {
+    "async_trait_methods": r"""// MYLA-2488: async methods through a bound: a plain and an async impl, a
+// struct, an enum, a generic type and an `int`, a method that isn't async
+// beside one, functions without `self`, and `await` on the type itself
+import std.task as task
+trait Source {
+    async fun read(var self, n: int) -> [int]
+    fun name(self) -> str
+}
+trait Sized {
+    async fun size(self) -> int
+}
+trait Open {
+    async fun open(path: str, n: int) -> Self
+    fun kind() -> str
+}
+struct Memory { xs: [int], label: str }
+impl Source for Memory {
+    fun read(var self, n: int) -> [int] {
+        let out = self.xs[:n]
+        self.xs = self.xs[n:]
+        return out
+    }
+    fun name(self) -> str { return "memory " + self.label }
+}
+impl Open for Memory {
+    fun open(path: str, n: int) -> Memory {
+        var xs: [int] = []
+        for i in 0..n { xs.push(i) }
+        return Memory { xs: xs, label: path }
+    }
+    fun kind() -> str { return "in memory" }
+}
+enum Slow {
+    Left(int, str),
+    Over,
+}
+impl Source for Slow {
+    async fun read(var self, n: int) -> [int] {
+        await task.yield()
+        return match self {
+            Left(k, _) => [k, n]
+            Over => []
+        }
+    }
+    fun name(self) -> str { return match self { Left(_, s) => s, Over => "over" } }
+}
+impl Open for Slow {
+    async fun open(path: str, n: int) -> Slow {
+        await task.sleep(1)
+        if n == 0 { return Slow.Over }
+        return Slow.Left(n, path)
+    }
+    fun kind() -> str { return "slow" }
+}
+struct Twice<S> { inner: S, reads: int }
+impl<S: Source> Source for Twice<S> {
+    async fun read(var self, n: int) -> [int] {
+        self.reads += 1
+        let a = await self.inner.read(n)
+        let b = await self.inner.read(n)
+        return a.concat(b)
+    }
+    fun name(self) -> str { return f"twice {self.inner.name()} after {self.reads}" }
+}
+impl Sized for int { fun size(self) -> int { return self } }
+impl Sized for str {
+    async fun size(self) -> int {
+        await task.yield()
+        return self.len()
+    }
+}
+impl<T> Sized for [T] { fun size(self) -> int { return self.len() } }
+struct Pair<A, B> { a: A, b: B }
+impl<A: Sized, B: Sized> Sized for Pair<A, B> {
+    async fun size(self) -> int { return await self.a.size() + await self.b.size() }
+}
+async fun drain<S: Source>(s: S) -> str {
+    var r = s
+    var out = r.name() + ":"
+    for i in 0..3 {
+        let xs = await r.read(i + 1)
+        for x in xs { out += f" {x}" }
+    }
+    return out + " (" + r.name() + ")"
+}
+async fun number(n: int) -> int {
+    await task.yield()
+    return n
+}
+async fun fresh<T: Open + Source>(path: str) -> str {
+    let a = await T.open(path, await number(4))
+    var b = [await T.open(path + "2", 9)]
+    let first = (await b[0].read(2)).len()
+    return T.kind() + " " + await drain(a) + f" and {first} " + await drain(b[0])
+}
+async fun sizes<T: Sized>(xs: [T]) -> int {
+    var n = 0
+    for x in xs { n += await x.size() }
+    return n
+}
+struct Holder<S> { source: S, seen: [int] }
+async fun through_a_field<S: Source>(s: S) -> str {
+    var h = Holder { source: s, seen: [] }
+    let kept = h
+    h.seen = await h.source.read(2)
+    let more = await h.source.read(await number(1))
+    return f"{h.seen.len()} {more.len()} " + await drain(h.source) + " " + await drain(kept.source)
+}
+async fun main() {
+    print(await drain(Memory { xs: [1, 2, 3, 4, 5, 6, 7], label: "a" }))
+    print(await drain(Slow.Left(5, "slow")))
+    print(await drain(Twice { inner: Memory { xs: [1, 2, 3, 4, 5, 6, 7], label: "b" }, reads: 0 }))
+    print(await drain(Twice { inner: Twice { inner: Slow.Left(1, "s"), reads: 0 }, reads: 0 }))
+    print(await fresh<Memory>("m"))
+    print(await fresh<Slow>("s"))
+    print(await sizes([1, 2, 3]) + await sizes(["ab", "cde"]) + await sizes([[1.5], [], [2.5, 3.5]]))
+    print(await sizes([Pair { a: 1, b: "xyz" }, Pair { a: 2, b: "" }]))
+    print(await through_a_field(Memory { xs: [1, 2, 3, 4], label: "f" }))
+    print(await through_a_field(Slow.Left(3, "g")))
+    // children, and an async lambda
+    async let a = drain(Memory { xs: [9, 8], label: "child" })
+    async let b = drain(Slow.Left(2, "child"))
+    let later = async () => await sizes([4, 5])
+    print(await a + " | " + await b)
+    print(await later())
+    // on the type itself: a plain method may be awaited where the trait's is async
+    var m = await Memory.open("own", 5)
+    let xs = await m.read(2)
+    let ys = m.read(2)
+    print(xs.len() * 10 + ys.len() + m.xs.len() * 100)
+    let s = await Slow.open("own", 3)
+    print(s.name() + f" {await 5.size()} {7.size()}")
+    async let c = Slow.open("child", 1)
+    async let d = Memory.open("child", 1)
+    print((await c).name() + " " + (await d).name())
+}
+""",
+    "async_trait_methods_without_tasks": r"""// MYLA-2488: the same calls in a program without tasks, whose async
+// functions are ordinary ones natively
+trait Source {
+    async fun read(var self, n: int) -> [int]
+    async fun open(n: int) -> Self
+    async fun close(self)
+}
+struct Memory { xs: [int] }
+impl Source for Memory {
+    fun read(var self, n: int) -> [int] {
+        let out = self.xs[:n]
+        self.xs = self.xs[n:]
+        return out
+    }
+    fun open(n: int) -> Memory {
+        var xs: [int] = []
+        for i in 0..n { xs.push(i * i) }
+        return Memory { xs: xs }
+    }
+    fun close(self) { print(f"memory closed with {self.xs.len()}") }
+}
+struct Counter { n: int }
+impl Source for Counter {
+    async fun read(var self, n: int) -> [int] {
+        self.n += await step(n)
+        return [self.n]
+    }
+    async fun open(n: int) -> Counter { return Counter { n: await step(n) } }
+    async fun close(self) { print(f"counter closed at {await step(self.n)}") }
+}
+async fun step(n: int) -> int { return n + 1 }
+async fun sum<S: Source>(s: S) -> int {
+    var r = s
+    var total = 0
+    for i in 0..4 { for x in await r.read(i) { total += x } }
+    await r.close()
+    return total
+}
+async fun opened<S: Source>(n: int) -> int {
+    let s: S = await S.open(n)
+    return await sum(s)
+}
+async fun main() {
+    print(await opened<Memory>(5))
+    print(await opened<Counter>(5))
+    var m = await Memory.open(3)
+    print((await m.read(1)).len() + m.xs.len())
+    await m.close()
+}
+""",
+    "async_trait_methods_cancelled_and_grouped": r"""// MYLA-2488: a call through a bound runs in its caller's task: a time limit,
+// a cancel and a group reach the method, whatever the type
+import std.task as task
+trait Worker {
+    async fun work(var self, n: int) -> str
+}
+struct Slow { steps: int }
+impl Worker for Slow {
+    async fun work(var self, n: int) -> str {
+        for i in 0..n {
+            await task.sleep(1)
+            if task.cancelled() { return "stopped" }
+            self.steps += 1
+        }
+        return f"done {self.steps}"
+    }
+}
+struct Quick { steps: int }
+impl Worker for Quick {
+    fun work(var self, n: int) -> str {
+        if task.cancelled() { return "stopped" }
+        self.steps += n
+        return f"quick {self.steps}"
+    }
+}
+async fun run<W: Worker>(w: W, n: int) -> str {
+    var x = w
+    return await x.work(n)
+}
+async fun limited<W: Worker>(w: W, n: int, ms: int) -> str {
+    return (await task.timeout(ms, async () => await run(w, n))).unwrap_or("late")
+}
+async fun grouped<W: Worker>(w: W) -> int {
+    return await task.group(async (g: task.Group<str>) => {
+        for i in 0..4 { let id = await g.spawn(async () => await run(w, i)) }
+        var all = 0
+        while let Some((_, s)) = await g.next() { all += s.len() }
+        return all
+    })
+}
+async fun stopped<W: Worker>(w: W) -> str {
+    return await task.group(async (g: task.Group<str>) => {
+        let id = await g.spawn(async () => await run(w, 1000000))
+        let asked = await g.cancel(id)
+        let Some((_, s)) = await g.next() else { return "nothing" }
+        return s
+    })
+}
+async fun main() {
+    print(await limited(Slow { steps: 0 }, 1000000, 20))
+    print(await limited(Slow { steps: 3 }, 2, 60000))
+    print(await limited(Quick { steps: 3 }, 2, 60000))
+    async let a = run(Slow { steps: 0 }, 1000000)
+    await task.sleep(5)
+    task.cancel(a)
+    print(await a)
+    print(await grouped(Slow { steps: 0 }))
+    print(await grouped(Quick { steps: 0 }))
+    print(await stopped(Slow { steps: 0 }))
+}
+""",
+    "actors_behind_a_bound": r"""// MYLA-2489: actors and structs behind one bound: plain and async methods,
+// `var self` where the trait has `self`, functions without `self`, a struct
+// and an actor that hold any store, and an actor's awaits of its own
+import std.task as task
+
+trait Store {
+    async fun load(self, key: str) -> [str]
+    async fun save(self, key: str, value: str)
+    async fun open(n: int) -> Self
+    fun kind() -> str
+}
+
+actor Memory { rows: [str: [str]], calls: int }
+
+impl Store for Memory {
+    fun load(self, key: str) -> [str] { return self.rows.get(key).unwrap_or([]) }
+
+    fun save(var self, key: str, value: str) {
+        self.calls += 1
+        var xs = self.load(key)
+        xs.push(value)
+        self.rows[key] = xs
+    }
+
+    fun open(n: int) -> Memory { return Memory { rows: ["a": [f"{n}"]], calls: n } }
+
+    fun kind() -> str { return "actor" }
+}
+
+impl Memory {
+    // awaits its own plain methods: no other call comes in between
+    async fun twice(var self, key: str) -> int {
+        let before = self.calls
+        await self.save(key, "x")
+        let xs = await self.load(key)
+        await self.save(key, "y")
+        self.calls = before + 2
+        return xs.len()
+    }
+
+    fun count(self) -> int { return self.calls }
+}
+
+// a handle to an actor, whose methods wait
+actor Slow { inner: Memory, saves: int }
+
+impl Store for Slow {
+    async fun load(self, key: str) -> [str] {
+        await task.yield()
+        return await self.inner.load(key)
+    }
+
+    async fun save(var self, key: str, value: str) {
+        self.saves += 1
+        await self.inner.save(key, value + f"#{self.saves}")
+    }
+
+    async fun open(n: int) -> Slow {
+        await task.sleep(1)
+        return Slow { inner: Memory.open(n), saves: 0 }
+    }
+
+    fun kind() -> str { return "slow actor" }
+}
+
+struct Fixed { rows: [str] }
+
+impl Store for Fixed {
+    fun load(self, key: str) -> [str] { return self.rows }
+    async fun save(self, key: str, value: str) { await task.yield() }
+    fun open(n: int) -> Fixed { return Fixed { rows: [f"{n}"] } }
+    fun kind() -> str { return "struct" }
+}
+
+// a struct that holds any of them, and an actor that does
+struct Logged<S> { store: S, name: str }
+
+impl<S: Store> Store for Logged<S> {
+    async fun load(self, key: str) -> [str] { return (await self.store.load(key)).concat([self.name]) }
+    async fun save(self, key: str, value: str) { await self.store.save(key, self.name + value) }
+    async fun open(n: int) -> Logged<S> {
+        let s: S = await S.open(n)
+        return Logged { store: s, name: "log" }
+    }
+    fun kind() -> str { return "logged " + S.kind() }
+}
+
+actor Shared<S> { store: S, loads: int }
+
+impl<S: Store> Store for Shared<S> {
+    async fun load(self, key: str) -> [str] { return await self.store.load(key) }
+    async fun save(var self, key: str, value: str) {
+        self.loads += 1
+        await self.store.save(key, value)
+    }
+    async fun open(n: int) -> Shared<S> {
+        let s: S = await S.open(n)
+        return Shared { store: s, loads: 0 }
+    }
+    fun kind() -> str { return "shared " + S.kind() }
+}
+
+async fun use_it<S: Store>(n: int) -> str {
+    let s: S = await S.open(n)
+    let again = s
+    await s.save("a", "one")
+    await again.save("a", "two")
+    async let c = s.load("a")
+    async let d = fill(again, 3)
+    let got = await c
+    await d
+    return S.kind() + f": {got.len()} " + (await s.load("a")).join(",")
+}
+
+async fun fill<S: Store>(s: S, n: int) { for i in 0..n { await s.save("b", f"{i}") } }
+
+async fun main() {
+    print(await use_it<Memory>(1))
+    print(await use_it<Slow>(2))
+    print(await use_it<Fixed>(3))
+    print(await use_it<Logged<Memory>>(4))
+    print(await use_it<Shared<Slow>>(5))
+    print(await use_it<Shared<Logged<Shared<Memory>>>>(6))
+    print(await use_it<Shared<Fixed>>(7))
+    let m = Memory.open(8)
+    print(await m.twice("a"))
+    print(await m.count())
+    print((await m.load("a")).join(","))
+}
+""",
+    "actors_behind_a_bound_without_tasks": r"""// MYLA-2489: the same in a program without tasks
+trait Store {
+    async fun load(self) -> [str]
+    async fun add(self, s: str)
+}
+actor Memory { rows: [str], n: int }
+impl Store for Memory {
+    fun load(self) -> [str] { return self.rows }
+    async fun add(var self, s: str) {
+        let had = await self.load()
+        if self.n > 9 { return }
+        self.rows.push(s)
+        self.n = (await self.load()).len() - had.len() + self.n
+    }
+}
+struct Fixed { rows: [str] }
+impl Store for Fixed {
+    fun load(self) -> [str] { return self.rows }
+    fun add(self, s: str) { print("fixed " + s) }
+}
+async fun fill<S: Store>(s: S) -> str {
+    for w in ["a", "b", "c"] { await s.add(w) }
+    return (await s.load()).join(",")
+}
+async fun main() {
+    print(await fill(Memory { rows: ["x"], n: 0 }))
+    print(await fill(Fixed { rows: ["x"] }))
+}
+""",
+    "async_object_methods": r"""// MYLA-2490: async methods of an object: structs, enums, a recursive one,
+// generic and built-in types, copies, nested objects, children, a lambda
+import std.task as task
+trait Source {
+    async fun read(var self, n: int) -> [int]
+    async fun peek(self) -> int
+    fun name(self) -> str
+}
+trait Sized {
+    async fun size(self, plus: (int, str)) -> (str, int)
+}
+struct Memory { xs: [int], label: str }
+impl Source for Memory {
+    async fun read(var self, n: int) -> [int] {
+        let out = self.xs[:n]
+        self.xs = self.xs[n:]
+        return out
+    }
+    async fun peek(self) -> int { return if self.xs.len() == 0 { -1 } else { self.xs[0] } }
+    fun name(self) -> str { return "memory " + self.label }
+}
+impl Sized for Memory { async fun size(self, plus: (int, str)) -> (str, int) { return (plus.1 + self.label, self.xs.len() + plus.0) } }
+enum Slow {
+    Left(int, str),
+    Over,
+}
+impl Source for Slow {
+    async fun read(var self, n: int) -> [int] {
+        await task.yield()
+        let out = match self {
+            Left(k, _) => [k, n]
+            Over => []
+        }
+        await task.sleep(1)
+        return out
+    }
+    async fun peek(self) -> int {
+        await task.yield()
+        return match self { Left(k, _) => k, Over => -1 }
+    }
+    fun name(self) -> str { return match self { Left(_, s) => s, Over => "over" } }
+}
+enum Tree { Leaf, Node(int, Tree, Tree) }
+impl Source for Tree {
+    async fun read(var self, n: int) -> [int] {
+        await task.yield()
+        let xs = match self { Leaf => [], Node(v, _, _) => [v] }
+        await task.yield()
+        return xs
+    }
+    async fun peek(self) -> int { return match self { Leaf => 0, Node(v, l, r) => v + await l.peek() + await r.peek() } }
+    fun name(self) -> str { return "tree" }
+}
+struct Twice<S> { inner: S, reads: int }
+impl<S: Source> Source for Twice<S> {
+    async fun read(var self, n: int) -> [int] {
+        self.reads += 1
+        let a = await self.inner.read(n)
+        let b = await self.inner.read(n)
+        return a.concat(b)
+    }
+    async fun peek(self) -> int { return await self.inner.peek() * 10 }
+    fun name(self) -> str { return f"twice {self.inner.name()} after {self.reads}" }
+}
+struct Empty {}
+impl Source for Empty {
+    async fun read(var self, n: int) -> [int] { return [] }
+    async fun peek(self) -> int { return -9 }
+    fun name(self) -> str { return "empty" }
+}
+impl Sized for int { async fun size(self, plus: (int, str)) -> (str, int) { return (plus.1, self + plus.0) } }
+impl Sized for str {
+    async fun size(self, plus: (int, str)) -> (str, int) {
+        await task.yield()
+        return (self + plus.1, self.len())
+    }
+}
+impl<T> Sized for [T] { async fun size(self, plus: (int, str)) -> (str, int) { return (plus.1, self.len()) } }
+
+async fun drain(s: any Source) -> str {
+    var r = s
+    let kept = r
+    var out = r.name() + ":"
+    for i in 0..3 {
+        let xs = await r.read(i + 1)
+        for x in xs { out += f" {x}" }
+        out += f" ({await r.peek()})"
+    }
+    return out + " " + r.name() + " / " + kept.name() + f" {await kept.peek()}"
+}
+async fun generic<S: Source>(s: S) -> str {
+    var r = [s]
+    let xs = await r[0].read(2)
+    return f"{xs.len()} " + r[0].name() + f" {await s.peek()}"
+}
+struct Holder { source: any Source, more: [any Source], seen: [int] }
+async fun number(n: int) -> int {
+    await task.yield()
+    return n
+}
+async fun swallow(n: int) -> [any Source] {
+    await task.yield()
+    return [Memory { xs: [1, 2, 3, 4, 5, 6], label: f"m{n}" }, Slow.Left(n, f"s{n}"), Tree.Node(n, Tree.Leaf, Tree.Leaf), Empty {}, Twice { inner: Slow.Left(5, "in"), reads: 0 }]
+}
+fun shown(xs: [int]) -> str { return xs.map((x) => f"{x}").join(".") }
+async fun main() {
+    for s in await swallow(2) { print(await drain(s)) }
+    let deep: any Source = Twice { inner: Memory { xs: [1, 2, 3, 4, 5, 6, 7], label: "o" } as any Source, reads: 0 }
+    print(await drain(deep))
+    print(await generic(deep))
+    print(await generic(Memory { xs: [1, 2, 3], label: "g" }))
+    var h = Holder { source: deep, more: await swallow(1), seen: [] }
+    let kept = h
+    h.seen = await h.source.read(2)
+    let more = await h.source.read(await number(1))
+    for i in 0..h.more.len() { h.seen.extend(await h.more[i].read(await number(i))) }
+    print(f"{shown(h.seen)} {shown(more)} {h.source.name()} {kept.source.name()} {await h.source.peek()} {await kept.source.peek()}")
+    for m in h.more { print(await drain(m)) }
+    let xs: [any Sized] = [1, "ab", [1.5], Memory { xs: [1], label: "x" }]
+    for x in xs {
+        let (a, n) = await x.size((2, "p"))
+        print(f"{a} {n}")
+    }
+    let both: any Source + Sized = Memory { xs: [4, 5, 6], label: "both" }
+    print((await both.size((1, "q"))).0)
+    print(await drain(both))
+    // children: each has a copy
+    var v: any Source = Slow.Left(3, "v")
+    async let a = drain(v)
+    async let b = v.read(9)
+    let mine = await v.read(8)
+    print(f"{await a} {shown(await b)} {shown(mine)} {v.name()}")
+    let f = async (n: int) => { var w = v
+        let r = await w.read(n)
+        return w.name() + f" {shown(r)}" }
+    print(await f(1) + await f(2) + v.name())
+    if true {
+        var r: any Source = Memory { xs: [1, 2, 3], label: "sh" }
+        let q = r
+        let r2 = await r.read(1)
+        if true { let r = await r.read(1); print(shown(r)) }
+        print(await r.peek() * 10 + await q.peek())
+    }
+}
+""",
+    "async_object_methods_aliased": r"""// MYLA-2490: the receiver is an argument too, or changed by one
+import std.task as task
+trait Box {
+    async fun put(var self, x: any Box, s: str) -> str
+    async fun both(self, x: any Box, n: int) -> str
+    fun show(self) -> str
+    fun add(var self, s: str)
+}
+struct Bag { items: [any Box], tag: str }
+impl Box for Bag {
+    async fun put(var self, x: any Box, s: str) -> str {
+        self.tag = self.tag + s
+        await task.yield()
+        self.items.push(x)
+        return x.show()
+    }
+    async fun both(self, x: any Box, n: int) -> str {
+        await task.yield()
+        return f"{n}" + self.show() + x.show()
+    }
+    fun show(self) -> str { return self.tag + "[" + self.items.map((b) => b.show()).join(",") + "]" }
+    fun add(var self, s: str) { self.tag = self.tag + s }
+}
+struct Pair { a: any Box, b: any Box }
+async fun main() {
+    var b: any Box = Bag { items: [], tag: "a" }
+    print(await b.put(b, "1"))
+    print(b.show())
+    print(await b.put(b, b.show()))
+    print(b.show())
+    let c = b
+    print(await b.both(b, 1))
+    // an argument that changes the receiver: what the receiver was before
+    var n = 0
+    print(await b.both(if n == 0 {
+        b.add("!")
+        b
+    } else { c }, 2))
+    print(await b.put(if n == 0 {
+        b.add("?")
+        c
+    } else { c }, "2"))
+    print(b.show())
+    print(c.show())
+    var p = Pair { a: b, b: c }
+    print(await p.a.put(p.b, "3"))
+    print(await p.a.put(p.a, "4"))
+    print(p.a.show() + " " + p.b.show())
+    var xs = [p.a, p.b]
+    print(await xs[^1].put(xs[0], "5"))
+    print(await xs[0].put(xs[0], "6"))
+    print(xs.map((x) => x.show()).join(" "))
+    let ys = xs
+    var i = 0
+    for x in ys { i += (await x.both(ys[0], i)).len() }
+    print(i)
+    xs[1] = b
+    print(await (if i > 3 { b } else { c }).both(c, 3))
+}
+""",
+    "async_object_methods_given_the_receiver": r"""// MYLA-2490: the receiver's own object as the argument, in every way it comes
+import std.task as task
+trait Box {
+    async fun put(var self, x: any Box) -> int
+    fun size(self) -> int
+}
+struct Bag { items: [any Box], tag: str }
+impl Box for Bag {
+    async fun put(var self, x: any Box) -> int {
+        self.items.push(x)
+        await task.yield()
+        return self.items.len()
+    }
+    fun size(self) -> int { return self.items.fold(1, (n, b) => n + b.size()) }
+}
+struct P { a: any Box, b: any Box }
+fun same(b: any Box) -> any Box { return b }
+async fun main() {
+    var b: any Box = Bag { items: [], tag: f"{1}" }
+    let yes = b.size() > 0
+    print(await b.put(if yes { b } else { b }))
+    print(b.size())
+    print(await b.put(match yes { true => b, false => same(b) }))
+    print(b.size())
+    print(await b.put([b][0]))
+    print(await b.put(same(b)))
+    print(b.size())
+    print(await b.put(P { a: b, b: b }.b))
+    print(await b.put(Some(b).unwrap_or(b)))
+    print(b.size())
+    var p = P { a: b, b: b }
+    print(await p.a.put(if yes { p.a } else { p.b }))
+    print(p.a.size() + p.b.size())
+    var xs = [b, b]
+    let q = xs
+    print(await xs[0].put(xs[1]) + await xs[1].put(if yes { xs[1] } else { q[0] }))
+    print(f"{xs[0].size()} {xs[1].size()} {q[0].size()}")
+}
+""",
+    "async_object_methods_cancelled_and_grouped": r"""// MYLA-2490: a time limit, a cancel, a group and a channel, and objects
+// whose methods wait
+import std.task as task
+trait Worker {
+    async fun work(var self, n: int) -> str
+    async fun state(self) -> int
+    fun name(self) -> str
+}
+struct Slow { steps: int, log: [int] }
+impl Worker for Slow {
+    async fun work(var self, n: int) -> str {
+        for i in 0..n {
+            await task.sleep(1)
+            if task.cancelled() { return "stopped" }
+            self.steps += 1
+            self.log.push(i)
+        }
+        return f"done {self.steps}"
+    }
+    async fun state(self) -> int { return self.log.len() }
+    fun name(self) -> str { return f"slow {self.steps}" }
+}
+struct Over { inner: any Worker, tries: int }  // a limit that an endless one meets
+impl Worker for Over {
+    async fun work(var self, n: int) -> str {
+        self.tries += 1
+        let r = await task.timeout(if n > 100 { 20 } else { 60000 }, async () => {
+            var w = self.inner
+            let s = await w.work(n)
+            return (w, s)
+        })
+        let Some((w, s)) = r else { return f"late {self.tries}" }
+        self.inner = w
+        return s
+    }
+    async fun state(self) -> int { return self.tries * 100 + await self.inner.state() }
+    fun name(self) -> str { return "over " + self.inner.name() }
+}
+async fun run(w: any Worker, n: int) -> str {
+    var x = w
+    return await x.work(n)
+}
+async fun main() {
+    let slow: any Worker = Slow { steps: 0, log: [] }
+    var o: any Worker = Over { inner: slow, tries: 0 }
+    print(await o.work(3))
+    print(await o.work(1000000))
+    print(await o.work(2))
+    print(f"{o.name()} {await o.state()}")
+    print((await task.timeout(20, async () => await run(slow, 1000000))).unwrap_or("late"))
+    async let a = run(slow, 1000000)
+    async let direct = slow.state()
+    await task.sleep(5)
+    task.cancel(a)
+    print(await a + f" {await direct}")
+    let got = await task.group(async (g: task.Group<any Worker>) => {
+        for i in 0..6 {
+            let id = await g.spawn(async () => {
+                var w = o
+                let s = await w.work(i)
+                return w
+            })
+        }
+        var all = 0
+        while let Some((_, w)) = await g.next() { all += await w.state() }
+        return all
+    })
+    print(got)
+    let id = await task.group(async (g: task.Group<str>) => {
+        let id = await g.spawn(async () => await run(slow, 1000000))
+        let asked = await g.cancel(id)
+        let Some((_, s)) = await g.next() else { return "nothing" }
+        return s
+    })
+    print(id)
+    let ch: task.Channel<any Worker> = task.channel(2)
+    async let sent = ch.send(o)
+    if let Some(w) = await ch.recv() {
+        var v = w
+        print(await v.work(1) + " " + v.name() + " " + o.name())
+    }
+    let s = await sent
+}
+""",
+    "async_object_methods_on_every_receiver": r"""// MYLA-2490: the object is a temporary, a field of one, a loop's; in an actor,
+// where the method's result is used again; `?` and `defer` after the call
+import std.task as task
+trait R {
+    async fun go(var self, by: str) -> [str]
+    async fun at(self, more: [any R]) -> (int, str)
+    fun plain(self) -> int
+}
+trait Q { fun q(self) -> str }
+struct A { xs: [str] }
+impl R for A {
+    async fun go(var self, by: str) -> [str] {
+        self.xs.push(by)
+        await task.yield()
+        return self.xs
+    }
+    async fun at(self, more: [any R]) -> (int, str) {
+        await task.yield()
+        return (self.xs.len() + more.len(), self.xs.join("/"))
+    }
+    fun plain(self) -> int { return self.xs.len() }
+}
+impl Q for A { fun q(self) -> str { return "q" } }
+fun make(n: int) -> any R { return A { xs: [f"m{n}"] } }
+struct H { r: any R }
+fun holder(n: int) -> H { return H { r: make(n) } }
+actor Hub { r: any R + Q }
+impl Hub {
+    async fun a(self) -> int {
+        let (n, s) = await make(1).at([self.r, make(2)])
+        let (m, t) = await self.r.at([])
+        let xs = await (self.r as any R).at([self.r])
+        return n + s.len() + m + t.len() + xs.0 + self.r.plain()
+    }
+    async fun b(var self) -> int {
+        var mine: any R = self.r
+        let xs = await mine.go(f"{self.r.plain()}")
+        let ys = await self.r.go("x")
+        return xs.len() * 10 + ys.len() + mine.plain() + self.r.plain()
+    }
+}
+async fun looped(n: int) -> int {
+    var r = make(n)
+    var k = 0
+    while k < 5 {
+        k += 1
+        if k == 2 { continue }
+        let xs = await r.go(f"{k}")
+        if xs.len() > 3 { return xs.len() * 100 + r.plain() }
+    }
+    return 0
+}
+async fun fails(n: int) -> Result<int, str> {
+    var r = make(n)
+    defer { print(f"left with {r.plain()}") }
+    let xs = await r.go("z")
+    let v: Result<int, str> = if xs.len() == 2 { Err("two") } else { Ok(1) }
+    return Ok(v? + (await r.go("y")).len())
+}
+async fun main() {
+    print((await make(1).at([])).1)
+    print((await holder(3).r.at([make(1)])).0)
+    let h = Hub { r: A { xs: ["h"] } }
+    print(await h.a())
+    print(await h.b())
+    print(await h.a())
+    print(await looped(1))
+    print((await fails(1)).unwrap_or(-1))
+    async let c = make(4).at([make(5)])
+    print((await c).1)
+    var w = make(1)
+    let g = async () => await w.at([w])
+    let xs = await w.go("w")
+    print((await g()).1 + f"{xs.len()}")
+    for x in [make(1), make(2)] { print((await x.at([x, x])).0) }
+    if let Some(y) = Some(make(9)) {
+        var z = y
+        print((await z.go("9")).join("") + f"{y.plain()}")
+    }
+}
+""",
+    "async_object_methods_in_an_actor": r"""// MYLA-2490: an object with async methods in an actor's state: a copy
+// works, and is written back over what is there then (D99)
+import std.task as task
+trait Source {
+    async fun read(var self, n: int, seen: [str]) -> [str]
+    async fun count(self, seen: [str]) -> int
+    fun name(self) -> str
+}
+struct Memory { xs: [str], label: str }
+impl Source for Memory {
+    async fun read(var self, n: int, seen: [str]) -> [str] {
+        let out = self.xs[:n]
+        await task.sleep(2)
+        self.xs = self.xs[n:]
+        self.xs.push(f"+{seen.len()}")
+        return out
+    }
+    async fun count(self, seen: [str]) -> int {
+        await task.yield()
+        var n = seen.len()
+        for x in self.xs { n += x.len() }
+        return n
+    }
+    fun name(self) -> str { return self.label + ":" + self.xs.join(",") }
+}
+// says when a read has begun, and waits until it may go on
+struct Gate { began: task.Channel<int>, go: task.Channel<int>, xs: [str] }
+impl Source for Gate {
+    async fun read(var self, n: int, seen: [str]) -> [str] {
+        let out = self.xs[:n]
+        let a = await self.began.send(n)
+        let b = await self.go.recv()
+        self.xs = self.xs[n:]
+        return out
+    }
+    async fun count(self, seen: [str]) -> int { return self.xs.len() + seen.len() }
+    fun name(self) -> str { return "gate " + self.xs.join(",") }
+}
+struct Other { n: int }
+impl Source for Other {
+    async fun read(var self, n: int, seen: [str]) -> [str] {
+        self.n += n
+        await task.yield()
+        return [f"o{self.n}"]
+    }
+    async fun count(self, seen: [str]) -> int { return self.n }
+    fun name(self) -> str { return f"other {self.n}" }
+}
+struct Slot { source: any Source, log: [str] }
+actor Hub {
+    input: any Source,
+    many: [any Source],
+    slot: Slot,
+    seen: [str],
+}
+impl Hub {
+    async fun take(var self, n: int) -> [str] {
+        let xs = await self.input.read(n, self.seen)
+        for x in xs { self.seen.push(x) }
+        return xs
+    }
+    async fun swap(var self, s: any Source) -> any Source {
+        let old = self.input
+        self.input = s
+        return old
+    }
+    async fun all(var self) -> str {
+        var out = ""
+        for i in 0..self.many.len() { for x in await self.many[i].read(1, self.seen) { out += x + " " } }
+        for x in await self.slot.source.read(1, self.slot.log) { self.slot.log.push(x) }
+        return out + self.slot.log.join("/") + f" {await self.slot.source.count(self.slot.log)}"
+    }
+    async fun counted(self) -> int { return await self.input.count(self.seen) }
+    fun names(self) -> str { return self.input.name() + " | " + self.many.map((m) => m.name()).join(" ") + " | " + self.slot.source.name() + " | " + self.seen.join(",") }
+}
+async fun main() {
+    let m: any Source = Memory { xs: ["a", "b", "c", "d", "e"], label: "m" }
+    let hub = Hub { input: m, many: [m, Other { n: 1 }, m], slot: Slot { source: m, log: ["l"] }, seen: [] }
+    print((await hub.take(1)).join(","))
+    print(await hub.names())
+    // two at once read the same, the later write wins (D99)
+    let began: task.Channel<int> = task.channel(4)
+    let go: task.Channel<int> = task.channel(4)
+    let was = await hub.swap(Gate { began: began, go: go, xs: ["b", "c", "d"] })
+    async let x = hub.take(1)
+    async let y = hub.take(1)
+    let begun = (await began.recv()).unwrap_or(0) + (await began.recv()).unwrap_or(0)
+    print((await hub.names()).len())
+    for i in 0..2 { let s = await go.send(1) }
+    print(f"{begun} " + (await x).join(",") + ";" + (await y).join(","))
+    print(await hub.names())
+    print(await hub.all())
+    print(await hub.all())
+    print(await hub.names())
+    // replaced by another type while it waits: the write-back wins
+    async let z = hub.take(1)
+    let k = await began.recv()
+    let old = await hub.swap(Other { n: 5 })
+    print(old.name() + " " + (await hub.names())[:7])
+    let sent = await go.send(1)
+    print((await z).join(","))
+    print((await hub.names())[:6])
+    print(await hub.counted() > 0)
+    print((await hub.swap(Other { n: 7 })).name().len() > 0)
+    print((await hub.take(3)).join(",") + f" {await hub.counted()}")
+    print(m.name())
+}
+""",
+    "async_object_methods_without_tasks": r"""// MYLA-2490: an object's async methods in a program without tasks, whose
+// async functions are ordinary ones natively
+trait Source<T> {
+    async fun read(var self, n: int, more: any Source<T>) -> [T]
+    async fun at(self, s: str) -> (str, int)
+    async fun close(self)
+}
+struct Memory<T> { xs: [T] }
+impl<T> Source<T> for Memory<T> {
+    async fun read(var self, n: int, more: any Source<T>) -> [T] {
+        let out = self.xs[:n]
+        self.xs = self.xs[n:]
+        await nothing()
+        if out.len() == 0 {
+            var m = more
+            return await m.read(n, self)
+        }
+        return out
+    }
+    async fun at(self, s: str) -> (str, int) { return (s, self.xs.len()) }
+    async fun close(self) { print(f"closed with {self.xs.len()}") }
+}
+struct Counter { n: int }
+impl Source<int> for Counter {
+    async fun read(var self, n: int, more: any Source<int>) -> [int] {
+        self.n += n
+        await nothing()
+        return [self.n]
+    }
+    async fun at(self, s: str) -> (str, int) { return (s + "c", self.n) }
+    async fun close(self) { print(f"counter closed at {self.n}") }
+}
+async fun nothing() {}
+async fun sum(s: any Source<int>) -> int {
+    var r = s
+    var total = 0
+    for i in 0..4 { for x in await r.read(i, Counter { n: 100 }) { total += x } }
+    await r.close()
+    return total
+}
+async fun main() {
+    print(await sum(Memory { xs: [1, 2, 3, 4] }))
+    print(await sum(Counter { n: 5 }))
+    var xs: [any Source<int>] = [Memory { xs: [7, 8] }, Counter { n: 1 }]
+    let before = xs
+    let got = await xs[0].read(1, xs[1])
+    let (s, n) = await xs[0].at("x")
+    let (s2, n2) = await before[0].at("y")
+    print(f"{got[0]} {s}{n} {s2}{n2}")
+    var words: any Source<str> = Memory { xs: ["a", "b"] }
+    print((await words.read(5, words)).join("+"))
+}
+""",
+    "async_object_plain_methods": r"""// MYLA-2491: plain methods behind an object of a trait with async ones: of
+// structs, enums, a recursive one, a generic type and every built-in type,
+// beside types whose methods wait
+import std.task as task
+trait Source {
+    async fun read(var self, n: int, more: [str]) -> [str]
+    async fun peek(self, plus: (int, str)) -> (str, int)
+    async fun close(self)
+    fun name(self) -> str
+}
+struct Memory { xs: [str], label: str }
+impl Source for Memory {
+    fun read(var self, n: int, more: [str]) -> [str] {
+        let out = self.xs[:n]
+        self.xs = self.xs[n:].concat(more)
+        return out
+    }
+    fun peek(self, plus: (int, str)) -> (str, int) { return (plus.1 + self.label, self.xs.len() + plus.0) }
+    fun close(self) { print("close " + self.name()) }
+    fun name(self) -> str { return self.label + ":" + self.xs.join(",") }
+}
+enum Slow { Left(int, str), Over }
+impl Source for Slow {
+    async fun read(var self, n: int, more: [str]) -> [str] {
+        await task.yield()
+        return match self { Left(k, s) => [s, f"{k + n}"], Over => more }
+    }
+    // one of each kind in one impl
+    fun peek(self, plus: (int, str)) -> (str, int) { return match self { Left(k, s) => (s + plus.1, k), Over => flop(plus) } }
+    async fun close(self) { print("close slowly " + self.name()) }
+    fun name(self) -> str { return match self { Left(k, s) => f"{s}{k}", Over => "over" } }
+}
+enum Tree { Leaf, Node(Tree, str, Tree) }
+impl Source for Tree {
+    fun read(var self, n: int, more: [str]) -> [str] {
+        let was = self.name()
+        for i in 0..n { self = Tree.Node(self, more.join("") + f"{i}", Tree.Leaf) }
+        return [was]
+    }
+    fun peek(self, plus: (int, str)) -> (str, int) { return match self { Leaf => ("leaf", plus.0), Node(l, s, r) => (l.peek(plus).0 + s, 1 + l.peek(plus).1) } }
+    fun close(self) { print("close a tree") }
+    fun name(self) -> str { return match self { Leaf => ".", Node(l, s, r) => "(" + l.name() + s + r.name() + ")" } }
+}
+struct Twice<S> { inner: S, reads: int }
+impl<S: Source> Source for Twice<S> {
+    async fun read(var self, n: int, more: [str]) -> [str] {
+        self.reads += 1
+        let a = await self.inner.read(n, more)
+        return a.concat(await self.inner.read(n, a))
+    }
+    async fun peek(self, plus: (int, str)) -> (str, int) { return await self.inner.peek(await self.inner.peek(plus) |> flip) }
+    async fun close(self) { await self.inner.close() }
+    fun name(self) -> str { return f"twice {self.inner.name()} after {self.reads}" }
+}
+fun flop(p: (int, str)) -> (str, int) { return (p.1, p.0) }
+fun flip(p: (str, int)) -> (int, str) { return (p.1, p.0) }
+struct Box<T> { x: T, log: [str] }
+impl<T: Format> Source for Box<T> {
+    fun read(var self, n: int, more: [str]) -> [str] {
+        self.log.push(f"{self.x}{n}")
+        return self.log
+    }
+    fun peek(self, plus: (int, str)) -> (str, int) { return (f"{self.x}", self.log.len()) }
+    fun close(self) { print(f"close a box of {self.x}") }
+    fun name(self) -> str { return f"box {self.x} " + self.log.join("/") }
+}
+struct Empty {}
+impl Source for Empty {
+    fun read(var self, n: int, more: [str]) -> [str] { return more }
+    fun peek(self, plus: (int, str)) -> (str, int) { return ("", 0) }
+    fun close(self) { }
+    fun name(self) -> str { return "empty" }
+}
+impl Source for int {
+    fun read(var self, n: int, more: [str]) -> [str] {
+        self = self + n
+        return [f"{self}"]
+    }
+    fun peek(self, plus: (int, str)) -> (str, int) { return ("int", self * plus.0) }
+    fun close(self) { print(f"close {self}") }
+    fun name(self) -> str { return f"int {self}" }
+}
+impl Source for float {
+    fun read(var self, n: int, more: [str]) -> [str] {
+        self = self * 1.5
+        return [f"{self}"]
+    }
+    fun peek(self, plus: (int, str)) -> (str, int) { return (f"{self}", plus.0) }
+    fun close(self) { print(f"close {self}") }
+    fun name(self) -> str { return f"float {self}" }
+}
+impl Source for bool {
+    fun read(var self, n: int, more: [str]) -> [str] {
+        self = !self
+        return [f"{self}"]
+    }
+    fun peek(self, plus: (int, str)) -> (str, int) { return (f"{self}", 1) }
+    fun close(self) { print(f"close {self}") }
+    fun name(self) -> str { return f"bool {self}" }
+}
+impl Source for str {
+    fun read(var self, n: int, more: [str]) -> [str] {
+        self = self + more.join("+") + f"{n}"
+        return [self]
+    }
+    fun peek(self, plus: (int, str)) -> (str, int) { return (self + plus.1, self.len()) }
+    fun close(self) { print("close " + self) }
+    fun name(self) -> str { return "str " + self }
+}
+impl Source for [str] {
+    fun read(var self, n: int, more: [str]) -> [str] {
+        self.push(f"r{n}")
+        self.extend(more)
+        return self
+    }
+    fun peek(self, plus: (int, str)) -> (str, int) { return (self.join(plus.1), self.len()) }
+    fun close(self) { print("close a list") }
+    fun name(self) -> str { return "list " + self.join(".") }
+}
+impl Source for [str: int] {
+    fun read(var self, n: int, more: [str]) -> [str] {
+        self[f"k{self.len()}"] = n
+        return self.keys()
+    }
+    fun peek(self, plus: (int, str)) -> (str, int) { return (self.keys().join(plus.1), self.len()) }
+    fun close(self) { print("close a map") }
+    fun name(self) -> str { return "map " + self.keys().join(".") }
+}
+
+fun all() -> [any Source] {
+    let table: [str: int] = ["a": 1]
+    let list: [str] = ["l"]
+    return [
+        Memory { xs: ["a", "b", "c", "d"], label: "m" }, Slow.Left(3, "s"), Slow.Over, Tree.Node(Tree.Leaf, "x", Tree.Leaf),
+        Twice { inner: Memory { xs: ["p", "q", "r"], label: "in" }, reads: 0 }, Twice { inner: Memory { xs: ["o"], label: "ob" } as any Source, reads: 0 },
+        Box { x: 7, log: [] }, Box { x: "bx", log: ["0"] }, Empty {}, 5, 2.5, true, "text", list, table,
+    ]
+}
+async fun drain(s: any Source) -> str {
+    var r = s
+    let kept = r
+    var out = r.name() + ":"
+    for i in 1..3 {
+        let xs = await r.read(i, ["+"])
+        let (p, n) = await r.peek((i, "?"))
+        out += " " + xs.join(",") + f" ({p} {n})"
+    }
+    // the receiver's own object and the last result as arguments
+    let ys = await r.read(1, await r.read(1, []))
+    await r.close()
+    return out + f" {ys.len()} " + r.name() + " / " + kept.name()
+}
+async fun generic<S: Source>(s: S) -> str {
+    var r = [s]
+    let xs = await r[0].read(1, ["g"])
+    return xs.join(",") + " " + r[0].name() + f" {(await s.peek((2, "!"))).1}"
+}
+struct Holder { source: any Source, more: [any Source], named: [str: any Source] }
+fun erase<S: Source>(s: S) -> any Source { return s }
+async fun main() {
+    for s in all() { print(await drain(s)) }
+    for s in all() { print(await generic(s)) }
+    var h = Holder { source: all()[0], more: all(), named: ["i": 4, "m": Memory { xs: ["n"], label: "nm" }] }
+    let kept = h
+    let first = await h.source.read(2, [])
+    for i in 0..h.more.len() { let xs = await h.more[i].read(i, first) }
+    let a = await h.named["i"].read(3, [])
+    let b = await h.named["m"].read(3, a)
+    print(h.source.name() + " " + h.more.map((m) => m.name()).join(" ") + " " + h.named["i"].name() + " " + h.named["m"].name())
+    print(kept.source.name() + " " + kept.more.map((m) => m.name()).join(" ") + " " + kept.named["i"].name() + " " + kept.named["m"].name())
+    // children, a lambda, a time limit: each has a copy
+    var v = erase(Memory { xs: ["1", "2", "3"], label: "v" })
+    async let c = drain(v)
+    async let d = v.read(2, ["d"])
+    let mine = await v.read(1, ["mine"])
+    print(await c)
+    print((await d).join(",") + " " + mine.join(",") + " " + v.name())
+    let f = async (n: int) => { var w = v
+        let r = await w.read(n, [])
+        return w.name() + " " + r.join(",") }
+    print(await f(1) + await f(2) + v.name())
+    let late = await task.timeout(60000, async () => await v.peek((1, "t")))
+    print(match late { Some((s, n)) => s + f"{n}", None => "late" })
+    if true {
+        var r: any Source = "shadow"
+        let q = r
+        let r2 = await r.read(1, [q.name()])
+        if true { let r = await r.read(1, []); print(r.join("")) }
+        print(r.name() + q.name())
+    }
+}
+""",
+    "async_object_actors": r"""// MYLA-2449, MYLA-2491: actors behind objects: the copies of the object reach
+// one actor, and what goes in or comes out is a copy
+import std.task as task
+trait Store {
+    async fun load(self, key: str) -> [str]
+    async fun save(self, key: str, rows: [str])
+    async fun count(self) -> int
+    async fun pair(self, p: (int, [str]), o: Option<str>) -> Option<(str, [str])>
+}
+// plain methods, `var self` where the trait has `self`
+actor Memory { rows: [str: [str]], calls: int }
+impl Store for Memory {
+    fun load(self, key: str) -> [str] { return self.rows.get(key).unwrap_or([]) }
+    fun save(var self, key: str, rows: [str]) {
+        self.calls += 1
+        self.rows[key] = rows
+    }
+    fun count(self) -> int { return self.calls }
+    fun pair(self, p: (int, [str]), o: Option<str>) -> Option<(str, [str])> {
+        return if p.0 == 0 { None } else { Some((o.unwrap_or("none"), p.1.concat(self.rows.keys()))) }
+    }
+}
+// methods that wait, over another store: the state goes to it as a copy
+actor Cached { store: any Store, last: [str], key: str }
+impl Store for Cached {
+    async fun load(self, key: str) -> [str] {
+        if self.key == key { return self.last }
+        return await self.store.load(key)
+    }
+    async fun save(var self, key: str, rows: [str]) {
+        self.last = rows
+        self.key = key
+        await self.store.save(self.key, self.last)
+    }
+    async fun count(self) -> int { return await self.store.count() + 100 }
+    fun pair(self, p: (int, [str]), o: Option<str>) -> Option<(str, [str])> { return Some((self.key, self.last)) }
+}
+actor Cell<T> { value: T, all: [str] }
+impl<T: Format> Store for Cell<T> {
+    fun load(self, key: str) -> [str] { return [key, f"{self.value}"] }
+    fun save(var self, key: str, rows: [str]) { self.all = rows }
+    fun count(self) -> int { return self.all.len() }
+    async fun pair(self, p: (int, [str]), o: Option<str>) -> Option<(str, [str])> {
+        await task.yield()
+        return Some((f"{self.value}", self.all))
+    }
+}
+// a struct that keeps nothing, and one with an actor inside
+struct Fixed { rows: [str] }
+impl Store for Fixed {
+    fun load(self, key: str) -> [str] { return self.rows }
+    fun save(self, key: str, rows: [str]) { }
+    fun count(self) -> int { return self.rows.len() }
+    fun pair(self, p: (int, [str]), o: Option<str>) -> Option<(str, [str])> { return None }
+}
+struct Named { store: any Store, name: str }
+impl Store for Named {
+    async fun load(self, key: str) -> [str] { return await self.store.load(self.name + key) }
+    async fun save(self, key: str, rows: [str]) { await self.store.save(self.name + key, rows) }
+    async fun count(self) -> int { return await self.store.count() }
+    fun pair(self, p: (int, [str]), o: Option<str>) -> Option<(str, [str])> { return Some((self.name, [])) }
+}
+fun text(p: Option<(str, [str])>) -> str { return match p { Some((s, xs)) => s + "=" + xs.join("."), None => "none" } }
+// two screens with these have one store
+struct Deps { store: any Store, title: str }
+struct Screen { deps: Deps, seen: [str] }
+impl Screen {
+    async fun add(var self, row: str) {
+        var rows = await self.deps.store.load("k")
+        rows.push(self.deps.title + row)
+        await self.deps.store.save("k", rows)
+        self.seen = await self.deps.store.load("k")
+    }
+}
+async fun use(s: any Store) -> str {
+    var rows = ["r1", "r2"]
+    await s.save("u", rows)
+    rows.push("mine")
+    var back = await s.load("u")
+    back.push("also mine")
+    let again = await s.load("u")
+    return again.join(",") + f" {await s.count()} " + text(await s.pair((1, rows), Some("o"))) + " " + text(await s.pair((0, []), None))
+}
+async fun generic<S: Store>(s: S) -> str {
+    await s.save("g", ["g"])
+    return (await s.load("g")).join(",")
+}
+fun as_store<S: Store>(s: S) -> any Store { return s }
+async fun main() {
+    let m = Memory { rows: [:], calls: 0 }
+    let deps = Deps { store: m, title: "a" }
+    var one = Screen { deps: deps, seen: [] }
+    var two = Screen { deps: Deps { store: deps.store, title: "b" }, seen: [] }
+    await one.add("1")
+    await two.add("2")
+    await one.add("3")
+    print(one.seen.join(",") + " " + two.seen.join(",") + f" {await m.count()}")
+    let cell: Cell<int> = Cell { value: 7, all: [] }
+    let stores: [any Store] = [m, Cached { store: m, last: [], key: "" }, cell, Cell { value: "s", all: ["x"] }, Fixed { rows: ["f"] }, Named { store: m, name: "n." }, Named { store: as_store(cell), name: "c." }]
+    for s in stores { print(await use(s)) }
+    for s in stores { print(await generic(s)) }
+    print((await m.load("n.u")).join(",") + " " + (await m.load("u")).join(","))
+    // children and lambdas share the actor, too
+    async let a = use(stores[0])
+    print(await a)
+    async let b = stores[1].load("u")
+    let f = async (k: str) => (await stores[1].load(k)).len()
+    print(f"{(await b).len()} {await f("u")} {await f("nothing")}")
+    let late = await task.timeout(60000, async () => await stores[2].count())
+    print(late.unwrap_or(-1))
+    let n = await task.group(async (g: task.Group<int>) => {
+        for i in 0..10 { let id = await g.spawn(async () => { await stores[5].save(f"{i}", ["x"])
+            return 1 }) }
+        var sum = 0
+        while let Some((_, x)) = await g.next() { sum += x }
+        return sum
+    })
+    print(f"{n} {await m.count()} {text(await m.pair((1, []), None)).len()}")
+}
+""",
+    "async_object_plain_and_actors_in_an_actor": r"""// MYLA-2491: objects with plain methods and with actors inside in an actor's
+// state, a trait whose method has `var self` met by an actor and by built-in
+// types, the object replaced while its method waits (D99)
+import std.task as task
+trait Go { async fun go(var self, by: [str]) -> [str] }
+struct Log { xs: [str] }
+impl Go for Log {
+    fun go(var self, by: [str]) -> [str] {
+        self.xs.extend(by)
+        return self.xs
+    }
+}
+impl Go for str {
+    fun go(var self, by: [str]) -> [str] {
+        self = self + by.join("")
+        return [self]
+    }
+}
+impl Go for [str] {
+    fun go(var self, by: [str]) -> [str] {
+        self.extend(by)
+        return self
+    }
+}
+struct Waits { xs: [str] }
+impl Go for Waits {
+    async fun go(var self, by: [str]) -> [str] {
+        await task.sleep(1)
+        self.xs = by
+        return self.xs
+    }
+}
+// waits inside until it may go on, holding nothing meanwhile
+actor Count { xs: [str], began: task.Channel<int>, may: task.Channel<int> }
+impl Go for Count {
+    async fun go(var self, by: [str]) -> [str] {
+        self.xs.extend(by)
+        let a = await self.began.send(1)
+        let b = await self.may.recv()
+        return self.xs
+    }
+}
+actor Tally { xs: [str] }
+impl Go for Tally {
+    fun go(var self, by: [str]) -> [str] {
+        self.xs.extend(by)
+        return self.xs
+    }
+}
+struct Slot { g: any Go, n: int }
+actor Hub { g: any Go, many: [any Go], slot: Slot, seen: [str] }
+impl Hub {
+    #allow(reentrancy)
+    async fun one(var self) -> str {
+        let xs = await self.g.go(self.seen)
+        self.seen.push(f"{xs.len()}")
+        return xs.join("")
+    }
+    #allow(reentrancy)
+    async fun rest(var self) -> str {
+        var out = ""
+        for i in 0..self.many.len() { out += (await self.many[i].go(self.seen)).join("") + " " }
+        let xs = await self.slot.g.go(self.seen)
+        self.slot.n += xs.len()
+        return out + xs.join("") + f" {self.slot.n}"
+    }
+    fun swap(var self, g: any Go) -> any Go {
+        let old = self.g
+        self.g = g
+        return old
+    }
+}
+// where the trait has `self` the object stays as it is, whatever the actor does
+trait Put { async fun put(self, by: str) -> str }
+actor Shelf { xs: [str], began: task.Channel<int>, may: task.Channel<int> }
+impl Put for Shelf {
+    async fun put(var self, by: str) -> str {
+        self.xs.push(by)
+        let a = await self.began.send(1)
+        let b = await self.may.recv()
+        return self.xs.join("")
+    }
+}
+struct Label { s: str }
+impl Put for Label { fun put(self, by: str) -> str { return self.s + by } }
+actor Desk { p: any Put }
+impl Desk {
+    async fun put(self, by: str) -> str { return await self.p.put(by) }
+    fun swap(var self, p: any Put) { self.p = p }
+}
+async fun show(g: any Go) -> str {
+    var c = g
+    return (await c.go([])).join(",")
+}
+async fun main() {
+    let t = Tally { xs: ["t"] }
+    let hub = Hub { g: "s", many: [Log { xs: ["l"] }, t, "str", ["li"], Waits { xs: [] }], slot: Slot { g: Log { xs: [] }, n: 0 }, seen: ["0"] }
+    print(await hub.one())
+    print(await hub.one())
+    print(await hub.rest())
+    print(await hub.rest())
+    print(await show(t))
+    let was = await hub.swap(t)
+    print(await show(was))
+    print(await hub.one())
+    print(await show(t))
+    // the actor behind the object waits, the hub's object is replaced
+    let began: task.Channel<int> = task.channel(4)
+    let may: task.Channel<int> = task.channel(4)
+    let c = Count { xs: ["c"], began: began, may: may }
+    let was2 = await hub.swap(c)
+    async let x = hub.one()
+    let b = await began.recv()
+    let was3 = await hub.swap("other")
+    let ok = await may.send(1)
+    print((await x).len())
+    async let y = hub.one()
+    let ok2 = await may.send(1)
+    let z = (await y).len()
+    print(z)
+    let ok3 = await may.send(1)
+    var again = await hub.swap("end")
+    print((await again.go(["!"])).len())
+    let put: task.Channel<int> = task.channel(1)
+    let shelf = Shelf { xs: [], began: put, may: may }
+    let desk = Desk { p: shelf }
+    async let p = desk.put("a")
+    let b2 = await put.recv()
+    await desk.swap(Label { s: "label " })
+    let ok4 = await may.send(1)
+    print(await p)
+    print(await desk.put("b"))
+}
+""",
+    "async_object_plain_methods_without_tasks": r"""// MYLA-2491: plain methods and actors behind an object in a program without
+// tasks, whose async functions are ordinary ones natively
+trait Store<T> {
+    async fun put(var self, x: T, more: [T]) -> [T]
+    async fun last(self, p: (int, str)) -> (str, Option<T>)
+    async fun clear(self)
+}
+struct Memory<T> { xs: [T] }
+impl<T> Store<T> for Memory<T> {
+    fun put(var self, x: T, more: [T]) -> [T] {
+        self.xs.push(x)
+        self.xs.extend(more)
+        return self.xs
+    }
+    async fun last(self, p: (int, str)) -> (str, Option<T>) { return (p.1 + f"{self.xs.len() + p.0}", if self.xs.len() == 0 { None } else { Some(self.xs[^1]) }) }
+    fun clear(self) { print(f"{self.xs.len()} stay") }
+}
+actor Shared<T> { xs: [T], puts: int }
+impl<T> Store<T> for Shared<T> {
+    fun put(var self, x: T, more: [T]) -> [T] {
+        self.xs.push(x)
+        self.puts += 1
+        return self.xs
+    }
+    async fun last(self, p: (int, str)) -> (str, Option<T>) { return (p.1 + f"{self.puts}", if self.xs.len() == 0 { None } else { Some(self.xs[^1]) }) }
+    fun clear(var self) { self.xs = [] }
+}
+impl Store<int> for int {
+    fun put(var self, x: int, more: [int]) -> [int] {
+        self = self * 10 + x
+        return more
+    }
+    fun last(self, p: (int, str)) -> (str, Option<int>) { return (p.1, Some(self + p.0)) }
+    fun clear(self) { print(self) }
+}
+async fun fill(s: any Store<int>) -> str {
+    var c = s
+    let a = await c.put(1, [7])
+    let b = await c.put(2, a)
+    let (t, x) = await c.last((1, "x"))
+    let (t0, x0) = await s.last((2, "y"))
+    await c.clear()
+    return b.map((n) => f"{n}").join(",") + f" {t} {x.unwrap_or(-1)} {t0} {x0.unwrap_or(-1)}"
+}
+async fun main() {
+    let shared: Shared<int> = Shared { xs: [], puts: 0 }
+    var stores: [any Store<int>] = [Memory { xs: [5] }, shared, 4, shared]
+    for s in stores { print(await fill(s)) }
+    let before = stores
+    for i in 0..stores.len() { let xs = await stores[i].put(9, []) }
+    for s in stores { print((await s.last((0, "s"))).0 + f" {(await s.last((0, ""))).1.unwrap_or(-1)}") }
+    for s in before { print((await s.last((0, "b"))).0 + f" {(await s.last((0, ""))).1.unwrap_or(-1)}") }
+    var words: any Store<str> = Shared { xs: ["a"], puts: 0 }
+    print((await words.put("b", [])).join("+"))
+}
+""",
+    "async_object_methods_with_unnamed_parameters": r"""// MYLA-2491: a method that names none of its parameters behind an object, by
+// each way of meeting the trait's async one
+import std.task as task
+trait Q { async fun go(self, _: [str], _: int, _: (str, int)) -> int }
+actor A { n: int }
+impl Q for A { fun go(self, _: [str], _: int, _: (str, int)) -> int { return self.n } }
+struct B { n: int }
+impl Q for B { fun go(self, _: [str], _: int, _: (str, int)) -> int { return self.n } }
+impl Q for int { async fun go(self, _: [str], _: int, _: (str, int)) -> int { return self } }
+async fun main() {
+    async let q = task.yield()
+    await q
+    let xs = ["x", "y"]
+    let all: [any Q] = [A { n: 1 }, B { n: 2 }, 3]
+    for o in all { print(await o.go(xs, 7, (xs[0] + "z", 8))) }
+    print(xs.join(","))
+}
+""",
+    "async_object_plain_methods_with_every_kind_of_word": r"""// MYLA-2491: arguments and results of every size and kind through a plain
+// method and an actor's behind an object
+import std.task as task
+struct Big { a: int, b: float, c: str, d: [int], e: (int8, char), f: Option<str> }
+trait Q {
+    async fun many(var self, a: float, b: float32, c: int8, d: bool, e: char, f: Big, g: str, h: uint64, i: [int]) -> float32
+    async fun big(self, b: Big, n: int8) -> Big
+    async fun call(self, f: (int) -> int, g: async (int) -> int) -> () -> int
+}
+struct S { n: int, t: str }
+impl Q for S {
+    fun many(var self, a: float, b: float32, c: int8, d: bool, e: char, f: Big, g: str, h: uint64, i: [int]) -> float32 {
+        self.n += c as int
+        self.t = self.t + g + f.c + f"{e}{d}{h}{i.len()}{a}"
+        return b + 0.5f32
+    }
+    fun big(self, b: Big, n: int8) -> Big {
+        var c = b
+        c.a += n as int + self.n
+        c.d.push(self.n)
+        c.f = Some(self.t)
+        return c
+    }
+    fun call(self, f: (int) -> int, g: async (int) -> int) -> () -> int { return () => f(self.n) }
+}
+actor A { n: int, t: str }
+impl Q for A {
+    fun many(var self, a: float, b: float32, c: int8, d: bool, e: char, f: Big, g: str, h: uint64, i: [int]) -> float32 {
+        self.n += c as int
+        self.t = self.t + g + f.c + f"{e}{d}{h}{i.len()}{a}"
+        return b + 0.5f32
+    }
+    fun big(self, b: Big, n: int8) -> Big {
+        var c = b
+        c.a += n as int + self.n
+        c.d.push(self.n)
+        c.f = Some(self.t)
+        return c
+    }
+    async fun call(self, f: (int) -> int, g: async (int) -> int) -> () -> int {
+        let n = await g(self.n)
+        return () => f(n)
+    }
+}
+impl Q for float32 {
+    fun many(var self, a: float, b: float32, c: int8, d: bool, e: char, f: Big, g: str, h: uint64, i: [int]) -> float32 {
+        self = self + b
+        return self
+    }
+    fun big(self, b: Big, n: int8) -> Big { return b }
+    fun call(self, f: (int) -> int, g: async (int) -> int) -> () -> int { return () => f(3) }
+}
+async fun go(q: any Q) {
+    var o = q
+    let b = Big { a: 1, b: 2.5, c: "c", d: [1], e: (3i8, 'z'), f: None }
+    for i in 0..3 { print(await o.many(1.25, 0.75f32, -3i8, true, 'é', b, "g", 18446744073709551615u64, b.d)) }
+    let r = await o.big(b, 7i8)
+    print(f"{r.a} {r.b} {r.c} {r.d.len()} {r.e.0} {r.e.1} {r.f.unwrap_or("none")} {b.d.len()}")
+    let k = 10
+    let f = await o.call((x: int) => x + k, async (x: int) => x * k)
+    print(f())
+}
+async fun main() {
+    async let q = task.yield()
+    await q
+    let all: [any Q] = [S { n: 100, t: "s" }, A { n: 100, t: "a" }, 1.5f32]
+    for o in all { await go(o) }
+}
+""",
+    # MYLA-2475: a `var self` method of a recursive enum that assigns `self`;
+    # `internal error: Tree.put can't be lowered to the IR` natively before
+    "var_self_of_a_recursive_enum": r"""// MYLA-2475: a recursive enum's `var self` method assigns `self`: on a
+// variable, a member (its box shared or not), in a match, a loop, `defer`,
+// before a `become`, after `?`, generic, and through a trait object
+enum Tree { Leaf, Node(Tree, str, Tree) }
+
+trait Put {
+    fun put(var self, s: str)
+    fun text(self) -> str
+}
+
+impl Put for Tree {
+    fun put(var self, s: str) { self = Tree.Node(self, s, Tree.Leaf) }
+    fun text(self) -> str {
+        return match self { Leaf => ".", Node(l, s, r) => "(" + l.text() + s + r.text() + ")" }
+    }
+}
+
+impl Tree {
+    fun size(self) -> int { return match self { Leaf => 0, Node(l, _, r) => 1 + l.size() + r.size() } }
+    fun clear(var self) { self = Tree.Leaf }
+    fun same(var self) { self = self }
+    fun other(var self, o: Tree) { self = o }
+    fun left(var self) -> bool {
+        match self {
+            Leaf => { return false }
+            Node(l, _, _) => { self = l }
+        }
+        return true
+    }
+    fun insert(var self, s: str) {
+        match self {
+            Leaf => { self = Tree.Node(Tree.Leaf, s, Tree.Leaf) }
+            Node(l, k, r) => {
+                var a = l
+                var b = r
+                if s < k { a.insert(s) } else { b.insert(s) }
+                self = Tree.Node(a, k, b)
+            }
+        }
+    }
+    fun double(var self, n: int) { for i in 0..n { self = Tree.Node(self, f"g{i}", self) } }
+    fun try_other(var self, o: Option<Tree>) -> Option<int> {
+        self = o?
+        return Some(self.size())
+    }
+    fun late(var self, s: str) {
+        defer { self = Tree.Node(self, "d", Tree.Leaf) }
+        self.put(s)
+        while true {
+            self.put("w")
+            if s.len() > 0 { return }
+        }
+    }
+}
+
+enum Stack<T> { End, More(T, Stack<T>) }
+
+impl<T> Stack<T> {
+    fun push(var self, x: T) { self = Stack.More(x, self) }
+    fun pop(var self) -> Option<T> {
+        match self {
+            End => { return None }
+            More(x, rest) => {
+                self = rest
+                return Some(x)
+            }
+        }
+    }
+    fun drain(var self, n: int) -> int {
+        match self {
+            End => { return n }
+            More(_, rest) => { self = rest }
+        }
+        become self.drain(n + 1)
+    }
+    fun reverse(var self, acc: Stack<T>) {
+        match self {
+            End => { self = acc }
+            More(x, rest) => {
+                self = rest
+                become self.reverse(Stack.More(x, acc))
+            }
+        }
+    }
+}
+
+struct Holder { t: Tree, ts: [Tree], m: [str: Tree], q: Stack<[str]> }
+
+impl Holder {
+    fun change(var self, s: str) {
+        self.t.put(s)
+        self.ts[0].put(s)
+        self.m["k"].put(s)
+        self.q.push([s, s + s])
+        for i in 0..3 { self.ts[1].put(f"{i}") }
+    }
+    fun text(self) -> str {
+        return self.t.text() + " " + self.ts[0].text() + " " + self.ts[1].text() + " " + self.m["k"].text()
+    }
+}
+
+fun twice<P: Put>(p: P) -> str {
+    var q = p
+    q.put("g")
+    q.put("h")
+    return q.text()
+}
+
+fun main() {
+    var t = Tree.Leaf
+    t.put("a" + "x")
+    t.put("b")
+    let c = t
+    t.same()
+    print(f"{t.left()} {t.text()} {c.text()}")
+    t.clear()
+    print(f"{t.left()} {t.text()}")
+    for s in ["m", "c", "x", "d", "a"] { t.insert(s) }
+    let old = t
+    print(t.text())
+    t.double(4)
+    print(t.size())
+    print(t.try_other(None).unwrap_or(-1))
+    print(t.try_other(Some(old)).unwrap_or(-1))
+    t.other(t)
+    t.other(c)
+    t.late("q")
+    print(t.text())
+    var h = Holder { t: old, ts: [old, c], m: ["k": c], q: Stack.End }
+    let before = h
+    h.change("z")
+    let between = h
+    h.change("y")
+    print(before.text())
+    print(between.text())
+    print(h.text())
+    print(h.q.pop().unwrap_or([])[1])
+    print(f"{h.q.drain(0)} {between.q.pop_all()} {before.q.pop_all()}")
+    var st: Stack<int> = Stack.End
+    for i in 0..5 { st.push(i) }
+    st.reverse(Stack.End)
+    print(st.pop().unwrap_or(-1))
+    var o: any Put = c
+    let kept = o
+    o.put("p")
+    o.put("p2")
+    var os = [o, kept]
+    os[1].put("k")
+    print(o.text() + " " + kept.text() + " " + os[0].text() + " " + os[1].text())
+    print(twice(c) + " " + twice(o))
+}
+
+impl<T> Stack<T> {
+    fun pop_all(self) -> int {
+        var s = self
+        return s.drain(0)
+    }
+}
+""",
+    # MYLA-2475's siblings: recursion through structs, options, lists and maps
+    "var_self_of_mutually_recursive_types": r"""// MYLA-2475: a recursive enum's `var self` method where the recursion goes
+// through a struct, an `Option`, a list, a map or a function value's neighbour
+struct Node { v: str, next: Link }
+enum Link { End, To(Node) }
+
+impl Link {
+    fun add(var self, s: str) { self = Link.To(Node { v: s, next: self }) }
+    fun append(var self, s: str) {
+        match self {
+            End => { self.add(s) }
+            To(n) => {
+                var m = n
+                m.next.append(s)
+                self = Link.To(m)
+            }
+        }
+    }
+    fun cut(var self) -> bool {
+        if let To(n) = self {
+            self = n.next
+            return true
+        }
+        return false
+    }
+    fun text(self) -> str { return match self { End => ".", To(n) => n.v + n.next.text() } }
+}
+
+impl Node {
+    fun grow(var self) {
+        self.next.add("g")
+        self.next.append("t")
+        let k = self
+        self.next.add("k")
+        self.next = k.next
+        self.next.add("j")
+    }
+}
+
+enum Part { X(Option<Part>, int), Y([Part]), Z([str: Part]) }
+
+impl<T> Option<T> {
+    fun fill(var self, x: T) { self = Some(x) }
+}
+
+fun sum(o: Option<Part>) -> int {
+    return match o { None => 0, Some(p) => p.total() }
+}
+
+impl Part {
+    fun up(var self) {
+        match self {
+            X(o, n) => {
+                var p = o
+                p.fill(Part.X(p, n + 1))
+                self = Part.X(p, n)
+            }
+            Y(xs) => {
+                var ys = xs
+                ys.push(self)
+                self = Part.Y(ys)
+            }
+            Z(m) => {
+                var k = m
+                k["a"] = self
+                k["a"].pair()
+                self = Part.Z(k)
+            }
+        }
+    }
+    fun pair(var self) { self = Part.Y([self, self]) }
+    fun total(self) -> int {
+        var t = 0
+        match self {
+            X(o, n) => { t = n + sum(o) }
+            Y(xs) => { for x in xs { t += 1 + x.total() } }
+            Z(m) => { for (k, v) in m.items() { t += 10 * v.total() + 1 } }
+        }
+        return t
+    }
+}
+
+enum Term { Num(int), Neg(Term), Add(Term, Term), Call((int) -> int, Term) }
+
+impl Term {
+    fun step(var self) -> bool {
+        match self {
+            Num(_) => { return false }
+            Neg(Num(n)) => { self = Term.Num(-n) }
+            Neg(e) => {
+                var x = e
+                x.step()
+                self = Term.Neg(x)
+            }
+            Add(Num(a), Num(b)) => { self = Term.Num(a + b) }
+            Add(a, b) => {
+                var x = a
+                var y = b
+                x.step()
+                y.step()
+                self = Term.Add(x, y)
+            }
+            Call(f, Num(n)) => { self = Term.Num(f(n)) }
+            Call(f, e) => {
+                var x = e
+                x.step()
+                self = Term.Call(f, x)
+            }
+        }
+        return true
+    }
+}
+
+fun main() {
+    var n = Node { v: "n", next: Link.End }
+    n.grow()
+    let m = n
+    n.grow()
+    print(n.next.text() + " " + m.next.text())
+    while n.next.cut() { }
+    print(n.next.text() + " " + m.next.text())
+    var o: Option<Part> = None
+    o.fill(Part.X(o, 4))
+    o.fill(Part.X(o, 5))
+    let p = o
+    o.fill(Part.X(o, 6))
+    print(f"{sum(o)} {sum(p)}")
+    var xs = [Part.X(None, 3), Part.Y([]), Part.Z([:])]
+    for i in 0..3 {
+        for j in 0..xs.len() {
+            xs[j].up()
+            let k = xs
+            xs[j].up()
+        }
+    }
+    for x in xs { print(x.total()) }
+    var e = Term.Add(Term.Neg(Term.Neg(Term.Num(4))), Term.Call((x) => x * 2, Term.Add(Term.Num(1), Term.Num(2))))
+    var steps = 0
+    while e.step() { steps += 1 }
+    match e {
+        Num(k) => print(f"{steps} {k}")
+        _ => print("not reduced")
+    }
+}
+""",
+    # MYLA-2475: the same where tasks take turns (the receiver of an awaited
+    # method in a member of a struct, a list or an actor is its box)
+    "var_self_of_a_recursive_enum_across_awaits": r"""// MYLA-2475: a recursive enum changed by its `var self` methods in async
+// functions, lambdas and actors
+import std.task as task
+
+enum Tree { Leaf, Node(Tree, str, Tree) }
+
+impl Tree {
+    fun put(var self, s: str) { self = Tree.Node(self, s, Tree.Leaf) }
+    async fun put_later(var self, s: str) -> int {
+        self.put(s)
+        await task.yield()
+        self.put(s + "!")
+        return s.len()
+    }
+    fun text(self) -> str {
+        return match self { Leaf => ".", Node(l, s, r) => "(" + l.text() + s + r.text() + ")" }
+    }
+}
+
+struct Holder { t: Tree, ts: [Tree] }
+
+impl Holder {
+    async fun change(var self) {
+        let n = await self.t.put_later("x")
+        self.ts[0].put("y")
+        await self.ts[1].put_later("z")
+    }
+    fun text(self) -> str { return self.t.text() + " " + self.ts[0].text() + " " + self.ts[1].text() }
+}
+
+actor Keeper { t: Tree, h: Holder }
+
+impl Keeper {
+    fun now(var self, s: str) -> Tree {
+        self.t.put(s)
+        self.h.ts[1].put(s)
+        return self.t
+    }
+    async fun later(var self, s: str) -> str {
+        await self.t.put_later(s)
+        await self.h.change()
+        await self.h.ts[0].put_later(s)
+        return self.t.text() + " " + self.h.text()
+    }
+}
+
+#main
+async fun main() {
+    let t = Tree.Node(Tree.Leaf, "t", Tree.Leaf)
+    var v = t
+    print(await v.put_later("abc"))
+    print(v.text())
+    var h = Holder { t: t, ts: [t, t] }
+    let before = h
+    await h.change()
+    print(h.text())
+    print(before.text())
+    let k = Keeper { t: t, h: before }
+    let r = await k.now("n")
+    print(r.text())
+    print(await k.later("l"))
+    print(r.text() + " " + t.text())
+    let f = async () => {
+        var c = t
+        c.put("f")
+        await c.put_later("g")
+        return c.text()
+    }
+    async let a = f()
+    async let b = f()
+    print(await a + " " + await b)
+}
+""",
+    # MYLA-1240, MYLA-1235: an async lambda whose body is the `await` of a
+    # call without a value; an internal error natively before MYLA-1600
+    "async_lambda_awaits_a_unit_call": r"""// MYLA-1240, MYLA-1235: `async (…) => await f(…)` of an `f` without a
+// result, in a variable, a struct's field, an argument and a generic method
+import std.task as task
+
+struct Clock { sleep: async (int) -> () }
+
+async fun nothing(ms: int) {
+}
+
+async fun put<M>(ch: task.Channel<M>, m: M) {
+    let r = await ch.send(m)
+}
+
+async fun put_int(ch: task.Channel<int>, m: int) {
+    let r = await ch.send(m)
+}
+
+struct Box<M> { ch: task.Channel<M> }
+
+impl<M> Box<M> {
+    fun poster(self, m: M) -> async () -> () {
+        let ch = self.ch
+        return async () => await put(ch, m)
+    }
+}
+
+async fun run(f: async (int) -> ()) {
+    await f(2)
+    print("ran")
+}
+
+#main
+async fun main() {
+    let g: async (int) -> () = async (ms: int) => await nothing(ms)
+    await g(1)
+    let c = Clock { sleep: async (ms: int) => await task.sleep(ms) }
+    await c.sleep(1)
+    await run(async (ms: int) => await nothing(ms))
+    let b: Box<str> = Box { ch: task.unbounded() }
+    let post = b.poster("posted")
+    await post()
+    print((await b.ch.recv()).unwrap_or("nothing"))
+    let ch: task.Channel<int> = task.unbounded()
+    let plain = async () => await put_int(ch, 7)
+    await plain()
+    print((await ch.recv()).unwrap_or(0))
+}
+""",
     # H13 (MYLA-792, MYLA-715): a constant made of an imported constant, or of
     # one declared after it, read unit interpreted
     "consts_of_another_module": r"""// H13 (MYLA-715): a constant made of another module's constant, or of one
@@ -1885,6 +3882,51 @@ fun main() {
     print(Rect.kind())
 }
 """,
+    # a deferred block that reads a `match`'s binding, on each way out
+    "defer_reads_a_match_binding": """// MYLA-2546: the value matched was released before the deferred block read
+// a part of it, wherever the arm was left early
+fun mk(n: int) -> Option<str> { return Some(f"value {n}") }
+fun other() -> str { return f"{12345}" + "zzzz" }
+fun ret(n: int) -> str {
+    match mk(n) { Some(x) => { defer { print("return " + x) }
+        return other() }, None => { return "" } }
+}
+fun num(n: int) -> int {
+    match mk(n) { Some(x) => { defer { print("number " + x) }
+        return other().len() }, None => { return 0 } }
+}
+fun none(n: int) {
+    match mk(n) { Some(x) => { defer { print("nothing " + x) }
+        return }, None => { return } }
+}
+fun bec(n: int) -> str {
+    match mk(n) { Some(x) => { defer { print("become " + x) }
+        become other() }, None => { return "" } }
+}
+fun opt(n: int) -> Option<str> { return if n == 0 { None } else { Some(other()) } }
+fun q(n: int) -> Option<str> {
+    match mk(n) { Some(x) => { defer { print("? " + x) }
+        let y = opt(n)?
+        return Some(y + x) }, None => { return None } }
+}
+fun lp() {
+    for i in 0..3 {
+        match mk(i) { Some(x) => { defer { print("loop " + x) }
+            let o = other()
+            if i == 1 { continue }
+            if i == 2 { break } }, None => {} }
+    }
+}
+fun main() {
+    lp()
+    let a = q(0)
+    let b = q(1)
+    none(4)
+    print(num(5))
+    print(bec(6))
+    print(ret(7))
+}
+""",
     # a generic function with `T.default()` that calls itself by `become`
     "trait_functions_become": """// D172 (MYLA-384): `T.default()` in a generic function that `become`s
 // itself: the tail call keeps the type its frame binds
@@ -1913,6 +3955,526 @@ fun main() {
     let none: [int] = []
     let xs = count_down(100000, none)
     print(xs[99999])
+}
+""",
+    # `become` of a bound's method on a value the function was handed over
+    "bound_method_become": """// MYLA-2476: a bound's method called by `become` on a value that the
+// function owns: of a struct, a string, a list and an `int`; a method called
+// elsewhere too, in a hole and by its name
+trait Shape {
+    fun name(self) -> str
+    fun grown(self, by: Circle) -> Circle
+}
+struct Circle { r: int, tag: str }
+impl Shape for Circle {
+    fun name(self) -> str { return f"circle {self.r}{self.tag}" }
+    fun grown(self, by: Circle) -> Circle { return Circle { r: self.r + by.r, tag: self.tag + by.tag } }
+}
+impl Shape for str {
+    fun name(self) -> str { return self }
+    fun grown(self, by: Circle) -> Circle { return Circle { r: self.len(), tag: self + by.tag } }
+}
+impl Shape for [int] {
+    fun name(self) -> str { return f"{self.len()} numbers" }
+    fun grown(self, by: Circle) -> Circle { return by }
+}
+impl Shape for int {
+    fun name(self) -> str { return f"{self}" }
+    fun grown(self, by: Circle) -> Circle { return Circle { r: self, tag: by.tag } }
+}
+impl Format for Circle { fun format(self, spec: str) -> str { return self.name() + spec } }
+fun last<T: Shape>(s: T, n: int) -> str {
+    if n == 0 { become s.name() }
+    become last(s, n - 1)
+}
+fun grow<T: Shape>(s: T, n: int) -> Circle {
+    if n == 0 { become s.grown(Circle { r: 1, tag: f"+{n}" }) }
+    become grow(s, n - 1)
+}
+fun shown<T: Format>(s: T, spec: str) -> str { become s.format(spec + "!") }
+
+fun main() {
+    let c = Circle { r: 2, tag: f"a{1}" }
+    let xs = [1, 2, 3]
+    print(last(c, 100000) + ", " + last(f"s{1}", 100000) + ", " + last(xs, 1) + ", " + last(7, 1))
+    print(f"{grow(c, 100000)} {grow(f"s{1}", 1)} {grow(xs, 1)} {grow(7, 0)}")
+    print(shown(c, "x") + " " + shown(c.grown(c), "y") + f" {c:z} {xs.name()} " + c.name())
+    print(xs.len())
+}
+""",
+    # `become` of a partial application of a function of many words
+    "become_through_a_partial_application": """// MYLA-2494: `become` of a partial application, or of a function as a value,
+// whose function takes more words than the call passes: strings, lists,
+// structs and a function value given beforehand
+struct Fs { f: (int, str, Fs) -> str }
+struct Wide { a: int, b: str, c: [int], d: int, e: int, f: int, g: str }
+fun step(a: int, s: str, xs: [int], w: Wide, h: (int) -> int, f: int, g: int, k: int, t: str, fs: Fs) -> str {
+    let extra = f"{k}"
+    if k == 0 { return f"{a} {s} {xs.len()} {w.b}{w.c[0]} {h(f)} {g} {t}" + extra }
+    if k == 1 { return ends(s, w, t) }
+    become fs.f(k - 1, s, fs)
+}
+fun ends(s: str, w: Wide, t: str) -> str {
+    let more = s + t
+    return more + w.g + s
+}
+struct Box { n: int, s: str }
+impl Box {
+    fun many(self, a: int, b: int, c: int, d: int, e: str, k: int, go: Go) -> Wide {
+        if k == 0 { return Wide { a: a, b: self.s + e, c: [b], d: c, e: d, f: self.n, g: e } }
+        become go.f(k - 1, go)
+    }
+}
+struct Go { f: (int, Go) -> Wide }
+// one that makes a partial application of itself, and one that passes on more
+// words than it was called with
+fun self_made(a: int, b: int, c: int, d: int, e: int, f: int, g: int, n: int) -> int {
+    if n == 0 { return a + g }
+    let next = self_made(a + 1, b, c, d, e, f, g, _)
+    return next(n - 1)
+}
+fun counts(a: int, b: int, c: int, d: int, e: int, f: int, g: str, n: int) -> str {
+    if n == 0 { return f"{a}" + g }
+    become counts(a + 1, b, c, d, e, f, g, n - 1)
+}
+fun last(k: (int) -> str, n: int) -> str { become k(n) }
+fun one(k: (int) -> int, n: int) -> int { become k(n) }
+// the function value given beforehand called by `become`
+fun gives(k: (int) -> int, a: int, b: int, c: int, d: int, e: int, f: int, n: int) -> int { become k(n + a + f) }
+fun main() {
+    let deep = 20000
+    let w = Wide { a: 1, b: f"w{1}", c: [7, 8], d: 2, e: 3, f: 4, g: f"g{2}" }
+    let base = [1, 2, 3]
+    let fs = Fs { f: step(1, f"s{1}", [1, 2], w, (x) => x + base.len(), 5, 6, _, _, _) }
+    print(fs.f(deep, "t", fs))
+    print(fs.f(0, "t", fs))
+    let go = Go { f: Box { n: 9, s: f"b{3}" }.many(1, 2, 3, 4, f"e{5}", _, _) }
+    let r = go.f(deep, go)
+    print(f"{r.a} {r.b} {r.c[0]} {r.d} {r.e} {r.f} {r.g}")
+    print(self_made(1, 2, 3, 4, 5, 6, 7, 5))
+    print(last(counts(0, 2, 3, 4, 5, 6, f"c{1}", _), 100))
+    print(one(gives((x) => x * base.len(), 1, 2, 3, 4, 5, 6, _), 3))
+}
+""",
+    "become_walks_a_tree_with_continuations": """// MYLA-2495: continuation-passing code: a tree walked with function values made
+// at each step, each called by `become` once, in constant stack
+enum Tree { Leaf(int), Node(Tree, Tree) }
+fun visit(t: Tree, k: (int) -> int) -> int {
+    match t {
+        Leaf(n) => { become k(n) }
+        Node(l, r) => { become visit(l, (a) => { become visit(r, (b) => { become k((a + b) % 1000003) }) }) }
+    }
+}
+// a continuation given strings, the text it returns longer at each step
+fun spell(t: Tree, seen: int, k: (str, int) -> str) -> str {
+    match t {
+        Leaf(n) => {
+            let s = f"{n % 10}"
+            become k(s, seen + 1)
+        }
+        Node(l, r) => {
+            become spell(l, seen, (a, x) => {
+                become spell(r, x, (b, y) => {
+                    let both = if a.len() + b.len() < 8 { a + b } else { b }
+                    become k(both, y)
+                })
+            })
+        }
+    }
+}
+struct Seen { sum: int64, last: str, count: int }
+fun gather(t: Tree, s: Seen, k: (Seen) -> Seen) -> Seen {
+    match t {
+        Leaf(n) => { become k(Seen { sum: s.sum + (n as int64), last: f"l{n}", count: s.count + 1 }) }
+        Node(l, r) => { become gather(l, s, (x) => { become gather(r, x, k) }) }
+    }
+}
+fun left(n: int) -> Tree {
+    var t = Tree.Leaf(1)
+    for i in 0..n { t = Tree.Node(t, Tree.Leaf(i % 7)) }
+    return t
+}
+fun right(n: int) -> Tree {
+    var t = Tree.Leaf(1)
+    for i in 0..n { t = Tree.Node(Tree.Leaf(i % 7), t) }
+    return t
+}
+fun main() {
+    let deep = 20000
+    for t in [left(deep), right(deep)] {
+        print(visit(t, (n) => n * 2))
+        print(spell(t, 0, (s, n) => f"{s} {n}"))
+        let g = gather(t, Seen { sum: 0, last: "", count: 0 }, (s) => s)
+        print(f"{g.sum} {g.last} {g.count}")
+    }
+}
+""",
+    "become_of_every_function_value": """// MYLA-2495: `become` on every kind of function value, made in the function
+// that calls it or handed over with what holds it
+struct Handler { done: (int) -> int, name: str }
+struct Point { x: int, y: int, tag: str }
+struct Loop { f: (int, Loop) -> str }
+fun apply(f: (int) -> int, n: int) -> int { return f(n) }
+fun run(h: Handler, n: int) -> int {
+    if n == 0 { become h.done(1) }
+    if n == 1 { become apply(h.done, 1) }
+    become run(Handler { done: h.done, name: h.name + "" }, n - 1)
+}
+fun inc(n: int) -> int { return n + 1 }
+fun shout(s: str, n: int) -> str { return s + f"!{n}" }
+fun mark(p: Point) -> Point { return Point { x: p.x + 1, y: p.y, tag: p.tag + "m" } }
+fun many(a: int, s: str, xs: [int], p: Point, h: (int) -> int, f: int, k: int, l: Loop) -> str {
+    if k == 0 { return f"{a} {s} {xs.len()} {p.tag} {h(f)}" }
+    become l.f(k - 1, l)
+}
+// function values of every kind called by `become`, each made here
+fun named(n: int) -> int {
+    let f = inc
+    become f(n)
+}
+fun with_text(n: int) -> str {
+    let f = shout
+    let s = f"t{n}"
+    become f(s, n)
+}
+fun with_struct(n: int) -> Point {
+    let f = mark
+    become f(Point { x: n, y: 2, tag: f"p{n}" })
+}
+fun captured(n: int) -> str {
+    let s = f"c{n}"
+    let xs = [n, n + 1]
+    let p = Point { x: n, y: 1, tag: s + "'" }
+    let f = (m: int) => f"{s} {xs.len()} {p.tag} {m}"
+    become f(n + 1)
+}
+fun partial_named(n: int) -> str {
+    let f = shout(f"a{n}", _)
+    become f(n)
+}
+fun partial_value(n: int) -> str {
+    let g = shout
+    let f = g(_, n)
+    become f(f"b{n}")
+}
+fun composed(n: int) -> str {
+    let f = inc >> inc >> ((x: int) => f"o{x}") >> ((s: str) => s + s)
+    become f(n)
+}
+fun composed_structs(n: int) -> Point {
+    let f = ((x: int) => Point { x: x, y: x, tag: f"q{x}" }) >> mark >> mark
+    become f(n)
+}
+fun from_list(n: int) -> int {
+    let fs = [inc, (x: int) => x * n, (x: int) => x - 1]
+    become fs[n % 3](10)
+}
+fun passes(n: int) -> int {
+    let b = [n]
+    become apply((x) => x + b[0], 5)
+}
+fun left_out(n: int, f: (int) -> int = (x: int) => x + 1) -> int { return f(n) }
+fun ahead(n: int) -> int { become left_out(n) }
+fun maybe(n: int, k: (Option<str>) -> Option<str>) -> Option<str> {
+    if n % 2 == 0 { become k(None) }
+    become k(Some(f"m{n}"))
+}
+fun void_one(n: int) {
+    let f = (s: str) => { print(s + f"{n}") }
+    become f(f"v{n}")
+}
+// a value of the caller's, one of this function's own, in turn
+fun turns(f: (int) -> int, n: int, acc: int) -> int {
+    if n == 0 { become f(acc) }
+    if n % 2 == 0 { become turns(f, n - 1, acc + 1) }
+    let g = (x: int) => (f(x) + 1) % 1009
+    become turns(if n % 5 == 0 { g } else { f }, n - 1, acc)
+}
+// generic
+fun fold<T, U>(xs: [T], i: int, acc: U, step: (U, T) -> U, k: (U) -> str) -> str {
+    if i == xs.len() { become k(acc) }
+    become fold(xs, i + 1, step(acc, xs[i]), step, (u) => { become k(u) })
+}
+trait Runs {
+    fun run(self, n: int, f: (str) -> str) -> str
+}
+impl Runs for Point {
+    fun run(self, n: int, f: (str) -> str) -> str {
+        if n == 0 { become f(self.tag) }
+        let o: any Runs = f"{n}"
+        become o.run(n - 1, (s) => { become f(s + self.tag) })
+    }
+}
+impl Runs for str {
+    fun run(self, n: int, f: (str) -> str) -> str {
+        if n == 0 { become f(self) }
+        let o: any Runs = Point { x: n, y: n, tag: f"p{n}" }
+        become o.run(n - 1, (s) => { become f(self) })
+    }
+}
+// a function value in an object that a `become` handed over
+trait Says {
+    fun say(self, f: (str) -> int, n: int) -> int
+}
+impl Says for Handler {
+    fun say(self, f: (str) -> int, n: int) -> int {
+        if n == 0 { become self.done(n) }
+        if n == 1 { become f(self.name) }
+        let s: any Says = Handler { done: self.done, name: self.name + "" }
+        become s.say(f, n - 2)
+    }
+}
+fun bounded<R: Runs>(r: R, n: int) -> str { become r.run(n, (s) => s + ".") }
+struct Count { n: int, log: [str] }
+impl Count {
+    fun step(var self, n: int, f: (int) -> str) -> str {
+        self.n += 1
+        if self.log.len() < 3 { self.log.push(f(n)) }
+        if n == 0 { become f(self.n) }
+        become self.step(n - 1, (x) => f"<{x + n - n}>")
+    }
+}
+// in a function value of its own
+fun lambdas(n: int) -> str {
+    let even: (int, str) -> str = (x, s) => { if x > 5 { return s }; become shout(s + "e", x) }
+    let odd: (int, str) -> str = (x, s) => { become even(x + 1, s + "o") }
+    let f: (int) -> str = (x) => {
+        defer { print(f"d{x}") }
+        if x % 2 == 0 { become even(x, f"{n}") }
+        become odd(x, f"{n}")
+    }
+    return f(n) + f(n + 1)
+}
+fun wide(f: (int, int, int, int, int, int, int, int, Loop) -> str) -> Loop {
+    return Loop { f: f(1, 2, 3, 4, 5, 6, 7, _, _) }
+}
+fun nine(a: int, b: int, c: int, d: int, e: int, f: int, g: int, k: int, l: Loop) -> str {
+    if k == 0 { return f"{a + b + c + d + e + f + g}" }
+    become l.f(k - 1, l)
+}
+fun main() {
+    let deep = 20000
+    let xs = [1, 2]
+    print(run(Handler { done: (x) => x + xs.len(), name: f"{1}" }, 5))
+    print(run(Handler { done: inc, name: f"{1}" }, deep))
+    let h: any Says = Handler { done: (x) => x + xs.len(), name: f"{12}" }
+    print(h.say((s) => s.len(), deep) + h.say((s) => s.len(), deep + 1))
+    print(named(4) + from_list(3) + from_list(4) + from_list(5) + passes(7) + ahead(8))
+    print(with_text(1) + captured(2) + partial_named(3) + partial_value(4) + composed(5))
+    let p = with_struct(3)
+    let q = composed_structs(6)
+    print(f"{p.x}{p.tag} {q.x}{q.tag}")
+    print(maybe(3, (o) => { return match o { Some(s) => Some(s + "?"), None => Some("none") } }).unwrap_or("-"))
+    print(maybe(4, (o) => o).unwrap_or("-"))
+    void_one(9)
+    print(turns((x) => x + xs.len(), 5000, 0))
+    print(fold([1, 2, 3], 0, "", (s, x) => s + f"{x}", (s) => s + "#"))
+    print(fold(["a", "b"], 0, 0, (n, s) => n + s.len(), (n) => f"{n}"))
+    print(bounded(Point { x: 0, y: 0, tag: "R" }, 1) + bounded("r", 4) + bounded(f"r{1}", 3))
+    print(bounded("r", deep))
+    var c = Count { n: 0, log: [] }
+    print(c.step(deep, (x) => f"[{x}]") + f" {c.n} {c.log[0]}{c.log[1]}")
+    print(lambdas(2))
+    print(lambdas(7))
+    let l = Loop { f: many(1, f"s{1}", [1, 2], Point { x: 1, y: 2, tag: f"w{1}" }, (x) => x + xs.len(), 5, _, _) }
+    print(l.f(deep, l))
+    let w = wide(nine)
+    print(w.f(deep, w))
+}
+""",
+    "become_of_a_method_s_partial_application": """// MYLA-2495: a partial application of a `var self` method, which owns the
+// receiver it changes, called by `become` over and over
+struct C { n: int, s: str }
+impl C {
+    fun add(var self, a: int, l: L) -> str {
+        self.n += a
+        self.s = if self.s.len() > 3 { "q" } else { self.s + "x" }
+        if a == 0 { return f"{self.n} {self.s}" }
+        if a % 2 == 0 { become self.again(a, l) }
+        become l.f(a - 1, l)
+    }
+    fun again(var self, a: int, l: L) -> str {
+        self.n += 1000
+        become self.add(a - 1, l)
+    }
+}
+struct L { f: (int, L) -> str }
+struct M { f: (int, M) -> int }
+impl int { fun inc(var self, a: int, l: M) -> int { self = self + a; if a == 0 { return self }; if a % 3 == 0 { become self.inc(a - 1, l) }; become l.f(a - 1, l) } }
+impl [int] { fun more(var self, a: int, l: M) -> int { self.push(a); if a == 0 { return self.len() }; if a % 2 == 1 { become self.more(a - 1, l) }; become l.f(a - 1, l) } }
+enum E { A, B(str, int) }
+impl E { fun turn(var self, a: int, l: L) -> str {
+    self = match self { A => E.B(f"{a}", a), B(s, n) => E.B(f"{n}" + s[:2], a) }
+    if a == 0 { return match self { A => "a", B(s, n) => s + f"{n}" } }
+    if a % 4 == 0 { become l.f(a - 1, l) }
+    become self.turn(a - 1, l)
+} }
+fun main() {
+    let deep = 20000
+    var c = C { n: 1, s: f"{1}" }
+    let l = L { f: c.add(_, _) }
+    print(l.f(1, l)); print(l.f(1, l)); print(l.f(2, l)); print(c.n)
+    print(l.f(deep, l))
+    let k = 5
+    let m = M { f: k.inc(_, _) }
+    print(m.f(1, m)); print(m.f(3, m)); print(m.f(deep, m))
+    let xs = [1, 2, 3]
+    let o = M { f: xs.more(_, _) }
+    print(o.f(1, o)); print(o.f(deep, o)); print(xs.len())
+    let e = E.A
+    let q = L { f: e.turn(_, _) }
+    print(q.f(1, q)); print(q.f(deep, q)); print(q.f(3, q))
+}
+""",
+    "composed_and_partial_values": """// MYLA-2531: a composition whose functions give strings and structs (native
+// code passed a struct's result as if it were one word), its value in between
+// released; MYLA-2532: a partial application of a `var self` method changes a
+// copy at each call (it kept the change, and a number's was read as an address)
+struct P { x: int, s: str }
+fun word(n: int) -> str { return f"s{n}" }
+fun loud(s: str) -> str { return s + "!" }
+fun made(n: int) -> P { return P { x: n, s: f"p{n}" } }
+fun up(p: P) -> P { return P { x: p.x + 1, s: p.s + "u" } }
+fun size(s: str) -> int { return s.len() }
+struct C { n: int, s: str }
+impl C {
+    fun add(var self, a: int, b: int) -> int {
+        self.n += a + b
+        self.s = self.s + "x"
+        return self.n * 100 + self.s.len()
+    }
+}
+impl int {
+    fun inc(var self, a: int) -> int {
+        self = self + a
+        return self
+    }
+}
+impl [str] {
+    fun joined(var self, s: str) -> [str] {
+        self.push(s)
+        return self
+    }
+}
+fun main() {
+    print((word >> loud >> loud)(3))
+    let r = (made >> up >> up)(4)
+    print(f"{r.x} {r.s} {(made >> up >> ((p: P) => p.s) >> size)(12)}")
+    let f = word >> size
+    var t = 0
+    for i in 0..300000 { t += f(i) }
+    print(t)
+    var c = C { n: 1, s: f"{1}" }
+    let add = c.add(_, 2)
+    print(f"{add(1)} {add(1)} {c.n}")
+    var k = 5
+    let inc = k.inc(_)
+    print(f"{inc(1)} {inc(1)} {k}")
+    let xs = [f"a{1}"]
+    let more = xs.joined(_)
+    print(more("b").join(",") + more("c").join(",") + f"{xs.len()}")
+}
+""",
+    "become_of_a_value_whose_code_comes_back": """// MYLA-2495: function values whose ordinary code calls and comes back: a function
+// of many words by value, a composition of functions of strings, a partial
+// application of a function value of many words (MYLA-2526)
+struct A { f: (int, A) -> str }
+struct P { a: int, b: int, c: int, s: str }
+fun word(n: int, a: A) -> str { return f"{n}" }
+fun dec(p: P) -> P { return P { a: p.a - 1, b: p.b, c: p.c, s: p.s } }
+struct B { f: (P) -> int }
+struct D { f: (int, P, P, D) -> int }
+fun wide(n: int, p: P, q: P, d: D) -> int {
+    if n == 0 { return p.a + q.s.len() }
+    if n == 1 { become wide(0, P { a: p.a + 1, b: 0, c: 0, s: q.s }, q, d) }
+    become d.f(n - 1, p, q, d)
+}
+struct E { f: (str) -> str, n: int }
+fun step(e: E, s: str) -> str {
+    if e.n == 0 { return s }
+    become e.f(s)
+}
+fun chain(n: int, k: (str) -> str) -> str {
+    if n == 0 { become k("a") }
+    become chain(n - 1, ((s: str) => if s.len() > 4 { "b" } else { s + "c" }) >> k)
+}
+fun relay(f: (int, int, int, int, int, int, int, R) -> int, n: int, r: R) -> int { become f(1, 2, 3, 4, 5, 6, n, r) }
+struct R { f: (int, R) -> int }
+fun main() {
+    let deep = 20000
+    let d = D { f: wide }
+    let p = P { a: 1, b: 2, c: 3, s: f"p{1}" }
+    print(d.f(deep, p, p, d))
+    print(chain(deep, (s) => s + "."))
+    let r = R { f: relay((a, b, c, d, e, f, n, r) => { if n == 0 { return a + f }; become r.f(n - 1, r) }, _, _) }
+    print(r.f(deep, r))
+}
+""",
+    "become_with_every_kind_of_argument": """// MYLA-2495: second entries with an argument of every kind, more than fit in
+// the registers, vectors, in generic functions, actors and tasks
+import std.task as task
+from std.simd import float32x4
+struct Unit { }
+trait Zero { fun zero() -> Self }
+impl Zero for int { fun zero() -> int { return 0 } }
+impl Zero for str { fun zero() -> str { return "z" } }
+actor Counter { n: int }
+impl Counter {
+    fun count(var self, k: int, f: (int) -> str) -> str {
+        self.n += 1
+        if k == 0 { become f(self.n) }
+        let s = f"{k}"
+        become self.count(k - 1, (x) => if s.len() > 1 { f(x) } else { f(x + 1) })
+    }
+    fun peek(self, k: int, f: (int) -> str) -> str {
+        if k == 0 { become f(self.n) }
+        become self.peek(k - 1, (x) => { become f(x + 1) })
+    }
+}
+fun mixed(a: int8, b: uint8, c: char, d: bool, e: float32, f: float, g: int64, u: (), k: Unit) -> str {
+    return f"{a} {b} {c} {d} {e} {f} {g}"
+}
+fun go(n: int) -> str {
+    let f = mixed
+    let q = (a: int8, b: uint8, c: char, d: bool, e: float32, f: float, g: int64, u: (), k: Unit) => mixed(a - 1, b, c, !d, e * 2.0, -f, g, u, k)
+    if n == 0 { become f(-3, 250, 'x', true, 1.5, 2.25, -5000000000, (), Unit { }) }
+    become q(-3, 250, 'ü', true, 1.5, 2.25, -5000000000, (), Unit { })
+}
+fun vec(v: float32x4, k: (float32x4, int, int, int, int, int) -> float32) -> float32 { become k(v + v, 1, 2, 3, 4, 5) }
+fun sums(n: int, v: float32x4, f: (int, float32x4) -> float32x4) -> float32x4 {
+    if n == 0 { become f(n, v) }
+    become sums(n - 1, v + float32x4.splat(1.0), (m, w) => { become f(m, w + v) })
+}
+fun zeros<T: Zero>(n: int, x: T, f: (T, int) -> str) -> str {
+    let g: (T, int) -> str = (y, m) => { if m > 2 { become f(T.zero(), m) }; become f(y, m) }
+    if n == 0 { become g(x, 5) }
+    become zeros(n - 1, x, g)
+}
+fun pairs(t: (int, str), k: ((int, str)) -> (str, (int, str))) -> (str, (int, str)) { become k((t.0 + 1, t.1 + "p")) }
+fun empty(k: () -> ()) { become k() }
+async fun work(n: int) -> str {
+    let s = f"w{n}"
+    let f: (int) -> str = (x) => { let g = (y: int) => f"{y}" + s; become g(x) }
+    await task.yield()
+    async let c = child(f)
+    let r = await c
+    return r + f(n)
+}
+async fun child(f: (int) -> str) -> str { await task.yield(); return f(7) }
+#main
+async fun main() {
+    print(go(0)); print(go(1))
+    print(vec(float32x4.splat(1.5), (v, a, b, c, d, e) => v.sum() + ((a + b + c + d + e) as float32)))
+    print(sums(5, float32x4.splat(1.0), (n, v) => v).sum())
+    print(zeros(3, 4, (x, m) => f"{x} {m}") + zeros(1, "q", (x, m) => f"{x} {m}"))
+    let base = f"b{1}"
+    let r = pairs((1, "a"), (t) => { return (base, (t.0, t.1 + base)) })
+    print(f"{r.0} {r.1.0} {r.1.1}")
+    empty(() => { print("empty " + base) })
+    let c = Counter { n: 0 }
+    print(await c.count(12, (x) => f"<{x}>"))
+    print(await c.peek(1000, (x) => f"<{x}>"))
+    print(await work(3))
 }
 """,
     # `T.zero()` in async code: across an `await`, in a child task, in an
@@ -6197,6 +8759,72 @@ fun main() {
         "    lets()\n"
         "    loops()\n}\n"
     ),
+    "become_in_an_actor_s_method": """// MYLA-2486: `become` in an actor's method whose result owns memory (a
+// string, a list, a struct, an option) jumps in a program with tasks too: the
+// copy the caller gets is made by its call, not at the method's end
+import std.task as task
+
+struct Row { name: str, cells: [int] }
+
+actor Table { rows: [Row], steps: int }
+
+impl Table {
+    fun words(var self, n: int) -> str {
+        if n == 0 { return f"done {self.steps}" }
+        self.steps += 1
+        become self.words(n - 1)
+    }
+
+    fun row(self, n: int, i: int) -> Row {
+        if n == 0 { return self.rows[i] }
+        become self.row(n - 1, i)
+    }
+
+    fun find(self, n: int, name: str) -> Option<[int]> {
+        if n == 0 { return None }
+        if n < self.rows.len() && self.rows[n].name == name { return Some(self.rows[n].cells) }
+        become self.find(n - 1, name)
+    }
+
+    // by way of a method of its own that isn't a `become`
+    fun cells(self, n: int) -> [int] {
+        let r = self.row(n, 0)
+        return r.cells
+    }
+
+    fun set(var self, i: int, x: int) { self.rows[i].cells[0] = x }
+}
+
+fun shown(xs: [int]) -> str {
+    var out = ""
+    for x in xs { out = out + f"{x} " }
+    return out + "cells"
+}
+
+async fun longest(t: Table, n: int) -> int {
+    return (await t.words(n)).len()
+}
+
+async fun main() {
+    let deep = 20000
+    let t = Table { rows: [Row { name: "a", cells: [1, 2] }, Row { name: "b", cells: [3] }], steps: 0 }
+    async let one = longest(t, deep)
+    async let two = longest(t, deep)
+    let both = await one + await two
+    print(both > 0)
+    print(await t.words(0) == f"done {2 * deep}")
+    // what the caller got stays as it was when the actor changes its own
+    let r = await t.row(deep, 0)
+    let cells = await t.cells(deep)
+    let found = await t.find(deep, "b")
+    await t.set(0, 9)
+    await t.set(1, 8)
+    print(shown(r.cells))
+    print(shown(cells))
+    print(shown(found.unwrap_or([])))
+    print(shown(await t.cells(1)))
+}
+""",
     "become_keeps_the_stack_flat": (
         # MYLA-128, D87: `become` calls in constant stack: direct, mutual,
         # a method, a `var self` method, through a function value (a field
@@ -11153,6 +13781,45 @@ fun main() {
 }
 """
 
+SELF_ASSIGNED_SRC = """from std.process import args
+import std.num as num
+
+enum Tree { Leaf, Node(Tree, str, Tree) }
+
+impl Tree {
+    fun put(var self, s: str) { self = Tree.Node(self, s, Tree.Leaf) }
+    fun left(var self) -> int {
+        match self {
+            Leaf => { return 0 }
+            Node(l, s, _) => {
+                self = l
+                return 1
+            }
+        }
+    }
+}
+
+struct Holder { t: Tree, ts: [Tree], m: [int: Tree] }
+
+fun main() {
+    let n = num.parse_int32(args()[1]).unwrap_or(0)
+    var h = Holder { t: Tree.Leaf, ts: [Tree.Leaf], m: [1: Tree.Leaf] }
+    var v = Tree.Leaf
+    var count = 0
+    for i in 0..n {
+        v.put(f"{i}")
+        h.t.put(f"{i}")
+        h.ts[0].put(f"{i}")
+        h.m[1].put(f"{i}")
+        let kept = h
+        count += v.left() + h.t.left()
+        h.ts[0].left()
+        h.m[1].left()
+    }
+    print(count)
+}
+"""
+
 UNIT_ASYNC_LAMBDAS = """import std.task as task
 
 struct P {
@@ -12028,7 +14695,7 @@ class TestCompilerParity(unittest.TestCase):
                                      (out, "\n".join(err.splitlines()[:2]) + "\n", 1))
 
     def test_become_runs_a_million_deep(self):
-        # MYLA-128, MYLA-131: every `become` of the parity programs jumps, so
+        # MYLA-128, MYLA-131, MYLA-2486: every `become` of the parity programs jumps, so
         # they run a million calls deep in the default stack
         programs = (
             ("become_keeps_the_stack_flat", "0..1000 {", "0..1000000 {",
@@ -12037,6 +14704,19 @@ class TestCompilerParity(unittest.TestCase):
             ("become_passes_aggregates_by_value", "", "",
              "counted 1000000\n3000000\nrs\n2\n1001\n1000\n3000000\n5\ntext!\n"
              "1000004\n11\n10\n13\nk\n"),
+            ("become_in_an_actor_s_method", "", "", "true\ntrue\n1 2 cells\n1 2 cells\n3 cells\n9 2 cells\n"),
+            ("become_through_a_partial_application", "", "",
+             "s1s1g2s1\n1 s1 2 w17 8 6 t0\n1 b3e5 2 3 4 9 e5\n13\n100c1\n30\n"),
+            ("become_walks_a_tree_with_continuations", "", "",
+             '1999984\n60 1000001\n2999998 l0 1000001\n1999984\n5432101 1000001\n2999998 l1 1000001\n'),
+            ("become_of_every_function_value", "", "",
+             "3\n2\n4\n86\nt1!1c2 2 c2' 3a3!3b4!4o7o7\n4p3m 8q6mm\nm3?\n-\nv99\n984\n123#\n2\n1R.r.r1.\nr.\n<1000001> 1000001 [1000000]<999999>\nd2\nd3\n2e!22oe!4\nd7\nd8\n7o7\n1 s1 2 w1 7\n28\n"),
+            ("become_of_a_method_s_partial_application", "", "",
+             '1 1x\n1 1x\n1 1x\n1\n1 1x\n5\n5\n5\n5\n5\n3\n110\n1230\n1230\n'),
+            ("become_of_a_value_whose_code_comes_back", "", "", "4\nb.\n7\n"),
+            ("bound_method_become", "100000", "3000000",
+             "circle 2a1, s1, 3 numbers, 7\ncircle 3a1+0 circle 2s1+0 circle 1+0 circle 7+0\n"
+             "circle 2a1x! circle 4a1a1y! circle 2a1z 3 numbers circle 2a1\n3\n"),
         )
         for name, old, new, expected in programs:
             with self.subTest(program=name):
@@ -12046,6 +14726,14 @@ class TestCompilerParity(unittest.TestCase):
                 if old:
                     source = source.replace(old, new)
                 self.assertEqual(build_and_run(source, timeout=60), (expected, 0))
+
+    def test_become_runs_deep_interpreted(self):
+        # MYLA-2495: the interpreter's stack doesn't grow either (it holds
+        # fewer than 10,000 calls)
+        source = PROGRAMS["become_walks_a_tree_with_continuations"].replace("let deep = 20000", "let deep = 50000")
+        with tempfile.TemporaryDirectory() as tmp:
+            ran = selfhost_run(write_program(tmp, source))
+        self.assertEqual(ran, ("299996\n6012345 50001\n149998 l5 50001\n299996\n5432101 50001\n149998 l1 50001\n", "", 0))
 
     def test_become_releases_the_values_it_copies(self):
         # MYLA-131: each step's copy, with a longer string, is released; kept,
@@ -12266,6 +14954,39 @@ class TestCompilerParity(unittest.TestCase):
         self.assertEqual((small[0], large[0]), ("88000\n", "880000\n"))
         self.assertLess(large[1] - small[1], 8 * 1024, "the rounds leaked")
 
+    def test_a_recursive_enum_assigned_through_self_is_released(self):
+        # MYLA-2475: the old value of `self` and the boxes unshared for a call
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = os.path.join(tmp, "prog")
+            native_build(Program(write_program(tmp, SELF_ASSIGNED_SRC)), binary)
+            small = _peak_kb(*run_argv(binary, "prog", ["20000"]))
+            large = _peak_kb(*run_argv(binary, "prog", ["200000"]))
+        self.assertEqual((small[0], large[0]), ("40000\n", "400000\n"))
+        self.assertLess(large[1] - small[1], 8 * 1024, "the rounds leaked")
+
+    def test_an_internal_error_names_its_place_in_the_program(self):
+        # MYLA-1240: a function that can't be lowered is reported at the
+        # statement, in the file it is in, as an error of the program is
+        # (`refusals`' cases in codegen.my have the others); it was `runtime error: internal error:
+        # …` at the compiler's own line. `--block-type` makes a type one no
+        # value of which can be lowered
+        with tempfile.TemporaryDirectory() as tmp:
+            part = write_program(tmp, "pub struct Q { x: int }\n\npub fun make(k: int) -> int {\n    if k > 1 {\n"
+                                      "        let q = Q { x: k }\n        return q.x\n    }\n    return k\n}\n", "part.my")
+            main = write_program(tmp, "import .part as part\n\nfun main() {\n    print(part.make(2))\n}\n")
+            part_shown = part.replace("\\", "/")
+            for target in ("x86_64-linux", "aarch64-linux", "wasm32-wasi", "x86_64-windows"):
+                with self.subTest(target=target):
+                    proc = subprocess.run([native_compiler(), main, STDLIB_ROOT, "--target", target, "--block-type", "part$Q"],
+                                          capture_output=True, text=True, timeout=600)
+                    self.assertEqual((proc.stdout, proc.returncode), ("", 1), proc.stderr)
+                    # an imported module's path is joined with "/", on Windows too
+                    self.assertEqual(proc.stderr.replace("\\", "/"),
+                                     "internal error: part$make can't be lowered to the IR: a local's type\n"
+                                     f"  --> {part_shown}:5:9\n  |\n5 |         let q = Q {{ x: k }}\n"
+                                     "  |         ^^^^^^^^^^^^^^^^^^\n"
+                                     "note: this is a bug in the compiler, not in the program\n")
+
     def test_boxed_members_are_released(self):
         # MYLA-105: the recursive-enum stress program the IR gate also runs
         out, code = build_and_run(STRESS_BOXED_MEMBERS_SRC)
@@ -12326,6 +15047,14 @@ class TestCompilerParity(unittest.TestCase):
 # longer holds (a later decision changed its meaning) or there is none (a
 # program added or changed since): its output, pinned here.
 PINNED = {
+    "defer_reads_a_match_binding": "loop value 0\nloop value 1\nloop value 2\n? value 0\n? value 1\nnothing value 4\nnumber value 5\n9\nbecome value 6\n12345zzzz\nreturn value 7\n12345zzzz\n",
+    "become_in_an_actor_s_method": "true\ntrue\n1 2 cells\n1 2 cells\n3 cells\n9 2 cells\n",
+    # MYLA-2475: new; an internal error natively before
+    "var_self_of_a_recursive_enum": 'true (.ax.) ((.ax.)b.)\nfalse .\n(((.a.)c(.d.))m(.x.))\n95\n-1\n5\n(((((.ax.)b.)q.)w.)d.)\n(((.a.)c(.d.))m(.x.)) (((.a.)c(.d.))m(.x.)) ((.ax.)b.) ((.ax.)b.)\n((((.a.)c(.d.))m(.x.))z.) ((((.a.)c(.d.))m(.x.))z.) (((((.ax.)b.)0.)1.)2.) (((.ax.)b.)z.)\n(((((.a.)c(.d.))m(.x.))z.)y.) (((((.a.)c(.d.))m(.x.))z.)y.) ((((((((.ax.)b.)0.)1.)2.)0.)1.)2.) ((((.ax.)b.)z.)y.)\nyy\n1 1 0\n0\n((((.ax.)b.)p.)p2.) ((.ax.)b.) ((((.ax.)b.)p.)p2.) (((.ax.)b.)k.)\n((((.ax.)b.)g.)h.) ((((((.ax.)b.)p.)p2.)g.)h.)\n',
+    "var_self_of_mutually_recursive_types": 'jgjgtt. jgt.\n. jgt.\n15 9\n27\n63\n70736841\n3 10\n',
+    "var_self_of_a_recursive_enum_across_awaits": '3\n(((.t.)abc.)abc!.)\n(((.t.)x.)x!.) ((.t.)y.) (((.t.)z.)z!.)\n(.t.) (.t.) (.t.)\n((.t.)n.)\n((((.t.)n.)l.)l!.) (((.t.)x.)x!.) ((((.t.)y.)l.)l!.) ((((.t.)n.)z.)z!.)\n((.t.)n.) (.t.)\n((((.t.)f.)g.)g!.) ((((.t.)f.)g.)g!.)\n',
+    # MYLA-1240, MYLA-1235: new; an internal error natively before MYLA-1600
+    "async_lambda_awaits_a_unit_call": 'ran\nposted\n7\n',
     # MYLA-1480: new; failed to parse before (`expected ')'` at the line break before it)
     "list_for_element_first_on_its_line": "4\n13\n",
     # MYLA-948: new; `myla build` stopped with an internal error before
@@ -12385,6 +15114,17 @@ PINNED = {
     "trait_functions_with_methods": 'square of 9, unit 1\nrectangle of 10, unit 2\n8\n32\n21\na shelf of squares\na shelf of rectangles\n3\n16\nrectangle\n',
     # MYLA-384: new; native code gives the same
     "trait_functions_become": '3\n7\n',
+    # MYLA-2476: new, as the program says
+    "bound_method_become": 'circle 2a1, s1, 3 numbers, 7\ncircle 3a1+0 circle 2s1+0 circle 1+0 circle 7+0\ncircle 2a1x! circle 4a1a1y! circle 2a1z 3 numbers circle 2a1\n3\n',
+    # MYLA-2495, MYLA-2531, MYLA-2532: new, as the programs say
+    "become_walks_a_tree_with_continuations": '119996\n60 20001\n59998 l0 20001\n119996\n5432101 20001\n59998 l1 20001\n',
+    "become_of_every_function_value": "3\n2\n4\n86\nt1!1c2 2 c2' 3a3!3b4!4o7o7\n4p3m 8q6mm\nm3?\n-\nv99\n984\n123#\n2\n1R.r.r1.\nr.\n<20001> 20001 [20000]<19999>\nd2\nd3\n2e!22oe!4\nd7\nd8\n7o7\n1 s1 2 w1 7\n28\n",
+    "become_of_a_method_s_partial_application": '1 1x\n1 1x\n1 1x\n1\n1 1x\n5\n5\n5\n5\n5\n3\n110\n1230\n1230\n',
+    "composed_and_partial_values": 's3!!\n6 p4uu 4\n1988890\n402 402 1\n6 6 5\na1,ba1,c1\n',
+    "become_of_a_value_whose_code_comes_back": '4\nb.\n7\n',
+    "become_with_every_kind_of_argument": '-3 250 x true 1.5 2.25 -5000000000\n-4 250 ü false 3 -2.25 -5000000000\n27\n84\n0 5z 5\nb1 2 apb1\nempty b1\n<22>\n<1013>\n7w33w3\n',
+    # MYLA-2494: new, as the program says
+    "become_through_a_partial_application": 's1s1g2s1\n1 s1 2 w17 8 6 t0\n1 b3e5 2 3 4 9 e5\n13\n100c1\n30\n',
     # MYLA-384: new; native code gives the same
     "trait_functions_async": '6\nabc\n30\npair of pair of str\n0\n',
     # MYLA-318: new; native code gives the same
@@ -12548,6 +15288,28 @@ PINNED = {
     # struct literal took the right operand's type, the others stayed
     # `float64`, `int32` and `Option<int32>`)
     "literals_left_of_operators_take_their_type": 'by b\n3\n4\n-1.5\n6\n-12\ntrue true true false true\nfalse false false false false\nfalse false false true true\n',
+    # MYLA-2488: new; `a trait method can't be async` before
+    "async_object_methods": 'memory m2: 1 (2) 2 3 (4) 4 5 6 (-1) memory m2 / memory m2 1\ns2: 2 1 (2) 2 2 (2) 2 3 (2) s2 / s2 2\ntree: 2 (2) 2 (2) 2 (2) tree / tree 2\nempty: (-9) (-9) (-9) empty / empty -9\ntwice in after 0: 5 1 5 1 (50) 5 2 5 2 (50) 5 3 5 3 (50) twice in after 3 / twice in after 0 50\ntwice memory o after 0: 1 2 (30) 3 4 5 6 (70) 7 (-10) twice memory o after 3 / twice memory o after 0 10\n4 twice memory o after 1 10\n2 memory g 1\n1.2.3.4.1.1.1.5.4.5.4 5.6 twice memory o after 2 twice memory o after 0 70 10\nmemory m1: 1 (2) 2 3 (4) 4 5 6 (-1) memory m1 / memory m1 1\ns1: 1 1 (1) 1 2 (1) 1 3 (1) s1 / s1 1\ntree: 1 (1) 1 (1) 1 (1) tree / tree 1\nempty: (-9) (-9) (-9) empty / empty -9\ntwice in after 1: 5 1 5 1 (50) 5 2 5 2 (50) 5 3 5 3 (50) twice in after 4 / twice in after 1 50\np 3\nabp 2\np 1\npx 3\nqboth\nmemory both: 4 (5) 5 6 (-1) (-1) memory both / memory both 4\nv: 3 1 (3) 3 2 (3) 3 3 (3) v / v 3 3.9 3.8 v\nv 3.1v 3.2v\n2\n31\n',
+    "async_object_methods_aliased": 'a[]\na1[a[]]\na1[a[]]\na1a1[a[]][a[],a1[a[]]]\n1a1a1[a[]][a[],a1[a[]]]a1a1[a[]][a[],a1[a[]]]\n2a1a1[a[]][a[],a1[a[]]]a1a1[a[]]![a[],a1[a[]]]\na1a1[a[]][a[],a1[a[]]]\na1a1[a[]]!?2[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]]]\na1a1[a[]][a[],a1[a[]]]\na1a1[a[]][a[],a1[a[]]]\na1a1[a[]]!?23[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]]]\na1a1[a[]]!?234[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]]!?23[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]]]] a1a1[a[]][a[],a1[a[]]]\na1a1[a[]]!?234[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]]!?23[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]]]]\na1a1[a[]]!?234[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]]!?23[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]]]]\na1a1[a[]]!?2346[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]]!?23[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]]],a1a1[a[]]!?234[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]]!?23[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]]]]] a1a1[a[]]5[a[],a1[a[]],a1a1[a[]]!?234[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]]!?23[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]],a1a1[a[]][a[],a1[a[]]]]]]\n1056\n3a1a1[a[]]!?2[a[],a1[a[]],a1a1[a[]][a[],a1[a[]]]]a1a1[a[]][a[],a1[a[]]]\n',
+    "async_object_methods_given_the_receiver": '1\n2\n2\n4\n3\n4\n16\n5\n6\n64\n7\n192\n14\n128 128 64\n',
+    "async_object_methods_cancelled_and_grouped": 'done 3\nlate 2\ndone 5\nover slow 5 305\nlate\nstopped 0\n2445\nstopped\ndone 6 over slow 6 over slow 5\n',
+    "async_object_methods_on_every_receiver": 'm1\n2\n10\n26\n15\n404\nleft with 2\n-1\nm4\nm12\n3\n3\nm991\n',
+    "async_object_methods_in_an_actor": 'a\nm:b,c,d,e,+0 | m:a,b,c,d,e other 1 m:a,b,c,d,e | m:a,b,c,d,e | a\n62\n2 b;b\ngate c,d | m:a,b,c,d,e other 1 m:a,b,c,d,e | m:a,b,c,d,e | a,b,b\na o2 a l/a 8\nb o3 b l/a/b 10\ngate c,d | m:c,d,e,+3,+3 other 3 m:c,d,e,+3,+3 | m:c,d,e,+1,+2 | a,b,b\ngate c,d other 5\nc\ngate d\ntrue\ntrue\no10 10\nm:a,b,c,d,e\n',
+    "async_object_methods_without_tasks": 'closed with 0\n110\ncounter closed at 11\n30\n7 x1 y2\na+b\n',
+    "async_object_plain_methods_with_every_kind_of_word": '1.25\n1.25\n1.25\n99 2.5 c 2 3 z sgcétrue1844674407370955161511.25gcétrue1844674407370955161511.25gcétrue1844674407370955161511.25 1\n101\n1.25\n1.25\n1.25\n99 2.5 c 2 3 z agcétrue1844674407370955161511.25gcétrue1844674407370955161511.25gcétrue1844674407370955161511.25 1\n920\n2.25\n3\n3.75\n1 2.5 c 1 3 z none 1\n13\n',
+    # MYLA-2491: `internal error: B.go$awaited can't be lowered` once
+    "async_object_methods_with_unnamed_parameters": '1\n2\n3\nx,y\n',
+    # MYLA-2491: new; `'Memory' can't become an 'any Source' yet` before
+    "async_object_plain_methods": 'close m:+,d\nm:a,b,c,d: a (?m 5) b,c (?m 5) 1 m:+,d / m:a,b,c,d\nclose slowly s3\ns3: s,4 (s? 3) s,5 (s? 3) 2 s3 / s3\nclose slowly over\nover: + (? 1) + (? 2) 0 over / over\nclose a tree\n(.x.): (.x.) (leafx+0 3) ((.x.)+0.) (leafx+0+0+1 6) 1 ((((((.x.)+0.)+0.)+1.)0.)((((.x.)+0.)+0.)+1.)0.) / (.x.)\nclose in:+,r\ntwice in:p,q,r after 0: p,q (?inin 7) r,+,p,+ (?inin 6) 2 twice in:+,r after 4 / twice in:p,q,r after 0\nclose ob:o\ntwice ob:o after 0: o,+ (?obob 3) o,+ (?obob 4) 2 twice ob:o after 4 / twice ob:o after 0\nclose a box of 7\nbox 7 : 71 (7 1) 71,72 (7 2) 4 box 7 71/72/71/71 / box 7 \nclose a box of bx\nbox bx 0: 0,bx1 (bx 2) 0,bx1,bx2 (bx 3) 5 box bx 0/bx1/bx2/bx1/bx1 / box bx 0\nempty: + ( 0) + ( 0) 0 empty / empty\nclose 10\nint 5: 6 (int 6) 8 (int 16) 1 int 10 / int 5\nclose 12.65625\nfloat 2.5: 3.75 (3.75 1) 5.625 (5.625 2) 1 float 12.65625 / float 2.5\nclose true\nbool true: false (false 1) true (true 1) 1 bool true / bool true\nclose text+1+21text+1+211\nstr text: text+1 (text+1? 6) text+1+2 (text+1+2? 8) 1 str text+1+21text+1+211 / str text\nclose a list\nlist l: l,r1,+ (l?r1?+ 3) l,r1,+,r2,+ (l?r1?+?r2?+ 5) 13 list l.r1.+.r2.+.r1.r1.l.r1.+.r2.+.r1 / list l\nclose a map\nmap a: a,k1 (a?k1 2) a,k1,k2 (a?k1?k2 3) 5 map a.k1.k2.k3.k4 / map a\na m:b,c,d,g 6\ns,4 s3 3\ng over 2\n(.x.) ((.x.)g0.) 3\np,q twice in:r,g,p after 1 8\no,g twice ob:o after 1 4\n71 box 7 71 0\n0,bx1 box bx 0/bx1 1\ng empty 0\n6 int 6 10\n3.75 float 3.75 2\nfalse bool false 1\ntextg1 str textg1 4\nl,r1,g list l.r1.g 1\na,k1 map a.k1 1\nm:c,d m:a,b,c,d,a,b s3 over ((((.x.)ab0.)ab1.)ab2.) twice in:p,q,r after 1 twice ob:o after 1 box 7 76 box bx 0/bx7 empty int 14 float 3.75 bool false str texta+b12 list l.r13.a.b map a.k1 int 7 nm:7\nm:a,b,c,d m:a,b,c,d s3 over (.x.) twice in:p,q,r after 0 twice ob:o after 0 box 7  box bx 0 empty int 5 float 2.5 bool true str text list l map a int 4 nm:n\nclose v:+\nv:1,2,3: 1 (?v 4) 2,3 (?v 4) 1 v:+ / v:1,2,3\n1,2 1 v:2,3,mine\nv:3,mine 2v:mine 2,3v:2,3,mine\ntv4\nshadowstr shadow11\nstr shadowstr shadow11str shadow\n',
+    "async_object_actors": 'a1,b2,a3 a1,b2 3\nr1,r2 4 o=r1.r2.mine.k.u none\nr1,r2 105 u=r1.r2 u=r1.r2\nu,7 2 7=r1.r2 7=r1.r2\nu,s 2 s=r1.r2 s=r1.r2\nf 1 none none\nr1,r2 6 n.= n.=\nc.u,7 2 c.= c.=\ng\ng\ng,7\ng,s\nf\ng\nc.g,7\nr1,r2 r1,r2\nr1,r2 10 o=r1.r2.mine.k.u.n.u.g.n.g none\n2 2 0\n1\n10 20 58\n',
+    "async_object_plain_and_actors_in_an_actor": 's0\ns001\nl011 t011 str011 li011 011 011 3\nl011011 t011011 str011011 li011011 011 011011 9\nt,0,1,1,0,1,1\ns001\nt011011011\nt,0,1,1,0,1,1,0,1,1\n6\n12\n11\na\nlabel b\n',
+    "async_object_plain_methods_without_tasks": '7 stay\n5,1,7,2,5,1,7 x8 7 y3 5\n1,2 x2 2 y2 2\n412\n7 x 413 y 6\n1,2 x4 2 y4 2\ns2 9\ns6 9\ns 49\ns6 9\nb1 5\nb6 9\nb 4\nb6 9\na+b\n',
+    "async_trait_methods": 'memory a: 1 2 3 4 5 6 (memory a)\nslow: 5 1 5 2 5 3 (slow)\ntwice memory b after 0: 1 2 3 4 5 6 7 (twice memory b after 3)\ntwice twice s after 0 after 0: 1 1 1 1 1 1 1 1 1 2 1 2 1 2 1 2 1 3 1 3 1 3 1 3 (twice twice s after 6 after 3)\nin memory memory m: 0 1 2 3 (memory m) and 2 memory m2: 2 3 4 5 6 7 (memory m2)\nslow s: 4 1 4 2 4 3 (s) and 2 s2: 9 1 9 2 9 3 (s2)\n14\n6\n2 1 memory f: 4 (memory f) memory f: 1 2 3 4 (memory f)\n2 2 g: 3 1 3 2 3 3 (g) g: 3 1 3 2 3 3 (g)\nmemory child: 9 8 (memory child) | child: 2 1 2 2 2 3 (child)\n9\n122\nown 5 7\nchild memory child\n',
+    "async_trait_methods_without_tasks": 'memory closed with 0\n30\ncounter closed at 17\n44\n3\nmemory closed with 2\n',
+    "async_trait_methods_cancelled_and_grouped": 'late\ndone 5\nquick 5\nstopped\n24\n28\nstopped\n',
+    # MYLA-2489: new; `an actor can't implement a trait` before
+    "actors_behind_a_bound": 'actor: 3 1,one,two\nslow actor: 3 2,one#1,two#2\nstruct: 1 3\nlogged actor: 4 4,logone,logtwo,log\nshared slow actor: 3 5,one#1,two#2\nshared logged shared actor: 4 6,logone,logtwo,log\nshared struct: 1 7\n2\n10\n8,x,y\n',
+    "actors_behind_a_bound_without_tasks": 'x,a,b,c\nfixed a\nfixed b\nfixed c\nx\n',
     "operator_impls_whose_bounds_hold": 'A7*2\n-A7\na7[3]\nA7:5=z\n3\nA7:5=za7\n6\nA7*3 -A7\na7[1] A7:4=q\n',
     # MYLA-802: new; `cannot infer type parameter(s) T for 'sum3'` before
     # MYLA-1101: new; natively a pointer, `false`, `true`, 2, a pointer, a float's bits before

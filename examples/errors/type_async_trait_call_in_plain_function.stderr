@@ -1,0 +1,5 @@
+type error: 'await' can only stand in an async function
+  --> examples/errors/type_async_trait_call_in_plain_function.my:11:12
+   |
+11 |     return await r.read(4)
+   |            ^^^^^^^^^^^^^^^

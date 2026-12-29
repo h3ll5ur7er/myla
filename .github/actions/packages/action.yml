@@ -1,0 +1,39 @@
+# A job's Ubuntu packages (scripts/ci_packages.py has the groups), from a cache
+# of their .deb files: the runners' mirror took 8 seconds for them or 50
+# minutes (MYLA-2515). Without a cached set they are downloaded, a slow
+# download going on from another mirror, and kept for the next job. Then the
+# tools the job's tests need must be there, as the tests skip without them.
+name: Ubuntu packages
+description: Installs a group of scripts/ci_packages.py from cached .deb files and checks its tools
+inputs:
+  group:
+    description: A group of scripts/ci_packages.py
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: packages
+      shell: bash
+      env:
+        GROUP: ${{ inputs.group }}
+      run: python3 "$GITHUB_WORKSPACE/scripts/ci_packages.py" key "$GROUP" | tee -a "$GITHUB_OUTPUT"
+    - id: debs
+      uses: actions/cache/restore@v6
+      env:
+        # a cache that hangs is a miss, not a job of ten more minutes
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
+      with:
+        path: ${{ runner.temp }}/debs
+        key: ${{ steps.packages.outputs.key }}
+    - shell: bash
+      env:
+        GROUP: ${{ inputs.group }}
+      run: |
+        python3 "$GITHUB_WORKSPACE/scripts/ci_packages.py" install "$GROUP" "$RUNNER_TEMP/debs"
+        python3 "$GITHUB_WORKSPACE/scripts/ci_packages.py" check "$GROUP"
+    # at once, not when the job ends well: a run whose tests fail keeps them too
+    - if: steps.debs.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.temp }}/debs
+        key: ${{ steps.packages.outputs.key }}
