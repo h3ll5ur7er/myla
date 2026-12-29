@@ -1,6 +1,0 @@
-type error: 'S' can't become an 'any Source' yet: the method 'read' of 'Memory' isn't async, as the trait's is
-  --> examples/errors/type_object_plain_method_erased.my:17:52
-   |
-17 | fun erased<S: Source>(s: S) -> any Source { return s as any Source }
-   |                                                    ^
-help: write 'async fun read' in the impl

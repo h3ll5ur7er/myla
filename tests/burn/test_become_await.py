@@ -707,6 +707,67 @@ STRESS_OUT = """17 7 1830 5 400 10 10 26 true
 # how often each number of workers runs a stress program
 RUNS = int(os.environ.get("MYLA_STRESS_RUNS", "10"))
 
+# through objects with actors inside, whose methods the compiler awaits by a
+# function of its own (MYLA-2491)
+OBJECTS = """// MYLA-2491, MYLA-2493: `become await` on objects with actors and plain methods
+// inside: a chain through them keeps no frame, and the results come through
+import std.task as task
+trait Step {
+    async fun step(self, n: int, seen: [int]) -> (str, [int])
+    async fun quiet(self, n: int)
+}
+struct Last { s: str }
+impl Step for Last {
+    fun step(self, n: int, seen: [int]) -> (str, [int]) { return (self.s + f"{n}", seen) }
+    fun quiet(self, n: int) { print(f"quiet {self.s}") }
+}
+actor End { calls: int }
+impl Step for End {
+    fun step(var self, n: int, seen: [int]) -> (str, [int]) {
+        self.calls += 1
+        return (f"end {self.calls} ", seen)
+    }
+    fun quiet(self, n: int) { print(f"quiet end {self.calls}") }
+}
+// an actor that goes on to another by an object, both in turn
+actor Relay { next: [any Step], count: int, last: any Step }
+impl Relay { fun link(var self, s: any Step) { self.next = [s] } }
+impl Step for Relay {
+    async fun step(var self, n: int, seen: [int]) -> (str, [int]) {
+        self.count += 1
+        if n == 0 { become await self.last.step(self.count, seen) }
+        become await self.next[0].step(n - 1, [n, seen.len()])
+    }
+    async fun quiet(self, n: int) {
+        if n == 0 { become await self.last.quiet(self.count) }
+        become await self.next[0].quiet(n - 1)
+    }
+}
+struct Wrap { inner: any Step }
+impl Step for Wrap {
+    async fun step(self, n: int, seen: [int]) -> (str, [int]) { become await self.inner.step(n, seen) }
+    async fun quiet(self, n: int) { become await self.inner.quiet(n) }
+}
+async fun start(s: any Step, n: int) -> (str, [int]) { become await s.step(n, [0]) }
+async fun main() {
+    async let q = task.yield()
+    await q
+    for last in [Last { s: "last " } as any Step, End { calls: 0 }] {
+        let a = Relay { next: [], count: 0, last: last }
+        let b = Relay { next: [Wrap { inner: a }], count: 0, last: last }
+        await a.link(b)
+        for n in [0, 1, 2, LEVELS] {
+            let (s, xs) = await start(a, n)
+            print(f"{s} {xs.len()} {xs[0]}")
+        }
+        let o: any Step = b
+        await o.quiet(LEVELS)
+        async let child = start(o, 3)
+        print((await child).0)
+    }
+}
+"""
+
 
 # a process's peak counts what forked it, so a small one starts the program
 _PEAK = ("import os, subprocess, sys\n"
@@ -757,6 +818,21 @@ class BecomeAwait(unittest.TestCase):
                 self.assertNotIn("!!", out)
                 self.assertLess(megabytes, 60)
 
+    def test_through_actors_behind_objects(self) -> None:
+        def printed(levels: int) -> str:
+            return (f"last 1 1 0\nlast 1 2 1\nlast 4 2 1\nlast {levels // 2 + 5} 2 1\nquiet last \nlast {levels // 2 + 7}\n"
+                    "end 1  1 0\nend 2  2 1\nend 3  2 1\nend 4  2 1\nquiet end 4\nend 5 \n")
+        self.assertEqual(run_source_both_now(OBJECTS.replace("LEVELS", "20000")), (printed(20000), "", 0))
+        argv, exe = self.built(OBJECTS.replace("LEVELS", "2000000"))
+        if TEST_TARGET or not hasattr(os, "wait4"):
+            run = subprocess.run(argv, executable=exe, capture_output=True, text=True, timeout=600)
+            self.assertEqual(run.stdout + run.stderr, printed(2000000))
+            return
+        # (518 where each call by an object kept the function that awaits it)
+        out, megabytes = peak([exe or argv[0], *argv[1:]])
+        self.assertEqual(out, printed(2000000))
+        self.assertLess(megabytes, 40)
+
     def test_what_ends_before_the_call(self) -> None:
         self.assertEqual(run_source_both_now(ORDER), (ORDER_OUT, "", 0))
 
@@ -782,6 +858,7 @@ class BecomeAwait(unittest.TestCase):
             plain = re.sub(r"become await (feed|self\.down)\b", r"await \1", source).replace("become await", "return await")
             self.assertNotIn("become", re.sub("//.*", "", plain))
             self.assertEqual(cells_left(source), cells_left(plain))
+        self.assertEqual(cells_left(OBJECTS.replace("LEVELS", "500")), cells_left(OBJECTS.replace("LEVELS", "4")))
 
 
 if __name__ == "__main__":

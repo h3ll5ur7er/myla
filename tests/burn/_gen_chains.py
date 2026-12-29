@@ -4,7 +4,9 @@
 A case has a result type and functions `(n: int, loud: bool, …)` to it, all
 async: functions, methods of a struct, methods of a trait that one type meets
 with an `async fun` and another with a plain one (through a bound and on an
-object), methods of an actor (async, plain, changing its state), async lambdas
+object), those of a trait that the actor meets too, a struct with a plain
+method and a text (on an object, MYLA-2491), methods of an actor (async, plain,
+changing its state), async lambdas
 and function values, and the `var self` methods of a struct, which go on among
 themselves. A body builds some values, may wait (a turn, a sleep, a channel, an
 actor, a child, a time limit), may defer something, and ends in a call by
@@ -20,7 +22,7 @@ from __future__ import annotations
 
 import random
 
-DATA = ["int", "str", "str", "[str]", "S", "S", "Option<str>", "any T"]
+DATA = ["int", "str", "str", "[str]", "S", "S", "Option<str>", "any T", "any W"]
 RESULTS = ["str", "str", "int", "S", "Option<str>", "[str]"]
 
 
@@ -47,7 +49,7 @@ class Case:
         return f"{stem}{self.names}"
 
     def ty(self, t: str) -> str:
-        return {"any T": f"any T{self.k}", "A": f"A{self.k}"}.get(t, self.fn_type() if t == "fn" else t)
+        return {"any T": f"any T{self.k}", "any W": f"any W{self.k}", "A": f"A{self.k}"}.get(t, self.fn_type() if t == "fn" else t)
 
     def fn_type(self) -> str:
         return f"async ({', '.join(['int', 'bool'] + [self.ty(t) for t in self.fn_shape])}) -> {self.ret}"
@@ -74,6 +76,8 @@ class Case:
             return f"Some({self.value('str', ctx)})" if rng.random() < 0.7 else "none()"
         if t == "any T":
             return f"({rng.choice([self.value('S', ctx), self.value('str', ctx)])} as any T{self.k})"
+        if t == "any W":
+            return f"({self.value(rng.choice(['A', 'A', 'A', 'S', 'str']), ctx)} as any W{self.k})"
         if t == "A":
             return f"A{self.k} {{ name: {self.value('str', ctx)}, kept: {self.value('[str]', ctx)} }}"
         return self.function(ctx)
@@ -94,7 +98,7 @@ class Case:
 
     def said(self, x: str, t: str) -> str:
         return {"int": f'f"{{{x}}}"', "str": x, "[str]": f'(f"{{{x}.len()}}" + {x}.concat(["-"])[0])', "S": f'({x}.s + f"{{{x}.xs.len()}}")',
-                "Option<str>": f'{x}.unwrap_or("0")', "any T": f"{x}.tag{self.k}()", "A": '"A"', "fn": '"F"'}[t]
+                "Option<str>": f'{x}.unwrap_or("0")', "any T": f"{x}.tag{self.k}()", "any W": '"W"', "A": '"A"', "fn": '"F"'}[t]
 
     def result(self, n: str, ctx: list) -> str:
         s = " + ".join([f'f"{{{n}}}"'] + [self.said(x, t) for x, t in self.rng.sample(ctx, min(len(ctx), 3))])
@@ -193,7 +197,7 @@ class Case:
 
     def call(self, n: str, loud: str, ctx: list) -> str:
         rng = self.rng
-        how = rng.choice(["named", "named", "method", "object", "bound", "actor", "actor", "plain", "value", "value"])
+        how = rng.choice(["named", "named", "method", "object", "service", "service", "bound", "actor", "actor", "plain", "value", "value"])
         if how == "value":
             fs = [x for x, t in ctx if t == "fn"]
             if fs:
@@ -204,6 +208,8 @@ class Case:
         if how == "object":
             x, s = rng.choice(self.trait)
             return f"{self.value('any T', ctx)}.{x}({self.args(n, loud, s, ctx)})"
+        if how == "service":
+            return f"{self.value('any W', ctx)}.w{self.k}({self.args(n, loud, self.trait[1][1], ctx)})"
         if how == "bound":
             x, s = self.trait[0]
             return f"by{self.k}({self.value(rng.choice(['S', 'str']), ctx)}, {self.args(n, loud, s, ctx)})"
@@ -251,6 +257,11 @@ class Case:
         ctx = [(f"p{i}", t) for i, t in enumerate(self.trait[0][1])]
         out += [f"impl U{k} for str {{", f"    fun u{k}(self, {sig(self.trait[0][1])}) -> {self.ret} {{", f"        if loud {{ print(\"plain {k}\") }}",
                 f"        return {self.result('n', ctx + [('self', 'str')])}", "    }", "}"]
+        # an actor's, a plain and an async method behind one object
+        sw = self.trait[1][1]
+        out += [f"trait W{k} {{ async fun w{k}(self, {sig(sw)}) -> {self.ret} }}", f"impl W{k} for A{k} {{", *ind(self.fun(f"w{k}", sw, rng.choice(["self", "var self"]), "A")), "}",
+                f"impl W{k} for str {{", *ind(self.fun(f"w{k}", sw, "self", "str")), "}",
+                f"impl W{k} for S {{", f"    fun w{k}(self, {sig(sw)}) -> {self.ret} {{ return {self.result('n', [(f'p{i}', t) for i, t in enumerate(sw)] + [('self', 'S')])} }}", "}"]
         names = ", ".join(["n", "loud"] + [x for x, _ in ctx])
         out.append(f"async fun by{k}<X: U{k}>(x: X, {sig(self.trait[0][1])}) -> {self.ret} {{\n    let y = x\n    defer {{ if loud {{ print(\"by\") }} }}\n    become await y.u{k}({names})\n}}")
         out.append("impl S {")

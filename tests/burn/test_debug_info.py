@@ -100,6 +100,40 @@ class TestLineTables(unittest.TestCase):
         session = gdb(self.build("-g"), "break prog.my:3", "run", "info args", "info locals")
         self.assertIn("a = 2\nb = 3\nc = 5\n", session)
 
+    @unittest.skipUnless(shutil.which("gdb"), "gdb is not installed")
+    def test_gdb_names_what_awaits_a_plain_method_behind_an_object(self):
+        # MYLA-2491: the function the compiler writes has the method's name and
+        # place, its arguments the method's
+        path = os.path.join(self.dir, "behind.my")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(BEHIND_AN_OBJECT)
+        self.assertEqual(myla(["build", "-g", path, "-o", path[:-3]]), 0)
+        session = gdb(path[:-3], "break behind.my:8", "run", "bt", "up", "info args")
+        self.assertRegex(session, r"#0 +myla_Memory\.load \(self=.*, n=4\) at .*behind\.my:8")
+        self.assertRegex(session, r"#1 .* in myla_Memory\.load\$awaited \(self=.*, n=4\) at .*behind\.my:7")
+        self.assertIn("self = Memory\nn = 4\n", session)
+
+
+# An actor's plain method behind an object with async methods.
+BEHIND_AN_OBJECT = """\
+import std.task as task
+trait Store {
+    async fun load(self, n: int) -> int
+}
+actor Memory { n: int }
+impl Store for Memory {
+    fun load(self, n: int) -> int {
+        return self.n + n
+    }
+}
+async fun main() {
+    async let first = task.yield()
+    await first
+    let store: any Store = Memory { n: 3 }
+    print(await store.load(4))
+}
+"""
+
 
 # The same program with `add` in an imported module and a lambda, for the
 # self-hosted compiler's line tables (MYLA-71).

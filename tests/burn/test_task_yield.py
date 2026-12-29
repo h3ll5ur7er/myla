@@ -10,7 +10,8 @@ natively on any number of workers. Like any async function it must be awaited.
 And which awaited calls give the others a turn: an actor's method does, a
 plain method awaited for its trait's sake (D942) and a function value in a
 field don't (MYLA-2488), nor does an actor's plain method that the actor itself
-awaits (MYLA-2489)."""
+awaits (MYLA-2489). Behind an object it is the same: the value inside says
+(MYLA-2491)."""
 import os
 import subprocess
 import tempfile
@@ -146,6 +147,117 @@ async fun main() {
 }
 """
 
+_BEHIND_AN_OBJECT = """import std.task as task
+trait Step {
+    async fun step(self, n: int) -> int
+    async fun change(var self, n: int) -> int
+}
+struct Plain { n: int }
+impl Step for Plain {
+    fun step(self, n: int) -> int { return self.n + n }
+    fun change(var self, n: int) -> int {
+        self.n += n
+        return self.n
+    }
+}
+struct Never { n: int }
+impl Step for Never {
+    async fun step(self, n: int) -> int { return self.n + n }
+    async fun change(var self, n: int) -> int {
+        self.n += n
+        return self.n
+    }
+}
+struct Waits { n: int }
+impl Step for Waits {
+    async fun step(self, n: int) -> int {
+        await task.yield()
+        return self.n + n
+    }
+    async fun change(var self, n: int) -> int {
+        await task.yield()
+        self.n += n
+        return self.n
+    }
+}
+actor Counter { n: int }
+impl Step for Counter {
+    fun step(self, n: int) -> int { return self.n + n }
+    fun change(var self, n: int) -> int {
+        self.n += n
+        return self.n
+    }
+}
+actor Slow { n: int }
+impl Step for Slow {
+    async fun step(self, n: int) -> int { return self.n + n }
+    async fun change(var self, n: int) -> int {
+        self.n += n
+        return self.n
+    }
+}
+struct Held { inner: any Step }
+impl Step for Held {
+    async fun step(self, n: int) -> int { return await self.inner.step(n) }
+    async fun change(var self, n: int) -> int { return await self.inner.change(n) }
+}
+async fun other(k: int) -> int {
+    print(f"  other {k}")
+    return 0
+}
+async fun steps(name: str, s0: any Step) {
+    print(name)
+    var s = s0
+    async let o = other(1)
+    print(f"  {await s.step(1)}")
+    print(f"  {await s.step(await s.step(2))}")
+    let a = await o
+    async let p = other(2)
+    print(f"  {await s.change(1)}")
+    print(f"  {await s.change(2)}")
+    let b = await p
+}
+async fun bound<S: Step>(name: str, s: S) {
+    print(name)
+    async let o = other(3)
+    print(f"  {await s.step(1)}")
+    print("  end")
+    let a = await o
+}
+// an actor that holds an object with itself inside, or a plain value
+actor Hub { inner: [any Step], n: int }
+impl Step for Hub {
+    fun step(self, n: int) -> int { return self.n + n }
+    async fun change(var self, n: int) -> int {
+        self.n += n
+        async let o = other(4)
+        let a = await self.inner[0].step(1)
+        print(f"  {a}")
+        return self.n + await o
+    }
+}
+impl Hub { fun hold(var self, s: any Step) { self.inner = [s] } }
+async fun main() {
+    await steps("plain", Plain { n: 1 })
+    await steps("never waits", Never { n: 1 })
+    await steps("waits", Waits { n: 1 })
+    await steps("an actor", Counter { n: 1 })
+    await steps("an actor's async one", Slow { n: 1 })
+    await steps("a struct with an actor", Held { inner: Counter { n: 1 } })
+    await steps("a struct with a struct", Held { inner: Plain { n: 1 } })
+    await bound("an object by a bound", Plain { n: 1 } as any Step)
+    await bound("an actor's by a bound", Counter { n: 1 } as any Step)
+    let h = Hub { inner: [], n: 1 }
+    print("itself")
+    await h.hold(h)
+    var me: any Step = h
+    print(f"  {await me.change(1)}")
+    print("a value it holds")
+    await h.hold(Plain { n: 8 })
+    print(f"  {await me.change(1)}")
+}
+"""
+
 _UNAWAITED = """import std.task as task
 
 #main
@@ -210,6 +322,18 @@ class TaskYield(unittest.TestCase):
             'actor\n  other\n  4\n  end\n0\n'
             'a function value in a field\n  2\n  end\n  other\n0\n')
         for name, got in self.both(self.write("who.my", _WHO_GIVES_A_TURN), ["1"]):
+            with self.subTest(runner=name):
+                self.assertEqual(got, (want, "", 0))
+
+    def test_which_methods_of_objects_give_a_turn(self):
+        def steps(name: str, turn: bool) -> str:
+            other = [f"  other {k}\n" for k in (1, 2)]
+            return name + "\n" + "".join(o + "  2\n  4\n" if turn else "  2\n  4\n" + o for o in other)
+        want = (steps("plain", False) + steps("never waits", False) + steps("waits", True) + steps("an actor", True)
+                + steps("an actor's async one", False) + steps("a struct with an actor", True) + steps("a struct with a struct", False)
+                + "an object by a bound\n  2\n  end\n  other 3\nan actor's by a bound\n  other 3\n  2\n  end\n"
+                "itself\n  other 4\n  3\n  2\na value it holds\n  9\n  other 4\n  3\n")
+        for name, got in self.both(self.write("behind.my", _BEHIND_AN_OBJECT), ["1"]):
             with self.subTest(runner=name):
                 self.assertEqual(got, (want, "", 0))
 

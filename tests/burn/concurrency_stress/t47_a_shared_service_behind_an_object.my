@@ -1,0 +1,200 @@
+// 47. A shared service behind an object (MYLA-2449): many tasks hold copies
+// of one `any Store`, in structs, lists and other actors' state, and all reach
+// the one actor inside. What goes in or comes out is a copy, whether the
+// actor's method is a plain one or waits; a plain method of a struct behind the
+// same object type changes the holder's own value.
+import std.task as task
+
+trait Store {
+    async fun load(self, key: str) -> [str]
+    async fun save(self, key: str, rows: [str])
+    async fun add(self, key: str, row: str) -> int
+}
+
+// plain methods, `var self` where the trait has `self`
+actor Memory { rows: [str: [str]], saves: int }
+
+impl Store for Memory {
+    // the state's own list: the caller gets a copy
+    fun load(self, key: str) -> [str] { return self.rows.get(key).unwrap_or([]) }
+
+    fun save(var self, key: str, rows: [str]) {
+        self.saves += 1
+        self.rows[key] = rows
+    }
+
+    fun add(var self, key: str, row: str) -> int {
+        var rows = self.load(key)
+        rows.push(row)
+        self.save(key, rows)
+        return rows.len()
+    }
+}
+
+impl Memory {
+    fun text(self) -> str {
+        var n = 0
+        for (key, rows) in self.rows.items() { n += rows.len() }
+        return f"{self.rows.len()} keys, {n} rows, {self.saves} saves"
+    }
+}
+
+// methods that wait, over an object in the state, which goes on to its calls
+actor Cached { store: any Store, last: [str], key: str }
+
+impl Store for Cached {
+    async fun load(self, key: str) -> [str] {
+        if self.key == key { return self.last }
+        return await self.store.load(key)
+    }
+
+    async fun save(var self, key: str, rows: [str]) {
+        self.last = rows
+        self.key = key
+        await self.store.save(self.key, self.last)
+    }
+
+    async fun add(self, key: str, row: str) -> int { return await self.store.add(key, row) }
+}
+
+// a struct with an object inside, and one with nothing shared
+struct Named { store: any Store, name: str }
+
+impl Store for Named {
+    async fun load(self, key: str) -> [str] { return await self.store.load(self.name + key) }
+
+    async fun save(self, key: str, rows: [str]) { await self.store.save(self.name + key, rows) }
+
+    async fun add(self, key: str, row: str) -> int { return await self.store.add(self.name + key, row) }
+}
+
+struct Fixed { rows: [str] }
+
+impl Store for Fixed {
+    fun load(self, key: str) -> [str] { return self.rows }
+
+    fun save(self, key: str, rows: [str]) { }
+
+    fun add(self, key: str, row: str) -> int { return self.rows.len() }
+}
+
+// a method that changes the value: a holder's own, or an actor's
+trait Sink {
+    async fun put(var self, rows: [str]) -> [str]
+}
+
+struct Lines { all: [str] }
+
+impl Sink for Lines {
+    fun put(var self, rows: [str]) -> [str] {
+        self.all.extend(rows)
+        if self.all.len() > 30 { self.all = self.all[20:] }
+        return self.all
+    }
+}
+
+impl Sink for str {
+    fun put(var self, rows: [str]) -> [str] {
+        self = rows.join("-")[:20]
+        return [self]
+    }
+}
+
+actor Total { n: int, last: [str] }
+
+impl Sink for Total {
+    fun put(var self, rows: [str]) -> [str] {
+        self.n += rows.len()
+        self.last = rows
+        return self.last
+    }
+}
+
+impl Total { fun count(self) -> int { return self.n } }
+
+// objects in an actor's state, called while its other calls read them
+actor Hub { store: any Store, sinks: [any Sink], seen: [str] }
+
+impl Hub {
+    #allow(reentrancy)
+    async fun step(var self, row: str) -> int {
+        let n = await self.store.add("hub", row)
+        for i in 0..self.sinks.len() {
+            let xs = await self.sinks[i].put(self.seen)
+            if xs.len() > 0 { self.seen = xs[:3] }
+        }
+        return if n > 0 { 1 } else { 0 }
+    }
+
+    fun look(self) -> [any Sink] { return self.sinks }
+}
+
+// two screens with these have one store
+struct Deps { store: any Store, sink: any Sink }
+
+struct Screen { deps: Deps, key: str }
+
+impl Screen {
+    // Saves lists under a key of its own, reads each back and changes its copy.
+    async fun work(var self, n: int) -> int {
+        var right = 0
+        var rows: [str] = []
+        for i in 0..n {
+            rows.push(f"{self.key}-{i}")
+            await self.deps.store.save(self.key, rows)
+            async let child = self.deps.store.load(self.key)
+            var back = await self.deps.store.load(self.key)
+            back.push("mine")
+            let same = await child
+            let k = await self.deps.store.add("all", self.key)
+            let put = await self.deps.sink.put(["p", rows[i]])
+            if back.len() == rows.len() + 1 && back[i] == rows[i] && same == rows && put[^1] == rows[i] { right += 1 }
+        }
+        return right
+    }
+}
+
+async fun run(name: str, store: any Store, tasks: int, n: int) {
+    var jobs: [async () -> int] = []
+    for i in 0..tasks {
+        let sink: any Sink = if i % 2 == 0 { Lines { all: [] } } else { Total { n: 0, last: [] } }
+        jobs.push(async () => {
+            var s = Screen { deps: Deps { store: store, sink: sink }, key: f"k{i}" }
+            return await s.work(n)
+        })
+    }
+    var right = 0
+    for k in await task.all(jobs) { right += k }
+    print(f"{name}: {right} right, {(await store.load("all")).len()} in all")
+}
+
+async fun feed(h: Hub, n: int) -> int {
+    var sum = 0
+    for i in 0..n {
+        sum += await h.step(f"{i}")
+        // a copy of the state's objects: its struct changes alone
+        var mine = await h.look()
+        for j in 0..mine.len() - 1 { let xs = await mine[j].put(["q"]) }
+    }
+    return sum
+}
+
+async fun main() {
+    let m = Memory { rows: [:], saves: 0 }
+    await run("an actor", m, 8, 40)
+    print(await m.text())
+    await run("a struct with an actor", Named { store: Memory { rows: [:], saves: 0 }, name: "n." }, 8, 40)
+    await run("two of them", Named { store: Named { store: Memory { rows: [:], saves: 0 }, name: "a" }, name: "b" }, 8, 20)
+    let c: any Store = Cached { store: Memory { rows: [:], saves: 0 }, last: [], key: "" }
+    await run("an actor over an actor", c, 1, 100)
+    let f: any Store = Fixed { rows: ["a", "b"] }
+    print(f"{(await f.load("x")).len()} {await f.add("x", "y")}")
+    let total = Total { n: 0, last: [] }
+    let hub = Hub { store: c, sinks: [Lines { all: ["l"] }, "s", total], seen: ["0"] }
+    var feeds: [async () -> int] = []
+    for i in 0..8 { feeds.push(async () => await feed(hub, 40)) }
+    var sum = 0
+    for k in await task.all(feeds) { sum += k }
+    let rows = await c.load("hub")
+    print(f"hub: {sum} steps, {rows.len()} rows, {await total.count() >= 320}")
+}

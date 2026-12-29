@@ -17,6 +17,7 @@ from .checker import OpImpl, find_op_impl, op_part, arith_trait
 from .checker import Fills, fd_expr, is_printable
 from .checker import Checker, Type, Subst, subst_type, subst_get, unify_param, type_name, without_apart, checker_on, builtin_method, add_overflows, sub_overflows, mul_overflows, int_min, int_neg_overflows, shift_out_of_range, is_slice_expr, from_end_of, slice_parts, is_hole_part
 from .anf import Norm, new_norm, stmt_suspends, body_suspends
+from .objects import trait_of
 from .util import cp_utf8, format_specs, written_type_name
 from std.fmt import fmt_int, fmt_float, fmt_text, spec_misfit
 from std.slice import range_of, str_whole, take_str
@@ -361,6 +362,9 @@ pub struct Interp {
     // the call an `await` makes entered an async function or method that ran
     // at once: no turn for the others after it, as native code (MYLA-228)
     entered_async: bool,
+    // whether the last method called on an object was an actor's: only the
+    // value inside says so (MYLA-2491)
+    into_actor: bool,
     // D97: a task has failed, so the program ends: every other task stops at
     // its next suspension point, the first task with this failure
     failing: bool,
@@ -776,7 +780,7 @@ pub fun new_interp(c: Checker, argv: [str]) -> Interp {
         norm: new_norm(2000000000),
         bodies: [:], suspending: [:],
         defer: false, deferred: None, deferred_back: None,
-        parked: false, yielding: false, entered_async: false,
+        parked: false, yielding: false, entered_async: false, into_actor: false,
         failing: false, fail_err: None, fail_code: 0,
         on_failure: (r: RtError) => false, fail_reported: false,
         depth: 0,
@@ -3232,6 +3236,7 @@ impl Interp {
         self.deferred_back = None
         self.defer = true
         self.entered_async = false
+        self.into_actor = false
         let by_value = calls_a_value(op, self.scopes)
         let v = self.eval(op)
         self.defer = false
@@ -3325,9 +3330,10 @@ impl Interp {
         self.entered_async = false
     }
 
-    // Whether the awaited `op` calls something with a `.` that is no call into
-    // an actor: a method of another type, a type's function, a field's value,
-    // or a method of the actor's own (`self.m()`), which it is in already.
+    // Whether the awaited `op`, just called, is a call with a `.` but none
+    // into an actor: a method of another type, a type's function, a field's
+    // value, or a method of the actor's own (`self.m()`), which it is in
+    // already. Of an object the value inside counts (`into_actor`).
     #test(interp_on("[int]"), expr_of("f(1)"))[false]
     #test(interp_on("[int]"), expr_of("a.m()"))[true]
     fun off_actors(self, op: Expr) -> bool {
@@ -3338,6 +3344,7 @@ impl Interp {
                         if self.actor_types.len() == 0 || self.static_calls.contains(op.id) { return true }
                         match t.kind { ExprKind.Name(n) => { if n == "self" { return true } }, _ => {} }
                         let key = self.type_key(t)
+                        if key == "" { return !self.into_actor }
                         return !self.is_actor_type(key) || self.func_idx(format("{}.{}", key, m)) < 0
                     },
                     _ => {},
@@ -4544,7 +4551,7 @@ impl Interp {
             }
             if self.stop() { return Value.VUnit }
             if is_vobject(rv) {
-                let var_self = self.method_is_var_self(self.object_method(rv, method))
+                let var_self = self.changes_object(recv, rv, method)
                 if !var_self || place.root == "" { return self.call_on_object(e, rv, method, args) }
                 rv = Value.VUnit   // (the place holds the only one: changed in it, MYLA-74)
                 return self.change_object(e, place, method, args)
@@ -4690,6 +4697,36 @@ impl Interp {
         }
     }
 
+    // Whether the method `method` changes the object `o`, `recv`'s value. An
+    // actor's `var self` changes the actor, not its handle: it goes back into
+    // the object only where the trait has `var self`, too (D943).
+    fun changes_object(self, recv: Expr, o: Value, method: str) -> bool {
+        if !self.method_is_var_self(self.object_method(o, method)) { return false }
+        if !self.holds_actor(o) { return true }
+        match self.resolved_of(recv.id) {
+            Some(t) => {
+                match self.env_type(t) {
+                    Type.TAny(traits) => {
+                        for tr in traits {
+                            if let Some((tps, ms)) = self.checker.declared_trait(trait_of(tr).0) {
+                                for m in ms { if m.name == method { return m.receiver == Some("var self") } }
+                            }
+                        }
+                    },
+                    _ => {},
+                }
+            },
+            None => {},
+        }
+        return false
+    }
+
+    // Whether the object `o` has an actor inside.
+    #test(interp_on("[int]"), Value.VObject(Type.TStr, Value.VStr("")))[false]
+    fun holds_actor(self, o: Value) -> bool {
+        return match o { Value.VObject(t, v) => self.is_actor_type(type_key_of(t)), _ => false }
+    }
+
     // The call `e`, a `self` method of the object `o`: the method of the
     // type inside, a generic impl's type parameters bound by it. By the
     // type, not by the call (`env_of`'s `id`), as a call site may see
@@ -4701,7 +4738,9 @@ impl Interp {
         let argv = self.eval_args(args)
         if self.stop() { return Value.VUnit }
         self.bind_next(fi, -1, Some(t))
-        return self.call_method(fi, v, argv).0
+        let r = self.call_method(fi, v, argv).0
+        self.into_actor = self.holds_actor(o)
+        return r
     }
 
     // The call `e`, a `var self` method of the object at `place`: the value
@@ -4721,6 +4760,7 @@ impl Interp {
         self.update_place(at, PlaceOp.OSet(Value.VUnit))
         self.bind_next(fi, -1, Some(t))
         let (r, now) = self.call_with_receiver(fi, argv)
+        self.into_actor = self.is_actor_type(type_key_of(t))
         self.write_place(at, Value.VObject(t, now))
         // (as in `eval_method_call`)
         match self.deferred { Some(d) => { self.deferred_back = Some(WriteBack { place: at, inside: Some(t) }) }, None => {} }

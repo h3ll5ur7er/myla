@@ -457,7 +457,7 @@ fun main() {
 
 - A copy is cheap: the content is copied only when one of the copies is changed.
 - A `var self` method needs a `var` place, as on any value.
-- To share one store, keep it in one place and pass it on from there, or make it an actor: every copy of an actor's handle reaches the same actor. An actor can't become an object yet, so pass it by a bound ([[#actors-with-traits]]) or by its own type.
+- To share one store, keep it in one place and pass it on from there, or make it an actor ([[#one-object-for-all]]).
 - A task that gets an object gets a copy as well.
 
 ### Objects that wait
@@ -475,7 +475,7 @@ struct Memory { words: [str] }
 struct Slow { ms: int, reads: int }
 
 impl Source for Memory {
-    async fun read(var self) -> str { return self.words.pop() }
+    fun read(var self) -> str { return self.words.pop() }          // nothing to wait for
 }
 
 impl Source for Slow {
@@ -506,12 +506,43 @@ async fun main() {
 - The method runs in the task that calls it. A time limit, a cancel or a group reaches it as it reaches any async function.
 - The object is still a value: a copy made before the call, like `before`, or one that a child task got, doesn't see what the method changes.
 - In an actor's state the method works on a copy, which is written back when it ends, as for every `await` on a part of an actor: [[Language/Concurrency#actors]].
-- The type's method has to be async as the trait's is. A type that implements it with a plain `fun` can be used with a bound, but can't become an object yet, and neither can an actor:
+- The type's method may be a plain `fun`, as with a bound. The call on the object is awaited all the same, but it never waits: no other task runs in between.
 
-```text
-type error: 'Memory' can't become an 'any Source' yet: the method 'read' of 'Memory' isn't async, as the trait's is
-help: write 'async fun read' in the impl
+### One object for all
+
+An actor ([[Language/Concurrency#actors]]) with a trait becomes an object, too. A copy of such an object is a copy of the actor's handle, so everybody who has one reaches the same actor. That is how several parts of a program share a service without knowing its type:
+
+```myla
+trait Store {
+    async fun save(self, note: str)
+    async fun count(self) -> int
+}
+
+actor Memory { notes: [str] }
+
+impl Store for Memory {
+    fun save(var self, note: str) { self.notes.push(note) }
+    fun count(self) -> int { return self.notes.len() }
+}
+
+struct Screen { store: any Store }
+
+async fun main() {
+    let store: any Store = Memory { notes: [] }
+    let editor = Screen { store: store }
+    let archive = Screen { store: store }
+    await editor.store.save("buy milk")
+    print(await editor.store.count())
+    print(await archive.store.count())
+}
+// output:
+// 1
+// 1
 ```
+
+- All methods of the trait are async, as every call into an actor is awaited: [[#actors-with-traits]].
+- The trait's `save` has `self`, although the actor's has `var self`: the call changes the actor, not the object. So `editor` can be a `let`.
+- What goes into the actor and what comes out are copies, as in every call of an actor.
 
 ### Several traits
 

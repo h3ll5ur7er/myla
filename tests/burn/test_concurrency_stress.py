@@ -185,6 +185,10 @@ EXPECTED = {
     # 46. async methods of objects, in an actor's state and the clients' own
     # (MYLA-2490)
     "t46_async_methods_of_objects": ("480\n", 0),
+    # 47. an actor behind an object is a shared service (MYLA-2449, MYLA-2491),
+    # and a struct's plain methods behind one change the holder's value
+    "t47_a_shared_service_behind_an_object": (
+        'an actor: 320 right, 320 in all\n9 keys, 640 rows, 640 saves\na struct with an actor: 320 right, 320 in all\ntwo of them: 160 right, 160 in all\nan actor over an actor: 100 right, 100 in all\n2 2\nhub: 320 steps, 320 rows, true\n', 0),
 }
 
 # program -> what it writes to standard error (the others write nothing
