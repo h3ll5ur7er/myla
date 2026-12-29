@@ -3066,12 +3066,15 @@ pub struct Checker {
     task_own: int32,                // and the variable whose method the child task is (`async let r = p.bump()`), by its node, -1 for none: the child may change its copy
     in_guard: bool,                 // checking a match guard, outside its lambdas
     neg_lit: int32,                 // the integer literal under a unary minus, or -1 (MYLA-175)
-    // the first `async let`, which the compiler doesn't build yet (D91,
-    // MYLA-138; `task_line` 0: none)
+    // the first `async let` or `become await` (`task_line` 0: none), which
+    // makes a native build's async functions ones with frames (D91)
     task_line: int32,
     task_col: int32,
     task_sp: SrcSpan,
     task_node: int32,
+    // whether there is a `become await` (D946): a frame then knows where its
+    // caller keeps it
+    passes_frames: bool,
     // each builtin's code (`builtins.builtin_codes`, D346): built here once,
     // shared by the interpreter and the code generator
     bcodes: [str: int32],
@@ -3096,7 +3099,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], trait_handovers: [], become_values: [], fn_links: [], call_fn: Type.TBool,
         actors: [:], conc_line: 0, conc_col: 0, conc_sp: no_span(), conc_node: -1, in_async: false, self_assignable: false, actor_self: "", builtin_as_method: false, cur_key: "",
         lams: [], awaited: [:], call_key: "", call_trait: "", call_async: false, awaitable: [:], plain_awaits: [:], suspended: -1, task_init: false, task_base: 0, task_own: -1, in_guard: false, neg_lit: -1,
-        task_line: 0, task_col: 0, task_sp: no_span(), task_node: -1, bcodes: builtin_codes(), fill_decls: [:], renames: [:], mutating_calls: [:],
+        task_line: 0, task_col: 0, task_sp: no_span(), task_node: -1, passes_frames: false, bcodes: builtin_codes(), fill_decls: [:], renames: [:], mutating_calls: [:],
     }
 }
 
@@ -8875,7 +8878,7 @@ impl Checker {
     // of a `var self` method may not.
     #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"))[Err(CheckErr { line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, msg: "'become' needs a call", decl: -1, notes: [] })]
     fun check_become(var self, ve: Expr) -> Result<int32, CheckErr> {
-        if self.in_async { return Err(terr_at(ve.line, ve.col, ve.sp, "'become' can't stand in an async function")) }
+        if self.in_async { return self.check_become_await(ve) }
         let in_lambda = self.lambda_depth > 0
         if in_lambda && !self.lams[^1].known {
             return Err(terr_at(ve.line, ve.col, ve.sp, "'become' in a lambda needs the lambda's result type: pass the lambda where a function type is expected, or annotate the variable (e.g. 'let f: (int) -> int = …')"))
@@ -8901,9 +8904,7 @@ impl Checker {
         if kind == "" { return Err(terr_at(ve.line, ve.col, ve.sp, "'become' needs a call of a function, a method or a function value")) }
         if opt_has_error(t) || opt_has_error(self.cur_ret) { return Err(poisoned()) }
         if !opt_type_eq(t, self.cur_ret) {
-            var notes: [Note] = []
-            if !in_lambda { match self.ret_at { Some(te) => { notes = [note_at("the return type is declared here", te.line, te.col, te.sp)] }, None => {} } }
-            return Err(with_notes(terr_at(ve.line, ve.col, ve.sp, format("'become' needs a call returning {}, found {}", quoted_or_nothing(self.cur_ret), quoted_or_nothing(t))), notes))
+            return Err(self.become_result(ve, t))
         }
         if kind == "value" {
             // it goes to the value's second entry, which takes any number of words
@@ -8957,6 +8958,74 @@ impl Checker {
         // (a lambda passes on any number, `Lower.needs_second`)
         if !in_lambda { self.become_words.push(BecomeWords { func: self.fun_name, target: target, mutates: self.call_mutates, args: ats, defaults: defaults, line: ve.line, col: ve.col, sp: ve.sp, decl: self.cur_decl }) }
         return Ok(0)
+    }
+
+    // `become` at `ve` of a call returning `t`, which isn't what the function
+    // returns.
+    fun become_result(self, ve: Expr, t: Option<Type>) -> CheckErr {
+        var notes: [Note] = []
+        if self.lambda_depth == 0 { match self.ret_at { Some(te) => { notes = [note_at("the return type is declared here", te.line, te.col, te.sp)] }, None => {} } }
+        return with_notes(terr_at(ve.line, ve.col, ve.sp, format("'become' needs a call returning {}, found {}", quoted_or_nothing(self.cur_ret), quoted_or_nothing(t))), notes)
+    }
+
+    // `become await f(x)` (`ve`: `await f(x)`, D946) in an async function: any
+    // awaited call, with any arguments, as its frame has copies of them. Only
+    // a method that changes its receiver gives that back to its caller: a
+    // struct's `var self` method may go on with another one on `self`, and
+    // nothing else may call one.
+    #test(checker_on("enum E { A, B(int) }"), expr_of("a.b[0]"))[Err(CheckErr { line: 1, col: 4, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 7 }, msg: "'become' needs a call", decl: -1, notes: [] })]
+    fun check_become_await(var self, ve: Expr) -> Result<int32, CheckErr> {
+        let help = (s: str) => [Note { label: "help", msg: s, line: 0, col: 0, sp: no_span() }]
+        var op = ve
+        match ve.kind {
+            ExprKind.Await(x) => { op = x },
+            ExprKind.Call(c, _, _) => {
+                // (an async call says that it needs an `await`)
+                self.infer_node(ve, self.cur_ret)?
+                return Err(with_notes(terr_at(ve.line, ve.col, ve.sp, "'become' in an async function needs an 'await'"), help("write 'return': a function that isn't async can't call back into this one, so nothing piles up")))
+            },
+            ExprKind.Try(x) => { return Err(terr_at(ve.line, ve.col, ve.sp, "'become' needs a call, not a '?'")) },
+            _ => { return Err(terr_at(ve.line, ve.col, ve.sp, "'become' needs a call")) },
+        }
+        var recv: Option<Expr> = None
+        match op.kind {
+            ExprKind.Call(Expr { id: _, line: _, col: _, sp: _, kind: ExprKind.GetField(r, _) }, _, _) => { recv = Some(r) },
+            ExprKind.Call(_, _, _) => {},
+            _ => { return Err(with_notes(terr_at(op.line, op.col, op.sp, "'become await' needs a call"), help("write 'return await'"))) },
+        }
+        self.call_kind_id = -1
+        let t = self.infer_node(ve, self.cur_ret)?
+        if opt_has_error(t) || opt_has_error(self.cur_ret) { return Err(poisoned()) }
+        // (in a lambda whose result isn't known: what it is found from, as by
+        // a `return`)
+        if self.lambda_infer_active && !self.has_cur_ret { self.lambda_infer.push(MatchVal { ty: match t { Some(r) => r, None => Type.TTuple([]) }, node: Some(ve) }) }
+        else if !opt_type_eq(t, self.cur_ret) { return Err(self.become_result(ve, t)) }
+        let changes = self.call_kind_id == op.id && self.call_kind == "method" && self.call_mutates && !self.is_actor(self.call_key)
+        var on_self = false
+        if changes {
+            if let Some(r) = recv {
+                on_self = match r.kind { ExprKind.Name(n) => n == "self", _ => false }
+                if !on_self { return Err(with_notes(terr_at(r.line, r.col, r.sp, "'become await' can call a method that changes its receiver only on 'self'"), help("write 'return await'"))) }
+            }
+        }
+        if self.lambda_depth == 0 && !on_self && !self.is_actor(self.cur_key) {
+            let gives_back = match self.functions[self.func_idx(self.fun_name)].decl.receiver { Some(r) => r == "var self", None => false }
+            if gives_back { return Err(with_notes(terr_at(ve.line, ve.col, ve.sp, "in a 'var self' method 'become await' can only call another 'var self' method of 'self'"), help("the caller gets the changed 'self' back when the method ends: write 'return await'"))) }
+        }
+        // the frames hand themselves over, so the program has frames
+        self.passes_frames = true
+        self.met_task(ve.line, ve.col, ve.sp)
+        return Ok(0)
+    }
+
+    // The program has an `async let` or a `become await`, here first: its
+    // async functions run on frames of their own.
+    fun met_task(var self, line: int32, col: int32, sp: SrcSpan) {
+        if self.task_line != 0 { return }
+        self.task_line = line
+        self.task_col = col
+        self.task_sp = sp
+        self.task_node = self.cur_decl
     }
 
     // A `become` passes a value of the type `t` to the parameter `index` of
@@ -9414,12 +9483,7 @@ impl Checker {
         if !self.in_async { return Err(terr_at(s.line, s.col, s.sp, "'async let' can only stand in an async function")) }
         // its scope would wait for the child: a suspension (D135)
         if self.defer_at >= 0 { return Err(terr_at(s.line, s.col, s.sp, "a deferred block can't start a task: it runs as its block ends, without suspending")) }
-        if self.task_line == 0 {
-            self.task_line = s.line
-            self.task_col = s.col
-            self.task_sp = s.sp
-            self.task_node = self.cur_decl
-        }
+        self.met_task(s.line, s.col, s.sp)
         var declared: Option<Type> = None
         match ty { Some(te) => { declared = Some(self.resolve_annotation(te)?) }, None => {} }
         var t: Option<Type> = None
