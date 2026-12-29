@@ -14,12 +14,13 @@ from .ast import Expr, ExprKind, Stmt, StmtKind, Block, Decl, DeclKind, FunData,
 from .tokens import Note, no_span
 from std.fs import current_dir
 from .loader import Span
-from .checker import CheckErr, Checker, Type, is_builtin_value, FuncSig, StructInfo, EnumInfo, FieldT, VariantT, Subst, subst_type, subst_get, opt_subst_type, CV, type_name, checker_on, ImplArgs, impl_trait_args, builtin_method
+from .checker import CheckErr, Checker, FnLink, Type, is_builtin_value, FuncSig, StructInfo, EnumInfo, FieldT, VariantT, Subst, subst_type, subst_get, opt_subst_type, CV, type_name, checker_on, ImplArgs, impl_trait_args, builtin_method
 from .checker import tracks_caller
 from .builtins import code_of, is_mutating_method, B_PRINT
 from .checker import OpImpl, find_op_impl, arith_trait
 from .checker import concrete_op_args, is_op_trait
 from .objects import is_object, object_trait
+from .second_entry import ComposeJob, OWNED, partial_second_ir  // and `has_second`, `request_second`, `emit_second`, methods of CodeGen
 from .object_code import ObjectTables, object_tables, object_name_of, builtin_format_ir  // and `note_object`, `emit_objects`, methods of CodeGen
 from .ir import render_func, verify, verify_scopes, verify_cells, moves, IrFunc, Inst, Pos, ir_func_of
 from .ssa import SsaStats, no_ssa_stats
@@ -70,8 +71,9 @@ pub struct LamJob { lifted: str, params: [Param], ftype: Type, body: ExprOrBlock
 // `aggs[i]` says the argument is an aggregate (passed by address), `sret` that
 // the target returns one (through a caller-provided pointer). The target is the
 // function `target`, or (`fn_off` >= 0) the function value stored in the env
-// at that offset.
-pub struct PartialJob { lifted: str, target: str, fn_off: int32, slots: [int32], aggs: [bool], sret: bool, owned: [DropEntry] }
+// at that offset; `params` are its parameters. `second`: its value has a
+// second entry (`second_entry.my`).
+pub struct PartialJob { lifted: str, target: str, fn_off: int32, slots: [int32], aggs: [bool], sret: bool, owned: [DropEntry], params: [Type], second: bool }
 
 // A value of type `ty` at `off` in a function value's environment, which the
 // environment's release function drops.
@@ -132,6 +134,7 @@ pub struct CodeGen {
     chains: [str: [str]],
     cur_chain: [str],
     partial_jobs: [PartialJob],
+    partial_seen: [str: bool],
     given: [str: PartialJob],       // those whose function is compiled for them (`needs_given`), by its name
     fnval_set: [str],
     uses_float: bool,
@@ -309,11 +312,19 @@ pub struct CodeGen {
     scan_args: [ScanArg],           // MYLA-127: the calls found by the scan
     owning: [str: bool],            // MYLA-127: the functions with an owned parameter
     no_owned: [bool],
-    // MYLA-128, D87: per function, the parameters a `become` hands a heap
-    // value over to (owned), and those it passes on to a function value
-    // (borrowed), as the checker found them
+    // MYLA-128, D87: per function, the parameters a `become` hands a value
+    // over to (owned), as the checker found them
     handed: [str: [int32]],
-    passed_on: [str: [int32]],
+    // MYLA-2495: the types of the function values with a second entry
+    // (`second_entry.my`), and of those whose function may call and come back
+    // (`find_comes_back`); the environments' records that name one, and those
+    // of environments that hold nothing; the compositions to emit
+    second: [Type],
+    fn_links: [FnLink],
+    comes_back: [Type],
+    with_entry: [str: bool],
+    plain_envs: [str],
+    composes: [ComposeJob],
     tag_enums: [str: bool],         // MYLA-133: the enums whose `==` compares tags only
     // MYLA-2242: whether the back end keeps std.simd's vectors in registers
     // and has instructions for their methods (`vectors.my`), in a program
@@ -451,8 +462,6 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         let h = c.handovers[k]
         handed[h.func] = with_int(int_list(handed.get(h.func)), h.index)
     }
-    var passed_on: [str: [int32]] = [:]
-    for p in c.passed_on { passed_on[p.func] = with_int(int_list(passed_on.get(p.func)), p.index) }
     var const_strs: [str: str] = [:]
     var const_bools: [str: bool] = [:]
     for n in c.const_values.keys() {
@@ -511,7 +520,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         label_n: 0, label_fn: "", label_fn_n: 0, pos_fn_n: 0, str_names: [:],
         str_texts: [], str_labels: [],
         subst: [], fn_worklist: [], fn_seen: [:],
-        lam_jobs: [], lam_seen: [:], chains: [:], cur_chain: [], partial_jobs: [], given: [:], fnval_set: [],
+        lam_jobs: [], lam_seen: [:], chains: [:], cur_chain: [], partial_jobs: [], partial_seen: [:], given: [:], fnval_set: [],
         uses_float: false,
         epilogue: "", cold_traps: [], cold_keys: [:], cold_from: 0, ret_type: None,
         need_drop: [], type_jobs: [], type_jobs_seen: [:], derived_eqs: [:], eq_jobs: [], drop_emitted: [], drop_kinds: [], need_clone: [], clone_emitted: [],
@@ -524,7 +533,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         dbg_fn_end: "", dbg_mark: "", dbg_n: 0, dbg_script: "",
         keep_ir: false, wants_ftoa: false, inlining: true, inl_bodies: [:], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: [], compiling: nobody(), trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
         pend_store: "", pend_temp: -1, ext_at: -1, temp_uses: [], temp_remat: [], temp_fconst: [:], fconst_labels: [:], temp_src: [], temp_imm: [], temp_frame: [], temp_mem: [], temp_off: [],
-        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, passed_on: passed_on, tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls, objects: object_tables(c),
+        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, second: c.second_entries(), fn_links: c.fn_links, comes_back: [], with_entry: [:], plain_envs: [], composes: [], tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls, objects: object_tables(c),
     }
 }
 
@@ -1362,8 +1371,7 @@ impl CodeGen {
     // than another variable's (retained for it). One walk over every body
     // (`scan_*`) finds the names each keeps and the calls' arguments. A
     // parameter a `become` hands a heap value over to is owned (nothing
-    // would keep the value alive); one a `become` passes on to a function
-    // value isn't (the function value only borrows it; D87).
+    // would keep the value alive; D87).
     fun find_kept_params(var self) {
         for sig in self.funcs {
             if !sig.has_decl { continue }
@@ -1427,12 +1435,11 @@ impl CodeGen {
                 },
             }
             let handed = int_list(self.handed.get(sig.name))
-            let passed = int_list(self.passed_on.get(sig.name))
             var flags: [bool] = []
             var any = false
             var i = 0
             while i < kept.len() {
-                let k = ((kept[i] && i < ss.len() && ss[i] > 0) || contains_int(handed, i)) && !contains_int(passed, i)
+                let k = (kept[i] && i < ss.len() && ss[i] > 0) || contains_int(handed, i)
                 flags.push(k)
                 if k { any = true }
                 i = i + 1
@@ -2363,6 +2370,7 @@ impl CodeGen {
         // emitted calls it, makes it a value or applies it partially (MYLA-108;
         // `take_ir`); generic ones stamped out per instance (D13).
         self.find_kept_params()
+        self.find_comes_back()
         self.find_tag_enums()
         self.find_derived_eqs()
         let m = self.request_fn(en, [])
@@ -2417,6 +2425,7 @@ impl CodeGen {
         for pj in self.partial_jobs {
             self.emit_partial(pj)
         }
+        for cj in self.composes { self.emit_compose(cj) }
         self.emit_objects()
         for n in self.fnval_set {
             if self.wasm { self.emit_fnval_thunk_wasm(n) } else if self.a64 { self.emit_fnval_thunk_a64(n) } else { self.emit_fnval_thunk(n) }
@@ -2650,7 +2659,9 @@ impl CodeGen {
                 out.push("\t.quad 0")
                 out.push("\t.quad 0")
             }
+            if self.with_entry.contains(l) { out.push(format("\t.quad myla_{}{}", l, OWNED)) }
         }
+        for line in self.plain_env_lines() { out.push(line) }
         for l in self.object_table_lines() { out.push(l) }
         out.push("")
         out.push("\t.bss")
@@ -3032,10 +3043,16 @@ impl CodeGen {
             self.norm.resolved = [:]
         }
         self.compiling = Compiling { name: job.lifted, decl_id: job.id, line: job.line, col: job.col }
-        let f = self.take_ir(lower_lambda(self, job), job.lifted, job.id)
+        let f = self.take_ir(lower_lambda(self, job, false), job.lifted, job.id)
         self.emit_ir_at(f, job.id, job.line, job.col, job.lifted)
         var owned: [DropEntry] = []
         for c in job.caps { if self.owns_heap(c.ty) { owned.push(DropEntry { off: c.off, ty: c.ty }) } }
+        if self.has_second(subst_type(job.ftype, self.subst)) {
+            let name = job.lifted + OWNED
+            self.compiling.name = name
+            self.emit_ir_at(self.take_ir(lower_lambda(self, job, true), name, job.id), job.id, job.line, job.col, name)
+            self.note_second(job.lifted, owned.len() > 0)
+        }
         if owned.len() > 0 { self.emit_env_drop(job.lifted, owned) }
         self.subst = []
     }
@@ -3113,6 +3130,10 @@ impl CodeGen {
             return f
         }
         for inst in l.f.instances {
+            if inst.entry != "" {
+                self.request_second(inst.orig, inst.targs, inst.entry)
+                continue
+            }
             let m = self.request_fn(inst.orig, inst.targs)
             if !self.chains.contains(m) {
                 var c = self.cur_chain
@@ -3138,7 +3159,12 @@ impl CodeGen {
             self.lam_jobs.push(lj)
             if !self.chains.contains(lj.lifted) { self.chains[lj.lifted] = self.cur_chain }
         }
+        for cj in l.composes { if !self.composes.any((x) => x.name == cj.name) { self.composes.push(cj) } }
         for pj in l.partials {
+            // (once for a function with two entries)
+            if self.partial_seen.contains(pj.lifted) { continue }
+            self.partial_seen[pj.lifted] = true
+            if pj.second && pj.target != "" { self.request_target(pj.target) }
             if pj.fn_off < 0 && self.needs_given(pj.target, pj.slots) {
                 if self.given.contains(pj.lifted) { continue }
                 self.given[pj.lifted] = pj
@@ -3151,7 +3177,10 @@ impl CodeGen {
             if pj.target != "" { self.request_plain(pj.target) }
         }
         for n in l.fnvals {
-            if !list_has_str(self.fnval_set, n) { self.fnval_set.push(n) }
+            if !list_has_str(self.fnval_set, n) {
+                self.fnval_set.push(n)
+                if self.has_second(self.fn_type(n)) { self.request_target(n) }
+            }
             self.request_plain(n)
         }
         return f
@@ -3242,7 +3271,7 @@ impl CodeGen {
                         self.inl_no.remove(name)
                         if self.vectors { body = settled_vectors(by_value(body)) }
                     }
-                    if l.refused.len() == 0 && l.lams.len() == 0 && l.partials.len() == 0 && l.fnvals.len() == 0 && l.objects.len() == 0 && inlinable(body, method) {
+                    if l.refused.len() == 0 && l.lams.len() == 0 && l.partials.len() == 0 && l.fnvals.len() == 0 && l.composes.len() == 0 && l.objects.len() == 0 && inlinable(body, method) {
                         self.inl_bodies[name] = body
                         return Some(body)
                     }
@@ -3833,7 +3862,7 @@ impl CodeGen {
             slots.push(-1)
             aggs.push(false)
         }
-        self.emit_partial(PartialJob { lifted: n + "__fnval", target: n, fn_off: -1, slots: slots, aggs: aggs, sret: is_aggregate_opt(sig.ret), owned: [] })
+        self.emit_partial(PartialJob { lifted: n + "__fnval", target: n, fn_off: -1, slots: slots, aggs: aggs, sret: is_aggregate_opt(sig.ret), owned: [], params: sig.params, second: self.has_second(self.fn_type(n)) })
     }
 
     // An async function's adapter, `myla_<f>__fnval`: its value makes its
@@ -3864,6 +3893,7 @@ impl CodeGen {
             self.emit_routine(r.f, -1, 0, 0)
             self.request_wants(r.wants)
         }
+        if job.second { self.emit_second(partial_second_ir(self, job), job.lifted, job.owned.len() > 0) }
         if job.owned.len() > 0 { self.emit_env_drop(job.lifted, job.owned) }
     }
 
@@ -4225,7 +4255,7 @@ impl CodeGen {
     // its small leaf callees inlined, the functions it calls requested.
     fun emit_routine(var self, f: IrFunc, decl_id: int32, line: int32, col: int32) {
         self.compiling = Compiling { name: f.name, decl_id: decl_id, line: line, col: col }
-        let g = self.take_ir(Ok(Lowered { f: f, lams: [], partials: [], fnvals: [], refused: [], wants: [], objects: [] }), f.name, decl_id)
+        let g = self.take_ir(Ok(Lowered { f: f, lams: [], partials: [], fnvals: [], refused: [], wants: [], objects: [], composes: [] }), f.name, decl_id)
         self.emit_ir_at(g, decl_id, line, col, f.name)
     }
 

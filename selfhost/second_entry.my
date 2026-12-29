@@ -1,0 +1,480 @@
+// second_entry.my - the back ends' part for `become` (D87, D945, MYLA-2495):
+// the second entries of functions and function values, all of it in the IR.
+//
+// An ordinary call lends what it passes, and its caller releases it afterwards.
+// After a `become` nobody is left to do that. So what a `become` calls has a
+// second entry where it can't be lent: the same code with another beginning,
+// which owns everything it is given and releases it, or hands it on, as it
+// ends.
+//
+// - **What it gets:** the result's address for an aggregate result, then the
+//   object's or the environment's word, then each argument with a reference of
+//   its own, a struct, tuple, enum or function value by value (D88). When these
+//   don't fit in the argument registers, the arguments come in one heap cell
+//   instead, which the entry frees (`pack`, `given_params`). So a second entry
+//   takes any number of words and never one on the stack, and every `become` of
+//   one is a jump (D119's rule is about the others).
+// - **A function value** (`Lower.become_value`): the entry is the fourth word
+//   of its environment's record, after the routines (`ENTRY_AT`), and gets the
+//   environment, which it owns, before the arguments. Only the values of a type
+//   that some `become` calls have one (`CodeGen.has_second`, from the checker's
+//   `second_entries`); of these a function named in the source and a lambda
+//   without captures have an environment too, which holds nothing.
+//   A `become` of a value that the caller keeps, with arguments that it keeps
+//   too, still jumps to the ordinary code, which costs no reference
+//   (`Lower.passes_on`); but not where the value may be one whose function
+//   calls and comes back (`CodeGen.comes_back`), as the stack would grow.
+// - **A function or a method** that a `become` calls by its name takes over
+//   what the checker saw a `become` pass (`handovers`) in its ordinary entry.
+//   What that one only borrows, a function value, is its caller's to pass on;
+//   one made in the frame that goes, or more words than came, go to the
+//   function's second entry (`Lower.needs_second`), compiled when a `become`
+//   asks for it.
+// - **A method called on an object** has its own, which gets the object's cell
+//   (object_code.my).
+//
+// A lambda in a function with two entries is one lambda: both make the same
+// environments (`Lower.base`).
+
+from .ast import Expr
+from .checker import FuncSig, Type, REG_ARG_WORDS, fits_shape, type_eq
+from .codegen import CodeGen, DropEntry, MonoFn, PartialJob, codegen_on, is_aggregate, is_aggregate_opt, mangle_fn, mono_token, tfunc_params, tfunc_ret
+from .ir import ENV_WORD, Inst, Instance, Pos, Term
+from .lower import Lower, Routine, later_writes, routine
+from .object_code import ANY_FORMAT, VALUE_AT, call_inst, is_plain_spec
+
+// The end of a second entry's name, which no name of the source has: a module
+// has a name between its `$`s.
+pub const OWNED: str = "$$owned"
+
+// The same of a `var self` method whose receiver is no caller's variable but a
+// value it owns: one in a partial application (`Lower.keeps_self`).
+pub const KEPT: str = "$$kept"
+
+// Where the record of an environment's routines has the entry.
+const ENTRY_AT: int32 = 24
+
+#test("visit$$owned")[true]
+#test("a$owned")[false] // a module's function
+pub fun is_second(name: str) -> bool { return name.ends_with(OWNED) || name.ends_with(KEPT) }
+
+// The composition of two function values of the types `l` and `r`, whose
+// routines `name` names; `typed`: an ordinary call needs a function of its own
+// too, as `__compose_call` passes one word on.
+pub struct ComposeJob { name: str, l: Type, r: Type, typed: bool }
+
+pub fun changes_self(sig: FuncSig) -> bool {
+    return sig.has_decl && match sig.decl.receiver { Some(r) => r == "var self", None => false }
+}
+
+impl Lower {
+    // Whether the `become` at `e` of the function `sig` with the parameters
+    // `params` and the result `ret` goes to its second entry: it gives a
+    // parameter that only borrows a value which goes with this frame (a
+    // function value, or anything in an instance or an entry that the checker
+    // didn't see), or it passes more words than came here. Words that a named
+    // function as it is written didn't receive are refused, as the checker
+    // refuses those it counts (D119, MYLA-272).
+    fun needs_second(var self, cg: CodeGen, e: Expr, sig: FuncSig, params: [Type], ret: Option<Type>, argv: [Expr]) -> bool {
+        var made = false
+        for i in 0..params.len() {
+            if i >= argv.len() { break }
+            if i == 0 && changes_self(sig) { made = self.keeps_self }
+            else if (is_aggregate(params[i]) || cg.owns_heap(params[i])) && !cg.byval_param(sig, i, params[i]) && !cg.owned_param(sig, i, params[i]) && !self.caller_holds(argv[i]) { made = true }
+        }
+        let words = cg.first_entry_words(sig, params, ret)
+        if self.received >= 0 && words > REG_ARG_WORDS && words > self.received {
+            self.refuse_become(cg, e, words)
+            return false
+        }
+        return made || (words > REG_ARG_WORDS && words > self.room)
+    }
+
+    // The `become` of `target`, declared as `sig` with the parameters `params`,
+    // by its second entry; with `table` >= 0 a method of an object, the first
+    // of `argv`, by the word at `table` in its method table (D945).
+    fun second_call(var self, cg: CodeGen, e: Expr, sig: FuncSig, target: str, params: [Type], argv: [Expr], table: int32) -> int32 {
+        let entry = if self.keeps_self && changes_self(sig) { KEPT } else { OWNED }
+        if table < 0 {
+            // (the instance that the call asked for, `call_target`)
+            let targs = if sig.type_params.len() > 0 { self.f.instances.pop().targs } else { [] }
+            self.f.instances.push(Instance { orig: sig.name, targs: targs, entry: entry })
+        }
+        var lead: [int32] = []
+        var first = 0
+        // the receiver that a `var self` method changes: the caller's, `self`
+        // here too, which outlives the jump
+        if table < 0 && changes_self(sig) && entry == OWNED {
+            let slot = self.lookup("self")
+            let p = self.temp(Type.TPtr)
+            self.add(Inst.Load(p, slot))
+            lead.push(p)
+            first = 1
+        }
+        let vals = self.lent_args(cg, params, argv, first)
+        var methods = -1
+        if table >= 0 {
+            let cell = vals[0]
+            methods = self.temp(Type.TPtr)
+            self.add_load(methods, cell, 0)
+            lead.push(self.offset(cell, VALUE_AT))
+            if sig.name == ANY_FORMAT && !is_plain_spec(argv[1]) { self.spec_fits(self.object_misfit(cg, methods, [lead[0], vals[1]]), Pos { line: e.line, col: e.col, file: 0 }) }
+            self.retain_or_take(cg, params[0], cell)
+            first = 1
+        }
+        let words = self.pack(lead, self.owned_words(cg, params[first:], if table >= 0 { vals[1:] } else { vals }))
+        self.tail_call(call_inst(-1, target + entry, methods, table, self.result_address(), words))
+        return -1
+    }
+
+    // Whether the `become` of the function value `callee` of the type `ft` is a
+    // jump to its ordinary code: nothing it passes goes with this frame.
+    fun passes_on(self, cg: CodeGen, ft: Type, callee: Expr, args: [Expr]) -> bool {
+        let params = tfunc_params(ft)
+        let words = params.len() as int32 + if self.sret >= 0 { 1 } else { 0 }
+        if !self.caller_holds(callee) || (words > REG_ARG_WORDS && words > self.room) || cg.comes_back.any((t) => fits_shape(ft, t)) { return false }
+        for i in 0..params.len() { if (is_aggregate(params[i]) || cg.owns_heap(params[i])) && !self.caller_holds(args[i]) { return false } }
+        return true
+    }
+
+    // The `become` of the function value `callee` of the type `ft`: the value's
+    // second entry, which takes over its environment and every argument.
+    fun become_value(var self, cg: CodeGen, ft: Type, callee: Expr, args: [Expr]) -> int32 {
+        if !cg.has_second(ft) { return self.unsupported("a 'become' of a function value of a type that the checker saw none call") }
+        let fv = self.operand_addr(cg, callee, args)
+        let vals = self.lent_args(cg, tfunc_params(ft), args, 0)
+        if !self.took(cg, ft, fv) { self.retain(cg, ft, fv) }
+        let words = self.owned_words(cg, tfunc_params(ft), vals)
+        self.tail_call(self.entry_call(fv, words))
+        return -1
+    }
+
+    // The call of the second entry of the function value at `fv`, whose
+    // reference it takes, with the owned words `words`.
+    fun entry_call(var self, fv: int32, words: [int32]) -> Inst {
+        let env = self.temp(Type.TPtr)
+        self.add_load(env, fv, 8)
+        let record = self.temp(Type.TPtr)
+        self.add_load(record, env, 0)
+        return Inst.CallTable(-1, record, ENTRY_AT, self.result_address(), self.pack([env], words))
+    }
+
+    // Where this function's aggregate result goes, else -1.
+    fun result_address(var self) -> int32 { return if self.sret >= 0 { self.slot_addr(self.sret) } else { -1 } }
+
+    // The arguments `args` from `first` on for the parameters `params`, each
+    // evaluated in its turn and still lent: a scalar or a cell its value, an
+    // aggregate its address.
+    fun lent_args(var self, cg: CodeGen, params: [Type], args: [Expr], first: int32) -> [int32] {
+        var vals: [int32] = []
+        for i in first..args.len() as int32 {
+            if i >= params.len() { break }
+            // a later argument may write the variable this one is read from:
+            // a copy taken now (MYLA-237)
+            if later_writes(cg, args, i) && (is_aggregate(params[i]) || cg.owns_heap(params[i])) { vals.push(self.stage(cg, params[i], args[i]).1) }
+            else if is_aggregate(params[i]) { vals.push(self.addr(cg, args[i])) } else { vals.push(self.expr(cg, args[i])) }
+        }
+        return vals
+    }
+
+    // The lent values `vals` of the types `types` as the words of parameters
+    // that take them over: each with references of its own, an aggregate by
+    // value. (Once all are evaluated: a `?` in one leaves the function with
+    // nothing taken for the others.)
+    fun owned_words(var self, cg: CodeGen, types: [Type], vals: [int32]) -> [int32] {
+        var words: [int32] = []
+        for i in 0..vals.len() {
+            if is_aggregate(types[i]) { for w in self.value_words(cg, types[i], vals[i]) { words.push(w) } }
+            else {
+                self.retain_or_take(cg, types[i], vals[i])
+                words.push(vals[i])
+            }
+        }
+        return words
+    }
+
+    // The argument words of a second entry's call: `lead`, then `words`, or
+    // the address of a new cell with them where they would need the stack.
+    fun pack(var self, lead: [int32], words: [int32]) -> [int32] {
+        var out = lead
+        if fits_registers(self.sret >= 0, lead.len() as int32, words.len() as int32) {
+            for w in words { out.push(w) }
+            return out
+        }
+        let cell = self.temp(Type.TPtr)
+        self.add(Inst.Rt(cell, "__alloc", [self.int_const(8 * words.len() as int32)]))
+        for i in 0..words.len() { self.add_store(cell, 8 * i, words[i]) }
+        out.push(cell)
+        return out
+    }
+
+    // The parameters `params` of a second entry, which come after `lead` words
+    // and the result's address as `pack` gives them: each a local that this
+    // function owns. (With `changed` the first is `self`, which it changes.)
+    fun own_params(var self, cg: CodeGen, params: [(str, Type)], lead: int32, changed: bool) {
+        var n = 0
+        for (name, t) in params { n += if is_aggregate(t) { cg.word_size(t) / 8 } else { 1 } }
+        var word = lead + if self.sret >= 0 { 1 } else { 0 }
+        let in_words = fits_registers(self.sret >= 0, lead, n)
+        let cell = if in_words { -1 } else { self.read_ptr(self.new_slot("%args", Type.TPtr, 8, word, false)) }
+        var off = 0
+        for i in 0..params.len() {
+            let (name, t) = params[i]
+            let size = if is_aggregate(t) { cg.word_size(t) } else { 8 }
+            var s = -1
+            let changes = changed && i == 0
+            if in_words {
+                s = self.new_slot(name, t, size, word, cg.owns_heap(t) && !changes)
+                self.f.slots[s].inline = is_aggregate(t)
+                word += size / 8
+                if changes {
+                    // (a parameter is no variable to write)
+                    let v = self.lent(s)
+                    s = self.value_slot(cg, name, t, true)
+                    if is_aggregate(t) { self.add(Inst.Copy(self.slot_addr(s), v, cg.size(t))) } else { self.add(Inst.Store(s, v)) }
+                }
+            } else {
+                s = self.value_slot(cg, name, t, true)
+                if is_aggregate(t) { self.add(Inst.Copy(self.slot_addr(s), self.offset(cell, off), cg.size(t))) } else {
+                    let v = self.temp(t)
+                    self.add_load(v, cell, off)
+                    self.add(Inst.Store(s, v))
+                }
+                off += size
+            }
+            self.declare_as(name, s, !changes)
+            self.own(s)
+            self.add(Inst.Bind(name, s))
+        }
+        if cell >= 0 { self.add(Inst.Rt(-1, "__free", [cell])) }
+    }
+
+    // The environment that comes first in a function value's second entry.
+    fun own_env(var self) -> int32 {
+        // (an object's type is a counted cell's, as an environment is one)
+        let env = self.new_slot("__env", Type.TAny([]), 8, if self.sret >= 0 { 1 } else { 0 }, true)
+        self.own(env)
+        return env
+    }
+
+    // The value of the slot `s`: an aggregate's address.
+    fun lent(var self, s: int32) -> int32 { return if is_aggregate(self.f.slots[s].ty) { self.slot_addr(s) } else { self.read_var(s) } }
+
+    // The end of a routine by the call `c`, what it owned released before.
+    fun ends_in(var self, c: Inst) {
+        self.drop_owners(0)
+        self.add(c)
+        self.finish(Term.Become)
+    }
+}
+
+// Whether the argument words fit in the registers: the result's address with
+// `sret`, `lead` and `n`.
+#test(false, 1, 5)[true]
+#test(true, 1, 5)[false]
+fun fits_registers(sret: bool, lead: int32, n: int32) -> bool { return lead + n + (if sret { 1 } else { 0 }) <= REG_ARG_WORDS }
+
+impl CodeGen {
+    // Whether a function value of the type `t` has a second entry.
+    #test(codegen_on("[int]"), Type.TFunc([], None))[false]
+    fun has_second(self, t: Type) -> bool { return self.second.any((s) => fits_shape(t, s)) }
+
+    // The types of the function values whose function may make a call that isn't
+    // in its place: one the checker found (`FnLink`), one that ends in the call
+    // of such a one, and a function named in the source that takes more words
+    // by value than its value is given.
+    fun find_comes_back(var self) {
+        if self.second.len() == 0 { return }
+        var out: [Type] = []
+        for l in self.fn_links { if !l.jumps { out.push(l.made) } }
+        for sig in self.funcs {
+            if !self.has_byval(sig) || sig.type_params.len() > 0 { continue }
+            let words = self.first_entry_words(sig, sig.params, sig.ret)
+            if words > REG_ARG_WORDS { out.push(self.fn_type(sig.name)) }
+        }
+        var i = 0
+        while i < out.len() {
+            for l in self.fn_links { if fits_shape(l.calls, out[i]) && !out.any((t) => type_eq(t, l.made)) { out.push(l.made) } }
+            i += 1
+        }
+        self.comes_back = out
+    }
+
+    // The type of the function `n` as a value.
+    fun fn_type(self, n: str) -> Type { return Type.TFunc(self.sig_of(n).params, self.sig_of(n).ret) }
+
+    // The argument words of the ordinary entry of `sig` in an instance.
+    fun first_entry_words(self, sig: FuncSig, params: [Type], ret: Option<Type>) -> int32 {
+        var words = if is_aggregate_opt(ret) { 1 } else { 0 }
+        for i in 0..params.len() { words += if self.byval_param(sig, i, params[i]) { self.word_size(params[i]) / 8 } else { 1 } }
+        return words
+    }
+
+    // The entry of the function `sig` that owns every argument: the ordinary
+    // one where that does, in registers; for a `var self` method the one that
+    // owns the receiver too.
+    fun owning_entry(self, sig: FuncSig) -> str {
+        if changes_self(sig) { return sig.name + KEPT }
+        for i in 0..sig.params.len() {
+            let t = sig.params[i]
+            if (is_aggregate(t) && !self.byval_param(sig, i, t)) || (self.owns_heap(t) && !is_aggregate(t) && !self.owned_param(sig, i, t)) { return sig.name + OWNED }
+        }
+        return if self.first_entry_words(sig, sig.params, sig.ret) <= REG_ARG_WORDS { sig.name } else { sig.name + OWNED }
+    }
+
+    // Queue the instance of `orig` with the type arguments `targs`, by its
+    // second entry `entry`.
+    fun request_second(var self, orig: str, targs: [Type], entry: str) {
+        let tps = self.sig_of(orig).type_params
+        let target = if tps.len() == 0 { orig } else { mangle_fn(orig, targs) }
+        let mangled = target + entry
+        if self.fn_seen.contains(mangled) { return }
+        self.fn_seen[mangled] = true
+        self.fn_worklist.push(MonoFn { orig: orig, mangled: mangled, subst: self.type_subst(tps, targs) })
+        if !self.chains.contains(mangled) {
+            var c = self.cur_chain
+            if !c.contains(orig) { c.push(orig) }
+            self.chains[mangled] = c
+        }
+    }
+
+    // Queue the function that the second entry of the function value `job`
+    // makes goes on to.
+    fun request_target(var self, target: str) {
+        let sig = self.sig_of(target)
+        let entry = self.owning_entry(sig)
+        if entry == target { self.request_plain(target) } else { self.request_second(target, [], entry[target.len():]) }
+    }
+
+    // The second entry `r` of the function values whose environments have the
+    // routines of `lifted`; `owns`: what they hold is released (`env_records`).
+    fun emit_second(var self, r: Routine, lifted: str, owns: bool) {
+        self.emit_routine(r.f, -1, 0, 0)
+        self.request_wants(r.wants)
+        self.note_second(lifted, owns)
+    }
+
+    fun note_second(var self, lifted: str, owns: bool) {
+        self.with_entry[lifted] = true
+        if !owns { self.plain_envs.push(lifted) }
+    }
+
+    // The records of the environments that hold nothing but name a second entry:
+    // `__env_plain_routines`' and the entry.
+    fun plain_env_lines(self) -> [str] {
+        var out: [str] = []
+        for l in self.plain_envs {
+            out.push(format("myla_{}_env_routines:", l))
+            out.push(format("\t.quad myla_{}", self.rt_alloc_names().1))
+            for r in ["dclone_cell", "deep_str"] { out.push(if self.copies_deeply() { "\t.quad myla_std$rt$" + r } else { "\t.quad 0" }) }
+            out.push(format("\t.quad myla_{}{}", l, OWNED))
+        }
+        return out
+    }
+
+    // The composition `job`: its function where `__compose_call` won't do, its
+    // second entry, and its environment's routines.
+    fun emit_compose(var self, job: ComposeJob) {
+        if job.typed {
+            let r = compose_typed_ir(self, job, false)
+            self.emit_routine(r.f, -1, 0, 0)
+            self.request_wants(r.wants)
+        }
+        if self.has_second(composed(job)) { self.emit_second(compose_typed_ir(self, job, true), job.name, true) }
+        self.emit_env_drop(job.name, [DropEntry { off: 8, ty: job.l }, DropEntry { off: 24, ty: job.r }])
+    }
+}
+
+// The type of the function value that `job` makes.
+fun composed(job: ComposeJob) -> Type { return Type.TFunc(tfunc_params(job.l), tfunc_ret(job.r)) }
+
+// The composition `l >> r` whose value an `x` of its own needs a function
+// for; None: `__compose_call` passes on one word that owns nothing, and its
+// value needs no second entry.
+pub fun compose_job(cg: CodeGen, l: Type, r: Type) -> Option<ComposeJob> {
+    let mid = tfunc_ret(l).expect("a composition of a function without a result")
+    let typed = is_aggregate(mid) || cg.owns_heap(mid) || is_aggregate_opt(tfunc_ret(r))
+    let job = ComposeJob { name: format("__compose_{}_{}", mono_token(l), mono_token(r)), l: l, r: r, typed: typed }
+    return if typed || cg.has_second(composed(job)) { Some(job) } else { None }
+}
+
+// `r(l(x))` for the environment of a composition, `l` at 8 and `r` at 24, the
+// value between released after `r` has it, or with `second` handed on to it in
+// this function's place.
+fun compose_typed_ir(cg: CodeGen, job: ComposeJob, second: bool) -> Routine {
+    let word = Type.TInt(64, true)
+    let (xt, mid, ret) = (tfunc_params(job.l)[0], tfunc_ret(job.l).expect("a result"), tfunc_ret(job.r))
+    let sret = is_aggregate_opt(ret)
+    var lw = routine(if second { job.name + OWNED } else { job.name }, if sret { None } else { Some(word) })
+    lw.begin_temps()
+    if sret { lw.sret = lw.new_slot("__sret", word, 8, 0, false) }
+    var env = -1
+    if second {
+        env = lw.own_env()
+        lw.own_params(cg, [("x", xt)], 1, false)
+    } else {
+        lw.declare_as("x", lw.new_slot("x", xt, 8, if sret { 1 } else { 0 }, false), true)
+        env = lw.new_slot("__env", Type.TPtr, 8, ENV_WORD, false)
+    }
+    let x = lw.lent(lw.lookup("x"))
+    let l = lw.offset(lw.read_ptr(env), 8)
+    let m = lw.value_slot(cg, "between", mid, true)
+    if is_aggregate(mid) { lw.add(Inst.CallIndSret(l, lw.slot_addr(m), [x])) } else {
+        let v = lw.temp(mid)
+        lw.add(Inst.CallInd(v, l, [x]))
+        lw.add(Inst.Store(m, v))
+    }
+    lw.own(m)
+    let v = lw.lent(m)
+    let r = lw.offset(lw.read_ptr(env), 24)
+    if second {
+        lw.retain(cg, job.r, r)
+        lw.ends_in(lw.entry_call(r, lw.owned_words(cg, [mid], [v])))
+        return Routine { f: lw.f, wants: lw.wants }
+    }
+    var d = -1
+    if sret { lw.add(Inst.CallIndSret(r, lw.result_address(), [v])) } else {
+        d = lw.temp(word)
+        lw.add(Inst.CallInd(d, r, [v]))
+    }
+    lw.drop_owners(0)
+    lw.finish(Term.Ret(d))
+    return Routine { f: lw.f, wants: lw.wants }
+}
+
+// The second entry of a partial application's function (`partial_ir`), and of
+// a function named in the source as a value, where nothing is given: the
+// holes and the environment are its own, and what it calls in its place takes
+// over all of them (`owning_entry`, or the second entry of the function value
+// in the environment).
+pub fun partial_second_ir(cg: CodeGen, job: PartialJob) -> Routine {
+    var lw = routine(job.lifted + OWNED, if job.sret { None } else { Some(Type.TInt(64, true)) })
+    lw.begin_temps()
+    if job.sret { lw.sret = lw.new_slot("__sret", Type.TInt(64, true), 8, 0, false) }
+    let env = lw.own_env()
+    var holes: [(str, Type)] = []
+    for i in 0..job.slots.len() { if job.slots[i] < 0 { holes.push((format("__hole{}", i), job.params[i])) } }
+    lw.own_params(cg, holes, 1, false)
+    var vals: [int32] = []
+    for i in 0..job.slots.len() {
+        if job.slots[i] < 0 { vals.push(lw.lent(lw.lookup(format("__hole{}", i)))) }
+        else {
+            let at = lw.offset(lw.read_ptr(env), job.slots[i])
+            if is_aggregate(job.params[i]) { vals.push(at) } else {
+                let v = lw.temp(job.params[i])
+                lw.add_load(v, at, 0)
+                vals.push(v)
+            }
+        }
+    }
+    let words = lw.owned_words(cg, job.params, vals)
+    if job.fn_off >= 0 {
+        let fv = lw.offset(lw.read_ptr(env), job.fn_off)
+        lw.add(Inst.Retain(job.owned[0].ty, fv))
+        lw.ends_in(lw.entry_call(fv, words))
+    } else {
+        let entry = cg.owning_entry(cg.sig_of(job.target))
+        lw.ends_in(call_inst(-1, entry, -1, -1, lw.result_address(), if entry == job.target { words } else { lw.pack([], words) }))
+    }
+    return Routine { f: lw.f, wants: lw.wants }
+}
