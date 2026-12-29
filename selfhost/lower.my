@@ -6905,7 +6905,9 @@ pub fun derived_eq_ir(cg: CodeGen, name: str, is_enum: bool) -> Routine {
 // `__eq_<T>(a, b) -> bool`, `==` on the tuple or list type `t` (D163,
 // MYLA-313): a tuple's elements in turn, at the two tuples' addresses; a
 // list's lengths and then its elements, of the two lists' cells (the same
-// cell is equal at once). Each element compared as `==` compares it.
+// cell is equal at once). Each element compared as `==` compares it,
+// those that are equal exactly when their bytes are (`equal_by_bytes`) all at
+// once (MYLA-1400).
 pub fun compound_eq_ir(cg: CodeGen, t: Type, name: str) -> Routine {
     var lw = routine(name, Some(Type.TBool))
     // a list's cells are numbers here, to step through
@@ -6937,6 +6939,24 @@ pub fun compound_eq_ir(cg: CodeGen, t: Type, name: str) -> Routine {
         let walk = lw.new_block()
         lw.finish(Term.Br(lens, walk, unequal))
         lw.start(walk)
+        if equal_by_bytes(et) {
+            var starts: [int32] = []
+            for s in [sa, sb] {
+                let start = lw.temp(i64)
+                lw.add(Inst.Bin(start, "+", i64, i64, lw.read_cell(s), lw.int_const(16), pos))
+                starts.push(start)
+            }
+            let size = lw.temp(i64)
+            lw.add(Inst.Bin(size, "*", i64, i64, na, lw.int_const(cg.elem_size(et)), pos))
+            let same = lw.temp(Type.TBool)
+            lw.add(Inst.Rt(same, "__equal_bytes", [starts[0], starts[1], size]))
+            lw.finish(Term.Ret(same))
+            lw.start(equal)
+            lw.finish(Term.Ret(lw.konst(Type.TBool, 1)))
+            lw.start(unequal)
+            lw.finish(Term.Ret(lw.konst(Type.TBool, 0)))
+            return Routine { f: lw.f, wants: lw.wants }
+        }
         let si = lw.new_slot("i", i64, 8, -1, false)
         let sn = lw.new_slot("n", i64, 8, -1, false)
         lw.add(Inst.Store(si, lw.int_const(0)))
@@ -6973,6 +6993,22 @@ pub fun compound_eq_ir(cg: CodeGen, t: Type, name: str) -> Routine {
     lw.start(unequal)
     lw.finish(Term.Ret(lw.konst(Type.TBool, 0)))
     return Routine { f: lw.f, wants: lw.wants }
+}
+
+// Whether two elements of type `t` in a list are equal exactly when their
+// bytes are: integers, `char` and `bool`; not a float (a NaN, and 0.0 and
+// -0.0).
+#test(Type.TInt(16, false))[true]
+#test(Type.TBool)[true]
+#test(Type.TFloat(32))[false]
+#test(Type.TStr)[false]
+fun equal_by_bytes(t: Type) -> bool {
+    return match t {
+        Type.TInt(w, signed) => true
+        Type.TChar => true
+        Type.TBool => true
+        _ => false
+    }
 }
 
 // Whether `t`'s `==` is built in and reflexive, every value equal to itself:
