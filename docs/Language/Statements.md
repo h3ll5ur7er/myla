@@ -248,8 +248,42 @@ fun main() {
 
 - It calls a function, a method or a function parameter whose result type is the function's own. A built-in function, a variant or a lambda in a local variable won't do, and no `?` may follow.
 - A method with `var self` can only be called on `self`.
-- Past six arguments (a struct counts one for each field), the call may not need more of them than the function itself received.
+- Past six arguments (a struct counts one for each field), the call may not need more of them than the function itself received. In a generic function that depends on the type: `myla check` accepts the `become`, and `myla build` refuses it for a type with too many fields.
+- What it passes on, the called function owns. So a function value in a struct or an object that a `become` handed over can't be called or passed on by another `become`; use `return` there.
 - It doesn't work in a lambda.
+
+It works on an object too, also on one the function has just made. So each state of a machine can be a type of its own that picks the next:
+
+```myla
+trait State {
+    fun step(self, n: int) -> str
+}
+
+struct Red { rounds: int }
+struct Green { rounds: int }
+
+impl State for Red {
+    fun step(self, n: int) -> str {
+        if n == 0 { return f"red after {self.rounds} rounds" }
+        let next: any State = Green { rounds: self.rounds }
+        become next.step(n - 1)
+    }
+}
+
+impl State for Green {
+    fun step(self, n: int) -> str {
+        if n == 0 { return "green" }
+        let next: any State = Red { rounds: self.rounds + 1 }
+        become next.step(n - 1)
+    }
+}
+
+fun main() {
+    print(Red { rounds: 0 }.step(100000))
+}
+// output:
+// red after 50000 rounds
+```
 
 Without `become`, a recursion that is too deep ends with `stack overflow`.
 

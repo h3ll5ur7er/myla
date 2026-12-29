@@ -7,7 +7,11 @@ of them: structs, enums, a generic struct and built-in types, whose fields
 are numbers, strings, lists and objects again. Its statements make objects of
 one or several traits, copy them, change them through `var self` methods,
 narrow them to fewer traits, keep them in lists, maps, options, structs and
-closures, and pass them to functions and to generic functions with bounds. In
+closures, and pass them to functions and to generic functions with bounds.
+Each trait has one more method, `turn`, which goes on by `become` (D945): on
+the object it is given or one made there, one that it holds, the type's own
+method, or through a function or a bound, a `var` copy changed or itself
+handed on as an object, sometimes with a deferred block. In
 two cases of three the prelude's `Format` is one more trait (MYLA-2447): an
 object with it is shown through a hole with a spec, a number's and a string's
 too, and is printed and put in lists of `any Format`. With
@@ -36,12 +40,17 @@ class Val:
 class Ty:
     """A type of a case. `fields`: (name, field type) pairs, an enum's
     variants with their payload (None for none). `changes`: for each trait
-    it implements, what its `var self` method does, (field, how) pairs."""
+    it implements, what its `var self` method does, (field, how) pairs.
+    `turns`: for each, how its `turn` goes on (`Case.turn_of`)."""
 
     def __init__(self, name: str, kind: str, fields: list, traits: set[int]):
         self.name, self.kind, self.fields = name, kind, fields
         self.traits = frozenset(traits)
         self.changes: dict[int, list] = {}
+        self.turns: dict[int, tuple] = {}
+
+    def __deepcopy__(self, memo: dict) -> "Ty":
+        return self          # a copied value is of the same type
 
 
 # A field's type: "int", "str", "ints", or one that holds objects of a set
@@ -85,6 +94,11 @@ class Case:
         for t in self.types:
             for tr in self.real(t.traits):
                 t.changes[tr] = self.changes_of(t)
+        # whether each trait's `turn` returns an object too, not a text alone
+        self.pairs = [rng.random() < 0.5 for _ in range(self.n_traits)]
+        for t in self.types:
+            for tr in self.real(t.traits):
+                t.turns[tr] = self.turn_of(t, tr)
 
     def real(self, s) -> list[int]:
         """The traits of `s` that the case declares: all but `Format`."""
@@ -308,10 +322,116 @@ class Case:
                 v.fields[name] = self.changed(v.fields[name], ft, how, new, n)
         return v
 
+    # --- what `turn` does: `become`, until its count is 0 -------------------------
+
+    def words(self, t: Ty) -> int:
+        """The argument words of a value of the type by value (D88)."""
+        def of(ft) -> int:
+            return 2 if isinstance(ft, tuple) and ft[0] == "opt" else 1
+        if t.kind == "box":
+            return 99            # (as many as the type inside has)
+        if t.kind == "enum":
+            return 1 + max(of(ft) for _, ft in t.fields if ft is not None)
+        return sum(of(ft) for _, ft in t.fields) or 1
+
+    def turn_result(self, tr: int) -> str:
+        return f"(any {self.trait(tr)}, str)" if self.pairs[tr] else "str"
+
+    def turn_of(self, t: Ty, tr: int) -> tuple:
+        """How `t`'s `turn` goes on: (on what, what it hands on as the other
+        object, a text it adds, whether it has a deferred block, whether its
+        end is a function's, called with itself in a `return`)."""
+        rng = self.rng
+        # (six words go in registers: itself by value, the count, the pair's
+        # two, the object and a pair's result)
+        small = self.words(t) + 4 + self.pairs[tr] <= 6
+        on = ["given", "given", "made", "made", "function", "bound"] + ["own"] * small
+        held = [name for name, ft in t.fields if t.kind == "struct" and isinstance(ft, tuple) and ft[0] == "obj" and tr in ft[1]]
+        how = rng.choice(on + ["held"] * 3 * bool(held))
+        made = self.make(frozenset([tr]), 1) if how == "made" else None
+        other = rng.choice(["self", "self", "changed", "given", "made"])
+        new = self.make(frozenset([tr]), 1) if other == "made" else None
+        return how, rng.choice(held) if held else "", made, other, new, rng.choice(["", "", "+", "-"]), rng.random() < 0.2, not self.pairs[tr] and rng.random() < 0.6
+
+    def turn_body(self, t: Ty, tr: int) -> list[str]:
+        how, held, made, other, new, text, defers, lends = t.turns[tr]
+        name, any_t = f"turn{self.k}_{tr}", f"any {self.trait(tr)}"
+        out = ['defer { print(f"~{n}{p.0}") }'] if defers else []
+        end = f'self.show{self.k}_{tr}() + p.0 + {self.show("p.1", "ints")}'
+        if lends:
+            f = self.fresh(f"end{self.k}_")
+            of = {"[int]": "[int]", "box": t.name + "<X>"}.get(t.kind, t.name)
+            takes = f"<X: {' + '.join(self.trait(i) for i in sorted(t.traits))}>" if t.kind == "box" else ""
+            self.helpers.append(f'fun {f}{takes}(x: {of}) -> str {{ return x.show{self.k}_{tr}() + "." }}')
+            # (of the object alone: what `p` holds would keep the call from
+            # being made in the method's place)
+            end = f"{f}(self)"
+        out.append(f'if n == 0 {{ return {"(self, " + end + ")" if self.pairs[tr] else end} }}')
+        if other == "changed":
+            out += ["var c = self", f"c.bump{self.k}_{tr}(n)"]
+        q = {"self": "self", "changed": "c", "given": "o", "made": new and new[0]}[other]
+        args = f'(n - 1, (p.0 + "{text}", {"p.1" if text else "[n]"}), {q})'
+        on = {"given": "o." + name, "own": "self." + name, "held": f"self.{held}.{name}", "made": "", "function": f"on{self.k}_{tr}", "bound": f"by{self.k}_{tr}"}[how]
+        if how == "made":
+            out += [f"let m: {any_t} = {made[0]}"]
+            on = "m." + name
+        if how in ("function", "bound"):
+            args = "(o, " + args[1:]
+        return out + [f"become {on}{args}"]
+
+    def turned(self, v, tr: int, n: int, p: tuple, o) -> tuple:
+        """What `turn` gives: (the object it ends on, its text); what the
+        deferred blocks print goes to `want`."""
+        while True:
+            t = v.ty if isinstance(v, Val) else next(t for t in self.types if t.kind == {int: "int", str: "str", list: "[int]"}[type(v)])
+            how, held, made, other, new, text, defers, lends = t.turns[tr]
+            if defers:
+                self.want.append(f"~{n}{p[0]}")
+            if n == 0:
+                return v, self.show_value(v, tr) + ("." if lends else p[0] + self.shown(p[1], "ints"))
+            q = {"self": v, "changed": v, "given": o, "made": new and new[1]}[other]
+            if other == "changed":
+                q = self.bump(deepcopy(v), tr, n)
+            on = {"given": o, "function": o, "bound": o, "own": v, "made": made and made[1], "held": held and v.fields.get(held)}[how]
+            v, n, p, o = on, n - 1, (p[0] + text, p[1] if text else [n]), q
+
+    def turn(self, i: int) -> None:
+        """A chain of `become`s begun on the variable `i`, by a call or by a
+        `become` of a function's own."""
+        rng = self.rng
+        name, t, v = self.vars[i]
+        tr, n = rng.choice(self.real(t[1])), rng.randint(0, 7)
+        (text, xs), (other, w) = self.field("str", 0), self.make(frozenset([tr]), 1)
+        pt, ps = self.field("ints", 0)
+        method, result = f"turn{self.k}_{tr}", self.turn_result(tr)
+        call = f"{name}.{method}({n}, ({text}, {pt}), {other})"
+        how = rng.choice(["call", "lent", "changed", "bound"])
+        if how != "call":
+            f, call = self.fresh(f"go{self.k}_"), f"({name}, {n}, {pt}, {other})"
+            takes, x = ("", self.ty(t)) if how != "bound" else (f"<X: {self.trait(tr)}>", "X")
+            body = [f"become x.{method}(n, ({text}, xs), o)"]
+            if how == "changed":
+                body = ["var y = x", f"y.bump{self.k}_{tr}(n)", f"become y.{method}(n, ({text}, xs), o)"]
+                v = self.bump(deepcopy(v), tr, n)
+            self.helpers += [f"fun {f}{takes}(x: {x}, n: int, xs: [int], o: any {self.trait(tr)}) -> {result} {{", *("    " + b for b in body), "}"]
+            call = f + call
+        end, said = self.turned(deepcopy(v), tr, n, (xs, ps), deepcopy(w))
+        if not self.pairs[tr]:
+            self.out.append(f"print({call})")
+            self.want.append(said)
+            return
+        a, b = self.fresh("v"), self.fresh("t")
+        self.out += [f"let ({a}_, {b}) = {call}", f"print({b})", f"var {a} = {a}_"]
+        self.want.append(said)
+        self.vars.append((a, ("obj", frozenset([tr])), deepcopy(end)))
+
     def declarations(self) -> str:
         out = []
         for i in range(self.n_traits):
-            out += [f"trait {self.trait(i)} {{", f"    fun show{self.k}_{i}(self) -> str", f"    fun bump{self.k}_{i}(var self, n: int)", "}"]
+            out += [f"trait {self.trait(i)} {{", f"    fun show{self.k}_{i}(self) -> str", f"    fun bump{self.k}_{i}(var self, n: int)",
+                    f"    fun turn{self.k}_{i}(self, n: int, p: (str, [int]), o: any {self.trait(i)}) -> {self.turn_result(i)}", "}"]
+            sig = f"(x: X, n: int, p: (str, [int]), o: any {self.trait(i)}) -> {self.turn_result(i)} {{ become x.turn{self.k}_{i}(n, p, o) }}"
+            out += [f"fun on{self.k}_{i}" + sig.replace("X", f"any {self.trait(i)}", 1), f"fun by{self.k}_{i}<X: {self.trait(i)}>" + sig]
         for t in self.types:
             if t.kind == "struct":
                 out.append(f"struct {t.name} {{ " + ", ".join(f"{f}: {self.ty(ft)}" for f, ft in t.fields) + " }")
@@ -325,7 +445,9 @@ class Case:
                     bounds = " + ".join(self.trait(i) for i in sorted(t.traits))
                     head = f"impl<X: {bounds}> {self.trait(tr)} for {t.name}<X>"
                 out += [head + " {", f"    fun show{self.k}_{tr}(self) -> str {{", *("        " + x for x in self.show_body(t, tr)), "    }",
-                        f"    fun bump{self.k}_{tr}(var self, n: int) {{", *("        " + x for x in self.bump_body(t, tr)), "    }", "}"]
+                        f"    fun bump{self.k}_{tr}(var self, n: int) {{", *("        " + x for x in self.bump_body(t, tr)), "    }",
+                        f"    fun turn{self.k}_{tr}(self, n: int, p: (str, [int]), o: any {self.trait(tr)}) -> {self.turn_result(tr)} {{",
+                        *("        " + x for x in self.turn_body(t, tr)), "    }", "}"]
             if self.fmt in t.traits and t.kind not in ("int", "str"):
                 bounds = " + ".join(self.trait(i) for i in sorted(t.traits))
                 out += [f"impl<X: {bounds}> Format for {t.name}<X> {{" if t.kind == "box" else f"impl Format for {t.name} {{",
@@ -379,7 +501,7 @@ class Case:
 
     def step(self) -> None:
         rng = self.rng
-        what = rng.choice(["new", "copy", "copy", "bump", "bump", "bump", "narrow", "into", "out", "set", "pass", "bound", "erase", "closure", "say"]
+        what = rng.choice(["new", "copy", "copy", "bump", "bump", "bump", "narrow", "into", "out", "set", "pass", "bound", "erase", "closure", "say", "turn", "turn", "turn"]
                           + (["print", "print"] if self.fmt >= 0 else [])
                           + (["child", "child", "actor"] if self.tasks else []))
         if what == "new" or not self.vars:
@@ -452,11 +574,15 @@ class Case:
             bounds = " + ".join(self.trait(j) for j in sorted(ot[1]))
             self.helpers += [f"fun {f}<X: {bounds}>(x: X) -> {self.any_of(s)} {{ return x as {self.any_of(s)} }}"]
             self.var(("obj", s), f"{f}({oname})", deepcopy(ov), False)
+        elif what == "turn":
+            self.turn(o)
         elif what == "print" and self.fmt in ot[1]:
             # printed as it is, by a spec of its own, and in a list with the
             # built-in types, which has a copy
-            self.out += [f"print({oname})", f'print({oname}.format(">4"))']
-            self.want += [self.format_value(ov, ":"), self.format_value(ov, ":>4")]
+            f = self.fresh(f"text{self.k}_")
+            self.helpers += [f"fun {f}(x: {self.ty(ot)}, s: str) -> str {{", "    let y = [x]", '    become y[0].format(">" + s)', "}"]
+            self.out += [f"print({oname})", f'print({oname}.format(">4"))', f'print({f}({oname}, "6"))']
+            self.want += [self.format_value(ov, ":"), self.format_value(ov, ":>4"), self.format_value(ov, ":>6")]
             xs, n, before = self.fresh("fs"), rng.randint(0, 99), self.format_value(ov, ":^7")
             self.out.append(f'let {xs}: [any Format] = [{oname}, {n}, {n}u8, {n}.5, {n}.25f32, "s{n}", \'c\', {str(n > 50).lower()}]')
             self.bump_var(o)

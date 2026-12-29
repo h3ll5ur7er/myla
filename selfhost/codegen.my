@@ -132,6 +132,7 @@ pub struct CodeGen {
     chains: [str: [str]],
     cur_chain: [str],
     partial_jobs: [PartialJob],
+    given: [str: PartialJob],       // those whose function is compiled for them (`needs_given`), by its name
     fnval_set: [str],
     uses_float: bool,
     epilogue: str,
@@ -510,7 +511,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         label_n: 0, label_fn: "", label_fn_n: 0, pos_fn_n: 0, str_names: [:],
         str_texts: [], str_labels: [],
         subst: [], fn_worklist: [], fn_seen: [:],
-        lam_jobs: [], lam_seen: [:], chains: [:], cur_chain: [], partial_jobs: [], fnval_set: [],
+        lam_jobs: [], lam_seen: [:], chains: [:], cur_chain: [], partial_jobs: [], given: [:], fnval_set: [],
         uses_float: false,
         epilogue: "", cold_traps: [], cold_keys: [:], cold_from: 0, ret_type: None,
         need_drop: [], type_jobs: [], type_jobs_seen: [:], derived_eqs: [:], eq_jobs: [], drop_emitted: [], drop_kinds: [], need_clone: [], clone_emitted: [],
@@ -3075,7 +3076,8 @@ impl CodeGen {
             }
         }
         if l.refused.len() > 0 {
-            for r in l.refused { self.refused.push(r) }
+            // (once for a method whose second entry is refused too, D945)
+            for r in l.refused { if !self.refused.any((x) => x.decl == r.decl && x.msg == r.msg) { self.refused.push(r) } }
             return l.f
         }
         // no slot used where another scope's may have its cell (MYLA-2090)
@@ -3137,6 +3139,14 @@ impl CodeGen {
             if !self.chains.contains(lj.lifted) { self.chains[lj.lifted] = self.cur_chain }
         }
         for pj in l.partials {
+            if pj.fn_off < 0 && self.needs_given(pj.target, pj.slots) {
+                if self.given.contains(pj.lifted) { continue }
+                self.given[pj.lifted] = pj
+                self.partial_jobs.push(pj)
+                self.fn_seen[pj.lifted] = true
+                self.fn_worklist.push(MonoFn { orig: pj.target, mangled: pj.lifted, subst: [] })
+                continue
+            }
             self.partial_jobs.push(pj)
             if pj.target != "" { self.request_plain(pj.target) }
         }
@@ -3849,9 +3859,11 @@ impl CodeGen {
     // function on every target (`partial_ir`, MYLA-263), then its
     // environment's drop.
     fun emit_partial(var self, job: PartialJob) {
-        let r = partial_ir(self, job)
-        self.emit_routine(r.f, -1, 0, 0)
-        self.request_wants(r.wants)
+        if !self.given.contains(job.lifted) {
+            let r = partial_ir(self, job)
+            self.emit_routine(r.f, -1, 0, 0)
+            self.request_wants(r.wants)
+        }
         if job.owned.len() > 0 { self.emit_env_drop(job.lifted, job.owned) }
     }
 
