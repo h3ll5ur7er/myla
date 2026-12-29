@@ -159,10 +159,24 @@ EXPECTED = {
         "1 101 1 right 32\n1 101 1 right 32\n1 202 2 right 32\n1 101 1 right 32\n"
         "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 100 200 300 400\n"
         "channel true 25250\n200000\n", 0),
-    # 37. async methods through a bound (MYLA-2488), met by plain and by
+    # 37 to 42. an actor's state shares no plain count with what runs beside
+    # it (MYLA-2485): passed to an async function, to another actor's methods
+    # of both kinds, through function values, as a receiver that changes
+    # itself; nor does the variable an actor is made of. Without the copy each
+    # hangs or crashes on 4 workers, not in every run
+    "t37_state_to_an_async_function": ("138000 4\n" * 3, 0),
+    "t38_state_to_another_actor": ("138000 4\n" * 3, 0),
+    "t39_state_to_another_actors_async_method": ("138000 4\n" * 3, 0),
+    "t40_state_through_a_function_value": ("270000 4\n" * 3, 0),
+    "t41_a_copy_of_state_changes_itself": ("280000 4\n" * 3, 0),
+    "t42_an_actor_made_of_a_variable": ("300000 4 3\n" * 3, 0),
+    # ... nor does what a method of either kind returns, by a `become` too
+    # (the call makes the copy, MYLA-2486)
+    "t43_a_result_shared_with_the_state": ("208000\n" * 3, 0),
+    # 44. async methods through a bound (MYLA-2488), met by plain and by
     # waiting ones: each task's receiver and its copies its own, every read
     # counted once
-    "t37_async_methods_through_a_bound": ("32 right\n3200 rows, 15680 bytes\n", 0),
+    "t44_async_methods_through_a_bound": ("32 right\n3200 rows, 15680 bytes\n", 0),
 }
 
 # program -> what it writes to standard error (the others write nothing

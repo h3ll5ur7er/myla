@@ -1,0 +1,68 @@
+// As t37, on the way out (D92): what an actor's method returns is part of its
+// state, and the caller goes on using it while the actor serves others. The
+// copy is made by the call before it leaves the actor, so that a `become` in
+// the method is a jump (MYLA-2486).
+import std.task as task
+
+struct Row { name: str, cells: [int] }
+
+actor Store { row: Row, xs: [int] }
+
+impl Store {
+    fun list(self) -> [int] { return self.xs }
+
+    fun row_after(self, n: int) -> Row {
+        if n == 0 { return self.row }
+        become self.row_after(n - 1)
+    }
+
+    async fun slow_list(self) -> [int] {
+        await task.yield()
+        return self.xs
+    }
+
+    fun touch(self, r: int) -> int {
+        var zs: [[int]] = []
+        for i in 0..r {
+            zs.push(self.xs)
+            zs.push(self.row.cells)
+        }
+        return zs.len()
+    }
+}
+
+// Many references to `xs`, taken and dropped by the caller.
+fun touch_here(xs: [int], r: int) -> int {
+    var zs: [[int]] = []
+    for i in 0..r { zs.push(xs) }
+    return zs.len()
+}
+
+async fun read(s: Store, k: int) -> int {
+    var n = 0
+    for i in 0..k {
+        let xs = await s.list()
+        n += touch_here(xs, 10)
+        let row = await s.row_after(3)
+        n += touch_here(row.cells, 10) + row.name.len()
+        n += touch_here(await s.slow_list(), 10)
+    }
+    return n
+}
+
+async fun poke(s: Store, k: int) -> int {
+    var n = 0
+    for i in 0..k { n += await s.touch(10) }
+    return n
+}
+
+async fun main() {
+    for round in 0..3 {
+        let s = Store { row: Row { name: f"r{round}", cells: [4, 5] }, xs: [1, 2, 3] }
+        async let a = read(s, 2000)
+        async let b = poke(s, 2000)
+        async let c = read(s, 2000)
+        async let d = poke(s, 2000)
+        print(await a + await b + await c + await d)
+    }
+}

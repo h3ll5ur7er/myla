@@ -1,4 +1,4 @@
-// 37. Async methods of traits, called through a bound from many tasks at
+// 44. Async methods of traits, called through a bound from many tasks at
 // once (MYLA-2488): each task's receiver is its own, whether its type's
 // method is a plain one or waits, and the actor all of them report to
 // counts every read once.
