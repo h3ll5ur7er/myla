@@ -1,0 +1,4 @@
+(trait "Store" [(fun "kind" [] (tref "str" []) nil [] [] nil false) (async-fun "save" [(param "key" (tref "str" [])) (param "value" (tref "str" []))] nil nil [] [] "self" false) (fun "name" [] (tref "str" []) nil [] [] "self" false)] [] false)
+(actor "Memory" [(field "rows" (mtype (tref "str" []) (tref "str" [])))] [] [] false)
+(impl (tref "Memory" []) [(fun "kind" [] (tref "str" []) (block [(return (str "memory"))]) [] [] nil false) (fun "save" [(param "key" (tref "str" [])) (param "value" (tref "str" []))] nil (block [(assign (index (getfield (name "self") "rows") (name "key")) (name "value"))]) [] [] "var self" false) (fun "name" [] (tref "str" []) (block [(return (str "memory"))]) [] [] "self" false)] [] "Store" [])
+(fun "main" [] nil (block []) [] [] nil false)

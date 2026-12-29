@@ -1,0 +1,6 @@
+(trait "Store" [(async-fun "save" [(param "key" (tref "str" []))] nil nil [] [] "self" false)] [] false)
+(actor "Memory" [(field "keys" (ltype (tref "str" [])))] [] [] false)
+(impl (tref "Memory" []) [(fun "save" [(param "key" (tref "str" []))] nil (block [(exprstmt (call (getfield (getfield (name "self") "keys") "push") [(name "key")]))]) [] [] "var self" false)] [] "Store" [])
+(struct "Cache" [(field "keys" (ltype (tref "str" [])))] [] [] false)
+(impl (tref "Cache" []) [(fun "save" [(param "key" (tref "str" []))] nil (block [(exprstmt (call (getfield (getfield (name "self") "keys") "push") [(name "key")]))]) [] [] "var self" false)] [] "Store" [])
+(fun "main" [] nil (block []) [] [] nil false)

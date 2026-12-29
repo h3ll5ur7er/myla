@@ -1,0 +1,20 @@
+//~ type error: an actor can't implement 'Store': its method 'name' isn't async, and a call into an actor is awaited
+//~ span: impl Store for Memory {
+// Every method that is called on a value must be async in the trait (D943);
+// one that isn't is named, also beside async ones. A function without `self`
+// never enters an actor, so `kind` may be a plain one.
+trait Store {
+    fun kind() -> str
+    async fun save(self, key: str, value: str)
+    fun name(self) -> str
+}
+
+actor Memory { rows: [str: str] }
+
+impl Store for Memory {
+    fun kind() -> str { return "memory" }
+    fun save(var self, key: str, value: str) { self.rows[key] = value }
+    fun name(self) -> str { return "memory" }
+}
+
+fun main() {}

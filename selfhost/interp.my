@@ -3238,8 +3238,9 @@ impl Interp {
         }
     }
 
-    // Whether the awaited `op` calls something with a `.` that is no actor's
-    // method: a method of another type, a type's function, a field's value.
+    // Whether the awaited `op` calls something with a `.` that is no call into
+    // an actor: a method of another type, a type's function, a field's value,
+    // or a method of the actor's own (`self.m()`), which it is in already.
     #test(interp_on("[int]"), expr_of("f(1)"))[false]
     #test(interp_on("[int]"), expr_of("a.m()"))[true]
     fun off_actors(self, op: Expr) -> bool {
@@ -3248,6 +3249,7 @@ impl Interp {
                 match c.kind {
                     ExprKind.GetField(t, m) => {
                         if self.actor_types.len() == 0 || self.static_calls.contains(op.id) { return true }
+                        match t.kind { ExprKind.Name(n) => { if n == "self" { return true } }, _ => {} }
                         let key = self.type_key(t)
                         return !self.is_actor_type(key) || self.func_idx(format("{}.{}", key, m)) < 0
                     },

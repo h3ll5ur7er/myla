@@ -1,0 +1,160 @@
+// 45. An actor and a struct behind one bound (MYLA-2489): generic code that
+// many tasks run on the same handles. What crosses into an actor or out of
+// it through the bound is a copy, whether its method is a plain one or
+// waits, and no other call comes between an actor's awaits of its own plain
+// methods.
+import std.task as task
+
+trait Store {
+    async fun load(self, key: str) -> [str]
+    async fun save(self, key: str, rows: [str])
+    async fun open(name: str) -> Self
+}
+
+// plain methods, `var self` where the trait has `self`
+actor Memory { rows: [str: [str]], saves: int, torn: int }
+
+impl Store for Memory {
+    // the state's own list: the caller gets a copy
+    fun load(self, key: str) -> [str] { return self.rows.get(key).unwrap_or([]) }
+
+    fun save(var self, key: str, rows: [str]) {
+        self.saves += 1
+        self.rows[key] = rows
+    }
+
+    fun open(name: str) -> Memory { return Memory { rows: [name: [name]], saves: 0, torn: 0 } }
+}
+
+impl Memory {
+    // reads and writes by its awaited plain methods, in one step
+    async fun add(var self, key: str, row: str) -> int {
+        let before = self.saves
+        var rows = await self.load(key)
+        rows.push(row)
+        await self.save(key, rows)
+        if self.saves != before + 1 { self.torn += 1 }
+        return rows.len()
+    }
+
+    fun text(self) -> str {
+        var n = 0
+        for (key, rows) in self.rows.items() { n += rows.len() }
+        return f"{self.rows.len()} keys, {n} rows, {self.torn} torn"
+    }
+}
+
+// methods that wait, over a store of any type: an actor's state is lent to
+// the calls it makes
+actor Cached<S> { store: S, last: [str], key: str }
+
+impl<S: Store> Store for Cached<S> {
+    async fun load(self, key: str) -> [str] {
+        if self.key == key { return self.last }
+        return await self.store.load(key)
+    }
+
+    async fun save(var self, key: str, rows: [str]) {
+        self.last = rows
+        self.key = key
+        await self.store.save(self.key, self.last)
+    }
+
+    async fun open(name: str) -> Cached<S> {
+        let s: S = await S.open(name)
+        return Cached { store: s, last: [], key: "" }
+    }
+}
+
+// a struct with a handle inside: its copies reach the same actor
+struct Named<S> { store: S, name: str }
+
+impl<S: Store> Store for Named<S> {
+    async fun load(self, key: str) -> [str] { return await self.store.load(self.name + key) }
+
+    async fun save(self, key: str, rows: [str]) { await self.store.save(self.name + key, rows) }
+
+    async fun open(name: str) -> Named<S> {
+        await task.yield()
+        let s: S = await S.open(name)
+        return Named { store: s, name: "n." }
+    }
+}
+
+// a struct with nothing shared, its methods plain
+struct Fixed { rows: [str] }
+
+impl Store for Fixed {
+    fun load(self, key: str) -> [str] { return self.rows }
+
+    fun save(self, key: str, rows: [str]) { }
+
+    fun open(name: str) -> Fixed { return Fixed { rows: ["a", "b"] } }
+}
+
+// Saves lists under a key of its own, reads each back and changes its copy.
+async fun write<S: Store>(s: S, key: str, n: int) -> int {
+    var right = 0
+    var rows: [str] = []
+    for i in 0..n {
+        rows.push(f"{key}-{i}")
+        await s.save(key, rows)
+        var back = await s.load(key)
+        back.push("mine")
+        if back.len() == rows.len() + 1 && back[i] == rows[i] { right += 1 }
+    }
+    return right
+}
+
+// Saves the same list from every task, and reads what the others saved.
+async fun share<S: Store>(s: S, rows: [str], n: int) -> int {
+    var right = 0
+    for i in 0..n {
+        await s.save("all", rows)
+        async let child = s.load("all")
+        let mine = await s.load("all")
+        if mine == rows && await child == rows { right += 1 }
+    }
+    return right
+}
+
+async fun run<S: Store>(name: str, tasks: int, n: int) {
+    let s: S = await S.open("all")
+    var jobs: [async () -> int] = []
+    let rows = [name, name + "!", name + "?"]
+    for i in 0..tasks {
+        jobs.push(async () => await write(s, f"k{i}", n))
+        jobs.push(async () => await share(s, rows, n))
+    }
+    var right = 0
+    for k in await task.all(jobs) { right += k }
+    print(f"{name}: {right} right")
+}
+
+async fun add_all(m: Memory, n: int) {
+    for i in 0..n { let k = await m.add("all", f"{i}") }
+}
+
+async fun main() {
+    await run<Memory>("actor", 8, 40)
+    await run<Named<Memory>>("a struct with an actor", 8, 40)
+    await run<Named<Named<Memory>>>("two of them", 8, 20)
+    let m = Memory.open("all")
+    var jobs: [async () -> ()] = []
+    for i in 0..16 { jobs.push(async () => await add_all(m, 50)) }
+    let done = await task.all(jobs)
+    print(await m.text())
+    // one saver, so what is cached is what the store has
+    let c: Cached<Memory> = await Cached.open("all")
+    print(await write(c, "one", 200))
+    let same = await c.load("all")
+    print(same.join(","))
+    // many: a list read is always one that was saved whole
+    var busy: [async () -> int] = []
+    for i in 0..8 { busy.push(async () => await share(c, ["x", "y"], 40)) }
+    var right = 0
+    for k in await task.all(busy) { right += k }
+    print(f"cached: {right} right")
+    let f: Fixed = await Fixed.open("")
+    print(await share(f, ["a", "b"], 100))
+}

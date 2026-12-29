@@ -1,7 +1,7 @@
-//~ type error: an actor can't implement a trait
+//~ type error: an actor can't implement 'Show': its method 'show' isn't async, and a call into an actor is awaited
 //~ span: impl Show for Counter {
-// A trait's methods are called without `await`, which would bypass the
-// actor's isolation (D89).
+// A trait's plain methods are called without `await`, which would bypass the
+// actor's isolation (D89, D943).
 trait Show {
     fun show(self) -> str
 }

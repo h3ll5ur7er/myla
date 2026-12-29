@@ -261,6 +261,165 @@ async fun main() {
     print(await stopped(Slow { steps: 0 }))
 }
 """,
+    "actors_behind_a_bound": r"""// MYLA-2489: actors and structs behind one bound: plain and async methods,
+// `var self` where the trait has `self`, functions without `self`, a struct
+// and an actor that hold any store, and an actor's awaits of its own
+import std.task as task
+
+trait Store {
+    async fun load(self, key: str) -> [str]
+    async fun save(self, key: str, value: str)
+    async fun open(n: int) -> Self
+    fun kind() -> str
+}
+
+actor Memory { rows: [str: [str]], calls: int }
+
+impl Store for Memory {
+    fun load(self, key: str) -> [str] { return self.rows.get(key).unwrap_or([]) }
+
+    fun save(var self, key: str, value: str) {
+        self.calls += 1
+        var xs = self.load(key)
+        xs.push(value)
+        self.rows[key] = xs
+    }
+
+    fun open(n: int) -> Memory { return Memory { rows: ["a": [f"{n}"]], calls: n } }
+
+    fun kind() -> str { return "actor" }
+}
+
+impl Memory {
+    // awaits its own plain methods: no other call comes in between
+    async fun twice(var self, key: str) -> int {
+        let before = self.calls
+        await self.save(key, "x")
+        let xs = await self.load(key)
+        await self.save(key, "y")
+        self.calls = before + 2
+        return xs.len()
+    }
+
+    fun count(self) -> int { return self.calls }
+}
+
+// a handle to an actor, whose methods wait
+actor Slow { inner: Memory, saves: int }
+
+impl Store for Slow {
+    async fun load(self, key: str) -> [str] {
+        await task.yield()
+        return await self.inner.load(key)
+    }
+
+    async fun save(var self, key: str, value: str) {
+        self.saves += 1
+        await self.inner.save(key, value + f"#{self.saves}")
+    }
+
+    async fun open(n: int) -> Slow {
+        await task.sleep(1)
+        return Slow { inner: Memory.open(n), saves: 0 }
+    }
+
+    fun kind() -> str { return "slow actor" }
+}
+
+struct Fixed { rows: [str] }
+
+impl Store for Fixed {
+    fun load(self, key: str) -> [str] { return self.rows }
+    async fun save(self, key: str, value: str) { await task.yield() }
+    fun open(n: int) -> Fixed { return Fixed { rows: [f"{n}"] } }
+    fun kind() -> str { return "struct" }
+}
+
+// a struct that holds any of them, and an actor that does
+struct Logged<S> { store: S, name: str }
+
+impl<S: Store> Store for Logged<S> {
+    async fun load(self, key: str) -> [str] { return (await self.store.load(key)).concat([self.name]) }
+    async fun save(self, key: str, value: str) { await self.store.save(key, self.name + value) }
+    async fun open(n: int) -> Logged<S> {
+        let s: S = await S.open(n)
+        return Logged { store: s, name: "log" }
+    }
+    fun kind() -> str { return "logged " + S.kind() }
+}
+
+actor Shared<S> { store: S, loads: int }
+
+impl<S: Store> Store for Shared<S> {
+    async fun load(self, key: str) -> [str] { return await self.store.load(key) }
+    async fun save(var self, key: str, value: str) {
+        self.loads += 1
+        await self.store.save(key, value)
+    }
+    async fun open(n: int) -> Shared<S> {
+        let s: S = await S.open(n)
+        return Shared { store: s, loads: 0 }
+    }
+    fun kind() -> str { return "shared " + S.kind() }
+}
+
+async fun use_it<S: Store>(n: int) -> str {
+    let s: S = await S.open(n)
+    let again = s
+    await s.save("a", "one")
+    await again.save("a", "two")
+    async let c = s.load("a")
+    async let d = fill(again, 3)
+    let got = await c
+    await d
+    return S.kind() + f": {got.len()} " + (await s.load("a")).join(",")
+}
+
+async fun fill<S: Store>(s: S, n: int) { for i in 0..n { await s.save("b", f"{i}") } }
+
+async fun main() {
+    print(await use_it<Memory>(1))
+    print(await use_it<Slow>(2))
+    print(await use_it<Fixed>(3))
+    print(await use_it<Logged<Memory>>(4))
+    print(await use_it<Shared<Slow>>(5))
+    print(await use_it<Shared<Logged<Shared<Memory>>>>(6))
+    print(await use_it<Shared<Fixed>>(7))
+    let m = Memory.open(8)
+    print(await m.twice("a"))
+    print(await m.count())
+    print((await m.load("a")).join(","))
+}
+""",
+    "actors_behind_a_bound_without_tasks": r"""// MYLA-2489: the same in a program without tasks
+trait Store {
+    async fun load(self) -> [str]
+    async fun add(self, s: str)
+}
+actor Memory { rows: [str], n: int }
+impl Store for Memory {
+    fun load(self) -> [str] { return self.rows }
+    async fun add(var self, s: str) {
+        let had = await self.load()
+        if self.n > 9 { return }
+        self.rows.push(s)
+        self.n = (await self.load()).len() - had.len() + self.n
+    }
+}
+struct Fixed { rows: [str] }
+impl Store for Fixed {
+    fun load(self) -> [str] { return self.rows }
+    fun add(self, s: str) { print("fixed " + s) }
+}
+async fun fill<S: Store>(s: S) -> str {
+    for w in ["a", "b", "c"] { await s.add(w) }
+    return (await s.load()).join(",")
+}
+async fun main() {
+    print(await fill(Memory { rows: ["x"], n: 0 }))
+    print(await fill(Fixed { rows: ["x"] }))
+}
+""",
     # MYLA-2475: a `var self` method of a recursive enum that assigns `self`;
     # `internal error: Tree.put can't be lowered to the IR` natively before
     "var_self_of_a_recursive_enum": r"""// MYLA-2475: a recursive enum's `var self` method assigns `self`: on a
@@ -13482,6 +13641,9 @@ PINNED = {
     "async_trait_methods": 'memory a: 1 2 3 4 5 6 (memory a)\nslow: 5 1 5 2 5 3 (slow)\ntwice memory b after 0: 1 2 3 4 5 6 7 (twice memory b after 3)\ntwice twice s after 0 after 0: 1 1 1 1 1 1 1 1 1 2 1 2 1 2 1 2 1 3 1 3 1 3 1 3 (twice twice s after 6 after 3)\nin memory memory m: 0 1 2 3 (memory m) and 2 memory m2: 2 3 4 5 6 7 (memory m2)\nslow s: 4 1 4 2 4 3 (s) and 2 s2: 9 1 9 2 9 3 (s2)\n14\n6\n2 1 memory f: 4 (memory f) memory f: 1 2 3 4 (memory f)\n2 2 g: 3 1 3 2 3 3 (g) g: 3 1 3 2 3 3 (g)\nmemory child: 9 8 (memory child) | child: 2 1 2 2 2 3 (child)\n9\n122\nown 5 7\nchild memory child\n',
     "async_trait_methods_without_tasks": 'memory closed with 0\n30\ncounter closed at 17\n44\n3\nmemory closed with 2\n',
     "async_trait_methods_cancelled_and_grouped": 'late\ndone 5\nquick 5\nstopped\n24\n28\nstopped\n',
+    # MYLA-2489: new; `an actor can't implement a trait` before
+    "actors_behind_a_bound": 'actor: 3 1,one,two\nslow actor: 3 2,one#1,two#2\nstruct: 1 3\nlogged actor: 4 4,logone,logtwo,log\nshared slow actor: 3 5,one#1,two#2\nshared logged shared actor: 4 6,logone,logtwo,log\nshared struct: 1 7\n2\n10\n8,x,y\n',
+    "actors_behind_a_bound_without_tasks": 'x,a,b,c\nfixed a\nfixed b\nfixed c\nx\n',
     "operator_impls_whose_bounds_hold": 'A7*2\n-A7\na7[3]\nA7:5=z\n3\nA7:5=za7\n6\nA7*3 -A7\na7[1] A7:4=q\n',
     # MYLA-802: new; `cannot infer type parameter(s) T for 'sum3'` before
     # MYLA-1101: new; natively a pointer, `false`, `true`, 2, a pointer, a float's bits before

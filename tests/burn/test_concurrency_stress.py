@@ -177,6 +177,11 @@ EXPECTED = {
     # waiting ones: each task's receiver and its copies its own, every read
     # counted once
     "t44_async_methods_through_a_bound": ("32 right\n3200 rows, 15680 bytes\n", 0),
+    # 45. an actor and a struct behind one bound (MYLA-2489): what crosses is
+    # a copy, and an actor's awaits of its own plain methods are one step
+    "t45_actors_and_structs_behind_one_bound": (
+        "actor: 640 right\na struct with an actor: 640 right\ntwo of them: 320 right\n"
+        "1 keys, 801 rows, 0 torn\n200\nall\ncached: 320 right\n100\n", 0),
 }
 
 # program -> what it writes to standard error (the others write nothing

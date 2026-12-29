@@ -2290,7 +2290,9 @@ impl Lower {
     // and left around it, the result copied deeply (it may share the state's
     // cells, D92) and the arguments' copies gone before it is left (the state
     // may hold them now); then a turn for the others, and its own actor entered
-    // again. False when `op` isn't one.
+    // again. False when `op` isn't one: the actor's own (`await self.m()`, a
+    // plain method awaited for its trait's sake, D942) is an ordinary call, as
+    // this function is in the actor already.
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), stmt_of("x = x + 1"), "let", "b", expr_of("a.b[0]"))[false]
     fun actor_call(var self, cg: CodeGen, s: Stmt, k: str, name: str, op: Expr) -> bool {
         match op.kind {
@@ -2298,7 +2300,7 @@ impl Lower {
                 match callee.kind {
                     ExprKind.GetField(recv, m) => {
                         let at = cg.type_of(recv.id)
-                        if !is_actor_t(at) { return false }
+                        if !is_actor_t(at) || match recv.kind { ExprKind.Name(n) => self.shared_self(n), _ => false } { return false }
                         let rs = self.held_value(cg, recv, format("%actor{}", op.id))
                         var args2: [Expr] = []
                         var i = 0

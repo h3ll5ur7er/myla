@@ -1,0 +1,5 @@
+type error: an actor can't implement 'Eq': its method 'eq' isn't async, and a call into an actor is awaited
+  --> examples/errors/type_actor_operator_trait.my:7:1
+  |
+7 | impl Eq for Counter {
+  | ^^^^^^^^^^^^^^^^^^^^^
