@@ -48,7 +48,7 @@ from .audit import Finding, finding_of
 pub struct RemoteApp {
     priv child: Child,
     priv conn: net.TcpStream,
-    priv lines: net.LineReader,
+    priv lines: io.Buffered<net.TcpStream>,
     priv err: io.Buffered<ChildStderr>,
     priv out: io.Buffered<ChildStdout>,
     // what the program wrote on stderr and stdout so far

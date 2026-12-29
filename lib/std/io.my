@@ -459,17 +459,24 @@ pub struct Buffered<R> {
     priv buf: str,      // bytes read but not returned yet: buf[pos..]
     priv pos: int32,
     priv eof: bool,     // the input has ended
+    priv part: StringBuilder,   // what a line or a count has gathered; empty between two calls
+    priv max: int32,    // the longest line taken, in bytes without its "\n"
+    priv cut: bool,     // the line given last had no "\n"
 }
 
 // A buffered reader of the stream `r`.
 pub fun buffered<R: Read>(r: R) -> Buffered<R> {
-    return Buffered { src: [r], buf: "", pos: 0, eof: false }
+    return reader_of(r)
+}
+
+fun reader_of<R>(r: R) -> Buffered<R> {
+    return Buffered { src: [r], buf: "", pos: 0, eof: false, part: StringBuilder(), max: 2147483647, cut: false }
 }
 
 // A buffered reader of a stream that only a task can read. `buffered(r)` has
 // the async reads too where `r` has both.
 pub fun buffered_async<R: AsyncRead>(r: R) -> Buffered<R> {
-    return Buffered { src: [r], buf: "", pos: 0, eof: false }
+    return reader_of(r)
 }
 
 // A buffered reader of a file descriptor: what `stdin()` and `reader(fd)`
@@ -498,6 +505,29 @@ impl<R> Buffered<R> {
         return self.src[0]
     }
 
+    // Lines of at most `max_line` bytes from now on, without their "\n": a
+    // longer one is `InvalidData`, and stays unread. For a peer you don't
+    // trust, which could fill the memory with one line. A negative limit
+    // stops the program.
+    fun set_max_line(var self, max_line: int) {
+        if max_line < 0 {
+            panic(f"set_max_line: {max_line} is negative")
+        }
+        self.max = max_line
+    }
+
+    // Whether the line given last ended at the end of the input, without a
+    // "\n": a peer that stopped in the middle of a line.
+    fun cut_off(self) -> bool {
+        return self.cut
+    }
+
+    // The bytes read and not yet given (the start of a body after a
+    // protocol's header lines, say), taken out of the reader.
+    fun rest(var self) -> [uint8] {
+        return self.take(self.buf.len())
+    }
+
     // The offset of the first "\n" in the buffer from `start` on, or -1 (by
     // std.str's `find_from`, which the interpreter runs without a step a
     // byte).
@@ -508,11 +538,75 @@ impl<R> Buffered<R> {
         }
     }
 
-    // The line up to `end`, past the "\n" there if there is one.
+    // What the buffer holds put to `part`: a line or a count that goes on
+    // past it. It is gathered there, not in the buffer, so that each byte is
+    // copied once however short the reads.
+    priv fun gather(var self) {
+        self.part.append(self.buf, self.pos, self.buf.len())
+        self.buf = ""
+        self.pos = 0
+    }
+
+    // What was gathered.
+    priv fun gathered(var self) -> str {
+        let s = self.part.build()
+        self.part = StringBuilder()
+        return s
+    }
+
+    // What was gathered unread again.
+    priv fun put_back(var self) {
+        self.gather()
+        self.buf = self.gathered()
+    }
+
+    // The next line if the buffer holds its "\n"; None: more bytes are
+    // needed, those there gathered. `InvalidData` for one past the limit,
+    // as soon as that many bytes of it are there.
+    priv fun line(var self) -> Result<Option<str>, IoError> {
+        let found = self.newline_from(self.pos)
+        let end = if found < 0 { self.buf.len() } else { found }
+        if end - self.pos > self.max - self.part.len() {
+            self.put_back()
+            return Err(IoError.InvalidData)
+        }
+        if found < 0 {
+            self.gather()
+            return Ok(None)
+        }
+        if self.part.len() == 0 { return Ok(Some(self.take_line(end))) }
+        self.part.append(self.buf, self.pos, end)
+        self.pos = end + 1
+        self.cut = false
+        return Ok(Some(self.gathered()))
+    }
+
+    // The line up to the "\n" at `end`.
     priv fun take_line(var self, end: int32) -> str {
         let line = slice(self.buf, self.pos, end)
-        if end < self.buf.len() { self.pos = end + 1 } else { self.pos = end }
+        self.pos = end + 1
+        self.cut = false
         return line
+    }
+
+    // What is left at the end of the input, as a line.
+    priv fun last_line(var self) -> Option<str> {
+        self.cut = self.part.len() > 0
+        if !self.cut { return None }
+        return Some(self.gathered())
+    }
+
+    // The next `n` bytes if the buffer has the rest of them; None: more
+    // bytes are needed, those there gathered.
+    priv fun exact(var self, n: int32) -> Option<str> {
+        let need = n - self.part.len()
+        if self.buf.len() - self.pos < need {
+            self.gather()
+            return None
+        }
+        self.part.append(self.buf, self.pos, self.pos + need)
+        self.pos += need
+        return Some(self.gathered())
     }
 
     // The bytes of one read put after those not yet returned; false for none:
@@ -568,37 +662,21 @@ impl<R: Read> Buffered<R> {
     }
 
     // The next line, without its "\n" (a "\r" before it is kept); a last
-    // line without "\n" counts too. None at the end of the input. A line
-    // longer than what is buffered is gathered in a builder: linear in its
-    // length however short the reads. A failed read leaves what was read of
-    // the line unread.
+    // line without "\n" counts too, and `cut_off` then tells. None at the
+    // end of the input. A failed read leaves what was read of the line
+    // unread.
     fun read_line(var self) -> Result<Option<str>, IoError> {
         let found = self.newline_from(self.pos)
-        if found >= 0 {
-            return Ok(Some(self.take_line(found)))
-        }
-        var line = StringBuilder()
+        if found >= 0 && found - self.pos <= self.max { return Ok(Some(self.take_line(found))) }
         while true {
-            line.append(self.buf, self.pos, self.buf.len())
-            self.buf = ""
-            self.pos = 0
-            let more = self.fill(1)
-            match more {
+            if let Some(line) = self.line()? { return Ok(Some(line)) }
+            match self.fill(1) {
                 Ok(true) => {}
-                Ok(false) => {
-                    if line.len() == 0 { return Ok(None) }
-                    return Ok(Some(line.build()))
-                }
+                Ok(false) => { return Ok(self.last_line()) }
                 Err(e) => {
-                    self.buf = line.build()
+                    self.put_back()
                     return Err(e)
                 }
-            }
-            let end = self.newline_from(0)
-            if end >= 0 {
-                line.append(self.buf, 0, end)
-                self.pos = end + 1
-                return Ok(Some(line.build()))
             }
         }
         unreachable()
@@ -606,33 +684,15 @@ impl<R: Read> Buffered<R> {
 
     // Exactly the next `n` bytes ("" for n <= 0); None if the input ends
     // first, and then the bytes that were there stay unread, as after a
-    // failed read. Linear in `n` however short the reads; a count far past
-    // the input's end isn't allocated.
+    // failed read. A count far past the input's end isn't allocated.
     fun read_exact(var self, n: int32) -> Result<Option<str>, IoError> {
         if n <= 0 { return Ok(Some("")) }
-        var out = StringBuilder()
         while true {
-            let need = n - out.len()
-            if self.buf.len() - self.pos >= need {
-                out.append(self.buf, self.pos, self.pos + need)
-                self.pos = self.pos + need
-                return Ok(Some(out.build()))
-            }
-            out.append(self.buf, self.pos, self.buf.len())
-            self.buf = ""
-            self.pos = 0
-            let more = self.fill(exact_ask(out.len(), n - out.len()))
-            match more {
-                Ok(true) => {}
-                Ok(false) => {
-                    self.buf = out.build()
-                    return Ok(None)
-                }
-                Err(e) => {
-                    self.buf = out.build()
-                    return Err(e)
-                }
-            }
+            if let Some(s) = self.exact(n) { return Ok(Some(s)) }
+            let more = self.fill(exact_ask(self.part.len(), n - self.part.len()))
+            if let Ok(true) = more { continue }
+            self.put_back()
+            return if let Err(e) = more { Err(e) } else { Ok(None) }
         }
         unreachable()
     }
@@ -736,31 +796,16 @@ impl<R: AsyncRead> Buffered<R> {
     // `read_line`, the task waiting for the input.
     async fun read_line_async(var self) -> Result<Option<str>, IoError> {
         let found = self.newline_from(self.pos)
-        if found >= 0 {
-            return Ok(Some(self.take_line(found)))
-        }
-        var line = StringBuilder()
+        if found >= 0 && found - self.pos <= self.max { return Ok(Some(self.take_line(found))) }
         while true {
-            line.append(self.buf, self.pos, self.buf.len())
-            self.buf = ""
-            self.pos = 0
-            let more = await self.fill_async(1)
-            match more {
+            if let Some(line) = self.line()? { return Ok(Some(line)) }
+            match await self.fill_async(1) {
                 Ok(true) => {}
-                Ok(false) => {
-                    if line.len() == 0 { return Ok(None) }
-                    return Ok(Some(line.build()))
-                }
+                Ok(false) => { return Ok(self.last_line()) }
                 Err(e) => {
-                    self.buf = line.build()
+                    self.put_back()
                     return Err(e)
                 }
-            }
-            let end = self.newline_from(0)
-            if end >= 0 {
-                line.append(self.buf, 0, end)
-                self.pos = end + 1
-                return Ok(Some(line.build()))
             }
         }
         unreachable()
@@ -769,29 +814,12 @@ impl<R: AsyncRead> Buffered<R> {
     // `read_exact`, the task waiting for the input.
     async fun read_exact_async(var self, n: int32) -> Result<Option<str>, IoError> {
         if n <= 0 { return Ok(Some("")) }
-        var out = StringBuilder()
         while true {
-            let need = n - out.len()
-            if self.buf.len() - self.pos >= need {
-                out.append(self.buf, self.pos, self.pos + need)
-                self.pos = self.pos + need
-                return Ok(Some(out.build()))
-            }
-            out.append(self.buf, self.pos, self.buf.len())
-            self.buf = ""
-            self.pos = 0
-            let more = await self.fill_async(exact_ask(out.len(), n - out.len()))
-            match more {
-                Ok(true) => {}
-                Ok(false) => {
-                    self.buf = out.build()
-                    return Ok(None)
-                }
-                Err(e) => {
-                    self.buf = out.build()
-                    return Err(e)
-                }
-            }
+            if let Some(s) = self.exact(n) { return Ok(Some(s)) }
+            let more = await self.fill_async(exact_ask(self.part.len(), n - self.part.len()))
+            if let Ok(true) = more { continue }
+            self.put_back()
+            return if let Err(e) = more { Err(e) } else { Ok(None) }
         }
         unreachable()
     }
@@ -1466,6 +1494,66 @@ fun memory_limits() {
     assert(m.bytes().len() == 3, "which changes nothing")
 }
 
+// The lines a reader whose limit is `max` gives of `text`, read `most` bytes
+// at a time, each followed by "|" (" cut" after one without "\n"), then
+// "end", or "invalid" at a line past the limit, with the bytes left.
+#test("one\ntwo\nthree", 2147483647, 2)["one|two|three cut|end"]
+#test("one\ntwo\n", 3, 2)["one|two|end"]
+#test("one\ntwo\n", 3, 100)["one|two|end"]
+#test("one\nfour\n", 3, 100)["one|invalid four\n"]
+#test("one\nfour\n", 3, 3)["one|invalid four\n"]
+#test("one\nfour\n", 3, 8)["one|invalid four"]
+#test("four", 3, 3)["invalid four"]
+#test("four", 3, 4)["invalid four"]
+#test("four", 4, 4)["four cut|end"]
+#test("\n\nx", 0, 1)["||invalid x"]
+#test("", 0, 1)["end"]
+fun lines_given(text: str, max: int, most: int) -> str {
+    var r = buffered(short_reads(from_str(text), most))
+    r.set_max_line(max)
+    var sb = StringBuilder()
+    while true {
+        match r.read_line() {
+            Ok(Some(line)) => sb.append(line + (if r.cut_off() { " cut|" } else { "|" }))
+            Ok(None) => {
+                assert(!r.cut_off(), "the end isn't a line cut off")
+                sb.append("end")
+                break
+            }
+            Err(e) => {
+                assert(e == IoError.InvalidData, "a line past the limit")
+                assert(shown_line(r.read_line()) == "<error>", "and again")
+                let left = r.rest()
+                sb.append("invalid " + text_of(left, 0, left.len()))
+                break
+            }
+        }
+    }
+    return sb.build()
+}
+
+// The limit counts from where it is set, and `rest` hands over what follows
+// the lines given.
+#test
+fun lines_then_bytes() {
+    var r = buffered(from_str("HELLO\n\nbody\nof bytes"))
+    r.set_max_line(5)
+    assert(shown_line(r.read_line()) == "HELLO" && shown_line(r.read_line()) == "", "the head")
+    assert(shown(Ok(r.rest())) == "body\nof bytes", "the rest")
+    assert(r.rest().len() == 0 && shown_line(r.read_line()) == "<end>", "given once")
+    var wide = buffered(from_str("a longer line\n"))
+    wide.set_max_line(3)
+    assert(shown_line(wide.read_line()) == "<error>", "past the limit")
+    wide.set_max_line(100)
+    assert(shown_line(wide.read_line()) == "a longer line", "read with another limit")
+}
+
+#test(-1)[panic("set_max_line: -1 is negative")]
+fun limit_of(max_line: int) {
+    var r = buffered(memory_stream())
+    r.set_max_line(max_line)
+}
+
 // --- the async twins ---
 
 // A stream that only a task reads: one of `parts` a read, and a failure for
@@ -1504,6 +1592,13 @@ async fun buffered_async_without_read() {
     assert(shown_line(await f.read_line_async()) == "abc", "the line read before it is kept")
     assert(shown_line(await f.read_exact_async(3)) == "<error>", "a read fails again")
     assert(shown_line(await f.read_exact_async(3)) == "xyz", "the bytes before it are kept")
+    var few = buffered_async(Drip { parts: ["abc\nd", "efgh", "!"], at: 0 })
+    few.set_max_line(3)
+    assert(shown_line(await few.read_line_async()) == "abc", "a line of the limit's length")
+    assert(shown_line(await few.read_line_async()) == "<error>", "a longer one")
+    assert(shown(Ok(few.rest())) == "defgh", "stays unread")
+    var cut = buffered_async(Drip { parts: ["abc"], at: 0 })
+    assert(shown_line(await cut.read_line_async()) == "abc" && cut.cut_off(), "a line cut off")
 }
 
 // Everything `r` gives, by any stream's `read_async`, written to `w`.
