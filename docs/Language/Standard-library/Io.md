@@ -56,12 +56,12 @@ from std.io import buffered, from_str
 fun main() {
     var lines = buffered(from_str("short\nmuch too long\n"))
     lines.set_max_line(10)
-    print(lines.read_line())
-    print(lines.read_line().is_err())
+    if let Ok(Some(line)) = lines.read_line() { print(line) }
+    if let Err(e) = lines.read_line() { print(e) }
 }
 // output:
-// Ok(Some(short))
-// true
+// short
+// invalid data (InvalidData)
 ```
 
 ## Streams
