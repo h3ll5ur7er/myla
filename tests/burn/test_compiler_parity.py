@@ -1354,11 +1354,13 @@ impl Go for Tally {
 struct Slot { g: any Go, n: int }
 actor Hub { g: any Go, many: [any Go], slot: Slot, seen: [str] }
 impl Hub {
+    #allow(reentrancy)
     async fun one(var self) -> str {
         let xs = await self.g.go(self.seen)
         self.seen.push(f"{xs.len()}")
         return xs.join("")
     }
+    #allow(reentrancy)
     async fun rest(var self) -> str {
         var out = ""
         for i in 0..self.many.len() { out += (await self.many[i].go(self.seen)).join("") + " " }
