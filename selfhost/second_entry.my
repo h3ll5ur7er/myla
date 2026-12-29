@@ -11,7 +11,7 @@
 //   object's or the environment's word, then each argument with a reference of
 //   its own, a struct, tuple, enum or function value by value (D88). When these
 //   don't fit in the argument registers, the arguments come in one heap cell
-//   instead, which the entry frees (`pack`, `given_params`). So a second entry
+//   instead, which the entry frees (`pack`, `own_params`). So a second entry
 //   takes any number of words and never one on the stack, and every `become` of
 //   one is a jump (D119's rule is about the others).
 // - **A function value** (`Lower.become_value`): the entry is the fourth word
@@ -301,7 +301,11 @@ impl CodeGen {
     }
 
     // The type of the function `n` as a value.
-    fun fn_type(self, n: str) -> Type { return Type.TFunc(self.sig_of(n).params, self.sig_of(n).ret) }
+    fun fn_type(self, n: str) -> Type {
+        let sig = self.sig_of(n)
+        let t = Type.TFunc(sig.params, sig.ret)
+        return if sig.has_decl && sig.decl.is_async { Type.TAsync(t) } else { t }
+    }
 
     // The argument words of the ordinary entry of `sig` in an instance.
     fun first_entry_words(self, sig: FuncSig, params: [Type], ret: Option<Type>) -> int32 {
@@ -392,7 +396,7 @@ fun composed(job: ComposeJob) -> Type { return Type.TFunc(tfunc_params(job.l), t
 // for; None: `__compose_call` passes on one word that owns nothing, and its
 // value needs no second entry.
 pub fun compose_job(cg: CodeGen, l: Type, r: Type) -> Option<ComposeJob> {
-    let mid = tfunc_ret(l).expect("a composition of a function without a result")
+    let Some(mid) = tfunc_ret(l) else { return None }
     let typed = is_aggregate(mid) || cg.owns_heap(mid) || is_aggregate_opt(tfunc_ret(r))
     let job = ComposeJob { name: format("__compose_{}_{}", mono_token(l), mono_token(r)), l: l, r: r, typed: typed }
     return if typed || cg.has_second(composed(job)) { Some(job) } else { None }

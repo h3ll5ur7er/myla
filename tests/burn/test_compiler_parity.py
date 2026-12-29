@@ -2799,6 +2799,73 @@ fun main() {
     print(r.f(deep, r))
 }
 """,
+    "become_with_every_kind_of_argument": """// MYLA-2495: second entries with an argument of every kind, more than fit in
+// the registers, vectors, in generic functions, actors and tasks
+import std.task as task
+from std.simd import float32x4
+struct Unit { }
+trait Zero { fun zero() -> Self }
+impl Zero for int { fun zero() -> int { return 0 } }
+impl Zero for str { fun zero() -> str { return "z" } }
+actor Counter { n: int }
+impl Counter {
+    fun count(var self, k: int, f: (int) -> str) -> str {
+        self.n += 1
+        if k == 0 { become f(self.n) }
+        let s = f"{k}"
+        become self.count(k - 1, (x) => if s.len() > 1 { f(x) } else { f(x + 1) })
+    }
+    fun peek(self, k: int, f: (int) -> str) -> str {
+        if k == 0 { become f(self.n) }
+        become self.peek(k - 1, (x) => { become f(x + 1) })
+    }
+}
+fun mixed(a: int8, b: uint8, c: char, d: bool, e: float32, f: float, g: int64, u: (), k: Unit) -> str {
+    return f"{a} {b} {c} {d} {e} {f} {g}"
+}
+fun go(n: int) -> str {
+    let f = mixed
+    let q = (a: int8, b: uint8, c: char, d: bool, e: float32, f: float, g: int64, u: (), k: Unit) => mixed(a - 1, b, c, !d, e * 2.0, -f, g, u, k)
+    if n == 0 { become f(-3, 250, 'x', true, 1.5, 2.25, -5000000000, (), Unit { }) }
+    become q(-3, 250, 'ü', true, 1.5, 2.25, -5000000000, (), Unit { })
+}
+fun vec(v: float32x4, k: (float32x4, int, int, int, int, int) -> float32) -> float32 { become k(v + v, 1, 2, 3, 4, 5) }
+fun sums(n: int, v: float32x4, f: (int, float32x4) -> float32x4) -> float32x4 {
+    if n == 0 { become f(n, v) }
+    become sums(n - 1, v + float32x4.splat(1.0), (m, w) => { become f(m, w + v) })
+}
+fun zeros<T: Zero>(n: int, x: T, f: (T, int) -> str) -> str {
+    let g: (T, int) -> str = (y, m) => { if m > 2 { become f(T.zero(), m) }; become f(y, m) }
+    if n == 0 { become g(x, 5) }
+    become zeros(n - 1, x, g)
+}
+fun pairs(t: (int, str), k: ((int, str)) -> (str, (int, str))) -> (str, (int, str)) { become k((t.0 + 1, t.1 + "p")) }
+fun empty(k: () -> ()) { become k() }
+async fun work(n: int) -> str {
+    let s = f"w{n}"
+    let f: (int) -> str = (x) => { let g = (y: int) => f"{y}" + s; become g(x) }
+    await task.yield()
+    async let c = child(f)
+    let r = await c
+    return r + f(n)
+}
+async fun child(f: (int) -> str) -> str { await task.yield(); return f(7) }
+#main
+async fun main() {
+    print(go(0)); print(go(1))
+    print(vec(float32x4.splat(1.5), (v, a, b, c, d, e) => v.sum() + ((a + b + c + d + e) as float32)))
+    print(sums(5, float32x4.splat(1.0), (n, v) => v).sum())
+    print(zeros(3, 4, (x, m) => f"{x} {m}") + zeros(1, "q", (x, m) => f"{x} {m}"))
+    let base = f"b{1}"
+    let r = pairs((1, "a"), (t) => { return (base, (t.0, t.1 + base)) })
+    print(f"{r.0} {r.1.0} {r.1.1}")
+    empty(() => { print("empty " + base) })
+    let c = Counter { n: 0 }
+    print(await c.count(12, (x) => f"<{x}>"))
+    print(await c.peek(1000, (x) => f"<{x}>"))
+    print(await work(3))
+}
+""",
     # `T.zero()` in async code: across an `await`, in a child task, in an
     # async function's lambda (the interpreter's async evaluator)
     "trait_functions_async": """// D172 (MYLA-384): `T.zero()` in async code: an async generic function,
@@ -13440,6 +13507,7 @@ PINNED = {
     "become_of_a_method_s_partial_application": '1 1x\n1 1x\n1 1x\n1\n1 1x\n5\n5\n5\n5\n5\n3\n110\n1230\n1230\n',
     "composed_and_partial_values": 's3!!\n6 p4uu 4\n1988890\n402 402 1\n6 6 5\na1,ba1,c1\n',
     "become_of_a_value_whose_code_comes_back": '4\nb.\n7\n',
+    "become_with_every_kind_of_argument": '-3 250 x true 1.5 2.25 -5000000000\n-4 250 ü false 3 -2.25 -5000000000\n27\n84\n0 5z 5\nb1 2 apb1\nempty b1\n<22>\n<1013>\n7w33w3\n',
     # MYLA-2494: new, as the program says
     "become_through_a_partial_application": 's1s1g2s1\n1 s1 2 w17 8 6 t0\n1 b3e5 2 3 4 9 e5\n13\n100c1\n30\n',
     # MYLA-384: new; native code gives the same
