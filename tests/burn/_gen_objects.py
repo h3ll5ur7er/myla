@@ -734,7 +734,7 @@ class Case:
         if self.waits[tr] == 1 or rng.random() < 0.25:
             (s, st), (xs, ps) = self.field("str", 0), self.field("ints", 0)
             call = f"look{self.k}_{tr}({n}, {text}, ({s}, {xs}))"
-            self.look(how, place, t, inside, tr, call, self.looked(inside, tr, n, o, (st, ps)), said)
+            self.look(how, place, t, tr, call, self.looked(inside, tr, n, o, (st, ps)), said)
             return
         call = f"move{self.k}_{tr}({n}, {text})"
         out, now = self.moved(inside, tr, n, o)
@@ -742,8 +742,8 @@ class Case:
         if t[0] == "opt":
             self.out += [f"if let Some(x) = {name} {{", "    var y = x", f"    print(await y.{call})", f"    {name} = Some(y)", "}"]
         elif how in ("here", "actor") or key is not None and t[0] == "map":
-            if how == "actor" and self.tasks:
-                now = self.in_actor(place, any_t, tr, n, text, now)
+            if how == "actor":
+                self.in_actor(place, any_t, tr, n, text)
             else:
                 self.out.append(f"print(await {place}.{call})")
         else:
@@ -760,7 +760,7 @@ class Case:
         else:
             v[key] = now
 
-    def look(self, how: str, place: str, t, inside, tr: int, call: str, got: tuple, said: str) -> None:
+    def look(self, how: str, place: str, t, tr: int, call: str, got: tuple, said: str) -> None:
         """`look` awaited on the object at `place`."""
         if t[0] == "opt":
             self.out += [f"if let Some(x) = {place} {{", f"    print((await x.{call}).0)", "}"]
@@ -787,17 +787,15 @@ class Case:
             return [f"let Some(({a}, {b})) = await task.timeout(60000, async () => {call}) else {{ return }}"]
         return [f"let ({a}, {b}) = {call}"]
 
-    def in_actor(self, place: str, any_t: str, tr: int, n: int, text: str, now):
-        """`move` awaited on the object in an actor's state, twice; the
-        object it has then, which goes back to `place`, was handed over by
-        its last call."""
+    def in_actor(self, place: str, any_t: str, tr: int, n: int, text: str) -> None:
+        """`move` awaited on the object of `place` in an actor's state; the
+        object there then goes back to `place`."""
         a, made = self.fresh("Moves") + f"_{self.k}", self.fresh("a")
         deep = self.rng.random() < 0.5
         at = "self.held[0].x" if deep else "self.held"
         self.helpers += [f"struct {a}Slot {{ x: {any_t} }}", f"actor {a} {{ held: {f'[{a}Slot]' if deep else any_t} }}", f"impl {a} {{", f"    async fun go(var self, n: int, o: any {self.trait(tr)}) -> str {{",
                          f"        return await {at}.move{self.k}_{tr}(n, o)", "    }", f"    fun now(self) -> {any_t} {{ return {at} }}", "}"]
         self.out += [f"let {made} = {a} {{ held: {f'[{a}Slot {{ x: {place} }}]' if deep else place} }}", f"print(await {made}.go({n}, {text}))", f"{place} = await {made}.now()"]
-        return now
 
     def build(self, steps: int) -> tuple[str, str, str]:
         """Its declarations, its statements and what they print."""
