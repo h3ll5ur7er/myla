@@ -9,7 +9,8 @@ natively on any number of workers. Like any async function it must be awaited.
 
 And which awaited calls give the others a turn: an actor's method does, a
 plain method awaited for its trait's sake (D942) and a function value in a
-field don't (MYLA-2488)."""
+field don't (MYLA-2488), nor does an actor's plain method that the actor itself
+awaits (MYLA-2489)."""
 import os
 import subprocess
 import tempfile
@@ -98,6 +99,13 @@ impl Counter {
         return self.n
     }
 }
+impl Step for Counter {
+    fun step(var self) -> int { return self.add(1) }
+    fun start(n: int) -> Counter { return Counter { n: n } }
+}
+impl Counter {
+    async fun both(var self) -> int { return await self.step() + await self.step() }
+}
 impl Plain { fun size(self) -> int { return self.n } }
 struct Hooked { hook: async (int) -> int }
 async fun other() -> int {
@@ -116,6 +124,12 @@ async fun main() {
     print(await steps<Plain>("plain"))
     print(await steps<Never>("never waits"))
     print(await steps<Waits>("waits"))
+    print(await steps<Counter>("an actor"))
+    print("an actor's own")
+    async let q = other()
+    print(f"  {await Counter { n: 1 }.both()}")
+    print("  end")
+    print(await q)
     // an actor's method still gives a turn, with a plain method among its arguments
     print("actor")
     async let o = other()
@@ -191,6 +205,8 @@ class TaskYield(unittest.TestCase):
             'plain\n  2\n  3\n  other\n0\n'
             'never waits\n  2\n  3\n  other\n0\n'
             'waits\n  other\n  2\n  3\n0\n'
+            'an actor\n  other\n  2\n  3\n0\n'
+            "an actor's own\n  5\n  end\n  other\n0\n"
             'actor\n  other\n  4\n  end\n0\n'
             'a function value in a field\n  2\n  end\n  other\n0\n')
         for name, got in self.both(self.write("who.my", _WHO_GIVES_A_TURN), ["1"]):

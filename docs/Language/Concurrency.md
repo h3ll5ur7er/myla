@@ -129,7 +129,7 @@ async fun main() {
 - From outside, every call is awaited, and `c` needn't be a `var`.
 - Inside, methods call each other with `self.get()`, without `await`.
 - Arguments and results are copied. Keep big data in the actor and send it small changes.
-- An actor can't implement traits or be derived.
+- An actor can implement a trait whose methods are all async: [[Language/Methods-and-traits#actors-with-traits]]. It can't be derived.
 
 ### State can change during an `await`
 

@@ -1,0 +1,3 @@
+(actor "Counter" [(field "count" (tref "int" []))] [] [] false)
+(impl (tref "Counter" []) [(fun "eq" [(param "other" (tref "Counter" []))] (tref "bool" []) (block [(return (bool true))]) [] [] "self" false)] [] "Eq" [])
+(fun "main" [] nil (block []) [] [] nil false)

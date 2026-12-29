@@ -48,7 +48,7 @@ const COPY_AT: int32 = 24
 const METHODS_AT: int32 = 32
 
 // Where an object's cell holds the value.
-const VALUE_AT: int32 = 8
+pub const VALUE_AT: int32 = 8
 
 // The trait `Format`'s method in a table: a hole and `print` call it
 // (MYLA-2447). A number's, a `bool`'s, a `char`'s and a `str`'s is made for
@@ -67,7 +67,7 @@ pub const ANY_FORMAT: str = "any Format.format"
 const ANY_SPEC: str = "__object_fits"
 
 // The end of the name of a method's second entry, and of its place's.
-const TAKEN: str = "$taken"
+pub const TAKEN: str = "$taken"
 
 // The place of the function that moves a value out of a finished frame back
 // into its cell (`object_back_ir`): a trait's of one method, given out by the
@@ -78,16 +78,6 @@ const BACK: str = "$back"
 #test("Circle.name$taken")[true]
 #test("a$taken")[false] // a module's function
 pub fun is_taken(name: str) -> bool { return name.ends_with(TAKEN) && name.contains(".") }
-
-// How a second entry takes an argument of the type `t`: a struct, tuple or
-// enum by value (D88), its words with references of their own ...
-#test(Type.TStruct("Circle", []))[true]
-#test(Type.TStr)[false]
-#test(Type.TFunc([], None))[false] // stays its caller's, as in every `become`
-pub fun taken_by_value(t: Type) -> bool { return is_aggregate(t) && !is_tfunc(t) }
-
-// ... and a string, list, map, builder or object with a reference of its own.
-pub fun taken_owned(cg: CodeGen, t: Type) -> bool { return !is_aggregate(t) && cg.owns_heap(t) }
 
 // What a function does with objects, in the order of its code: a value of
 // the type `t` becomes one with the trait `name` among its traits; without

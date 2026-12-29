@@ -53,7 +53,7 @@ async fun saves_what_it_fetched() {
 ```
 
 - A field that holds a function is called like a method (`d.http.get(url)`, D178), so the use site reads as an object's.
-- It is the only form that covers **actors** ([[MYLA-2449]]): `impl Saver for Notes` on an actor is `an actor can't implement a trait`.
+- It is the only form that keeps **actors** in a field without a type parameter: an actor may implement a trait ([[MYLA-2489]]), but can't be behind `any` until [[MYLA-2491]].
 - One `Deps` struct for the program keeps signatures short: one parameter, not five.
 - The cost: a record per service written by hand beside its implementation, an indirect call, and a struct literal that names every field (no defaults, no `..base`), so a test that fakes one service of ten spells ten.
 

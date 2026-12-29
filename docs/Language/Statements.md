@@ -246,11 +246,12 @@ fun main() {
 // 100000
 ```
 
-- It calls a function, a method or a function parameter whose result type is the function's own. A built-in function, a variant or a lambda in a local variable won't do, and no `?` may follow.
+- It calls a function, a method or a function value whose result type is the function's own. A built-in function or a variant won't do, and no `?` may follow.
+- What it calls and what it passes may be made in the function that ends: a lambda, a struct, a list.
 - A method with `var self` can only be called on `self`.
-- Past six arguments (a struct counts one for each field), the call may not need more of them than the function itself received. In a generic function that depends on the type: `myla check` accepts the `become`, and `myla build` refuses it for a type with too many fields.
-- What it passes on, the called function owns. So a function value in a struct or an object that a `become` handed over can't be called or passed on by another `become`; use `return` there.
-- It doesn't work in a lambda.
+- A function or method called by its name takes six arguments (a struct counts one for each field), and more only when the function that ends received as many. In a generic function that depends on the type: `myla check` accepts the `become`, and `myla build` refuses it for a type with too many fields. A function value and an object's method take any number, and so does every call from a lambda.
+- In a lambda, the lambda's result type must be known: pass the lambda where a function type is expected, or write the type of its variable.
+- It doesn't work in an async function or in a `defer` block.
 
 It works on an object too, also on one the function has just made. So each state of a machine can be a type of its own that picks the next:
 
@@ -283,6 +284,31 @@ fun main() {
 }
 // output:
 // red after 50000 rounds
+```
+
+A function with more than one recursive call can say what comes next with a function value. Each `become` below leaves one step and takes the rest along, so a tree of any depth is walked:
+
+```myla
+enum Tree { Leaf(int), Node(Tree, Tree) }
+
+fun sum(t: Tree, next: (int) -> int) -> int {
+    match t {
+        Leaf(n) => { become next(n) }
+        Node(l, r) => {
+            become sum(l, (a) => {
+                become sum(r, (b) => { become next(a + b) })
+            })
+        }
+    }
+}
+
+fun main() {
+    var tree = Tree.Leaf(1)
+    for i in 0..20000 { tree = Tree.Node(tree, Tree.Leaf(1)) }
+    print(sum(tree, (total) => total))
+}
+// output:
+// 20001
 ```
 
 Without `become`, a recursion that is too deep ends with `stack overflow`.

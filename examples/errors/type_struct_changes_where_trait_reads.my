@@ -1,0 +1,22 @@
+//~ type error: method 'save' in impl of trait 'Store' for 'Cache' has receiver 'var self' but the trait declares 'self'
+//~ span: fun save(var self, key: str) { self.keys.push(key) }
+// An actor may write `var self` where the trait has `self`, as its handle
+// stays the same (D943). A struct may not: who holds it in a `let` would see
+// it change.
+trait Store {
+    async fun save(self, key: str)
+}
+
+actor Memory { keys: [str] }
+
+impl Store for Memory {
+    fun save(var self, key: str) { self.keys.push(key) }
+}
+
+struct Cache { keys: [str] }
+
+impl Store for Cache {
+    fun save(var self, key: str) { self.keys.push(key) }
+}
+
+fun main() {}

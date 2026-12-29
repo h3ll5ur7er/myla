@@ -261,6 +261,165 @@ async fun main() {
     print(await stopped(Slow { steps: 0 }))
 }
 """,
+    "actors_behind_a_bound": r"""// MYLA-2489: actors and structs behind one bound: plain and async methods,
+// `var self` where the trait has `self`, functions without `self`, a struct
+// and an actor that hold any store, and an actor's awaits of its own
+import std.task as task
+
+trait Store {
+    async fun load(self, key: str) -> [str]
+    async fun save(self, key: str, value: str)
+    async fun open(n: int) -> Self
+    fun kind() -> str
+}
+
+actor Memory { rows: [str: [str]], calls: int }
+
+impl Store for Memory {
+    fun load(self, key: str) -> [str] { return self.rows.get(key).unwrap_or([]) }
+
+    fun save(var self, key: str, value: str) {
+        self.calls += 1
+        var xs = self.load(key)
+        xs.push(value)
+        self.rows[key] = xs
+    }
+
+    fun open(n: int) -> Memory { return Memory { rows: ["a": [f"{n}"]], calls: n } }
+
+    fun kind() -> str { return "actor" }
+}
+
+impl Memory {
+    // awaits its own plain methods: no other call comes in between
+    async fun twice(var self, key: str) -> int {
+        let before = self.calls
+        await self.save(key, "x")
+        let xs = await self.load(key)
+        await self.save(key, "y")
+        self.calls = before + 2
+        return xs.len()
+    }
+
+    fun count(self) -> int { return self.calls }
+}
+
+// a handle to an actor, whose methods wait
+actor Slow { inner: Memory, saves: int }
+
+impl Store for Slow {
+    async fun load(self, key: str) -> [str] {
+        await task.yield()
+        return await self.inner.load(key)
+    }
+
+    async fun save(var self, key: str, value: str) {
+        self.saves += 1
+        await self.inner.save(key, value + f"#{self.saves}")
+    }
+
+    async fun open(n: int) -> Slow {
+        await task.sleep(1)
+        return Slow { inner: Memory.open(n), saves: 0 }
+    }
+
+    fun kind() -> str { return "slow actor" }
+}
+
+struct Fixed { rows: [str] }
+
+impl Store for Fixed {
+    fun load(self, key: str) -> [str] { return self.rows }
+    async fun save(self, key: str, value: str) { await task.yield() }
+    fun open(n: int) -> Fixed { return Fixed { rows: [f"{n}"] } }
+    fun kind() -> str { return "struct" }
+}
+
+// a struct that holds any of them, and an actor that does
+struct Logged<S> { store: S, name: str }
+
+impl<S: Store> Store for Logged<S> {
+    async fun load(self, key: str) -> [str] { return (await self.store.load(key)).concat([self.name]) }
+    async fun save(self, key: str, value: str) { await self.store.save(key, self.name + value) }
+    async fun open(n: int) -> Logged<S> {
+        let s: S = await S.open(n)
+        return Logged { store: s, name: "log" }
+    }
+    fun kind() -> str { return "logged " + S.kind() }
+}
+
+actor Shared<S> { store: S, loads: int }
+
+impl<S: Store> Store for Shared<S> {
+    async fun load(self, key: str) -> [str] { return await self.store.load(key) }
+    async fun save(var self, key: str, value: str) {
+        self.loads += 1
+        await self.store.save(key, value)
+    }
+    async fun open(n: int) -> Shared<S> {
+        let s: S = await S.open(n)
+        return Shared { store: s, loads: 0 }
+    }
+    fun kind() -> str { return "shared " + S.kind() }
+}
+
+async fun use_it<S: Store>(n: int) -> str {
+    let s: S = await S.open(n)
+    let again = s
+    await s.save("a", "one")
+    await again.save("a", "two")
+    async let c = s.load("a")
+    async let d = fill(again, 3)
+    let got = await c
+    await d
+    return S.kind() + f": {got.len()} " + (await s.load("a")).join(",")
+}
+
+async fun fill<S: Store>(s: S, n: int) { for i in 0..n { await s.save("b", f"{i}") } }
+
+async fun main() {
+    print(await use_it<Memory>(1))
+    print(await use_it<Slow>(2))
+    print(await use_it<Fixed>(3))
+    print(await use_it<Logged<Memory>>(4))
+    print(await use_it<Shared<Slow>>(5))
+    print(await use_it<Shared<Logged<Shared<Memory>>>>(6))
+    print(await use_it<Shared<Fixed>>(7))
+    let m = Memory.open(8)
+    print(await m.twice("a"))
+    print(await m.count())
+    print((await m.load("a")).join(","))
+}
+""",
+    "actors_behind_a_bound_without_tasks": r"""// MYLA-2489: the same in a program without tasks
+trait Store {
+    async fun load(self) -> [str]
+    async fun add(self, s: str)
+}
+actor Memory { rows: [str], n: int }
+impl Store for Memory {
+    fun load(self) -> [str] { return self.rows }
+    async fun add(var self, s: str) {
+        let had = await self.load()
+        if self.n > 9 { return }
+        self.rows.push(s)
+        self.n = (await self.load()).len() - had.len() + self.n
+    }
+}
+struct Fixed { rows: [str] }
+impl Store for Fixed {
+    fun load(self) -> [str] { return self.rows }
+    fun add(self, s: str) { print("fixed " + s) }
+}
+async fun fill<S: Store>(s: S) -> str {
+    for w in ["a", "b", "c"] { await s.add(w) }
+    return (await s.load()).join(",")
+}
+async fun main() {
+    print(await fill(Memory { rows: ["x"], n: 0 }))
+    print(await fill(Fixed { rows: ["x"] }))
+}
+""",
     "async_object_methods": r"""// MYLA-2490: async methods of an object: structs, enums, a recursive one,
 // generic and built-in types, copies, nested objects, children, a lambda
 import std.task as task
@@ -3242,6 +3401,427 @@ fun main() {
     print(self_made(1, 2, 3, 4, 5, 6, 7, 5))
     print(last(counts(0, 2, 3, 4, 5, 6, f"c{1}", _), 100))
     print(one(gives((x) => x * base.len(), 1, 2, 3, 4, 5, 6, _), 3))
+}
+""",
+    "become_walks_a_tree_with_continuations": """// MYLA-2495: continuation-passing code: a tree walked with function values made
+// at each step, each called by `become` once, in constant stack
+enum Tree { Leaf(int), Node(Tree, Tree) }
+fun visit(t: Tree, k: (int) -> int) -> int {
+    match t {
+        Leaf(n) => { become k(n) }
+        Node(l, r) => { become visit(l, (a) => { become visit(r, (b) => { become k((a + b) % 1000003) }) }) }
+    }
+}
+// a continuation given strings, the text it returns longer at each step
+fun spell(t: Tree, seen: int, k: (str, int) -> str) -> str {
+    match t {
+        Leaf(n) => {
+            let s = f"{n % 10}"
+            become k(s, seen + 1)
+        }
+        Node(l, r) => {
+            become spell(l, seen, (a, x) => {
+                become spell(r, x, (b, y) => {
+                    let both = if a.len() + b.len() < 8 { a + b } else { b }
+                    become k(both, y)
+                })
+            })
+        }
+    }
+}
+struct Seen { sum: int64, last: str, count: int }
+fun gather(t: Tree, s: Seen, k: (Seen) -> Seen) -> Seen {
+    match t {
+        Leaf(n) => { become k(Seen { sum: s.sum + (n as int64), last: f"l{n}", count: s.count + 1 }) }
+        Node(l, r) => { become gather(l, s, (x) => { become gather(r, x, k) }) }
+    }
+}
+fun left(n: int) -> Tree {
+    var t = Tree.Leaf(1)
+    for i in 0..n { t = Tree.Node(t, Tree.Leaf(i % 7)) }
+    return t
+}
+fun right(n: int) -> Tree {
+    var t = Tree.Leaf(1)
+    for i in 0..n { t = Tree.Node(Tree.Leaf(i % 7), t) }
+    return t
+}
+fun main() {
+    let deep = 20000
+    for t in [left(deep), right(deep)] {
+        print(visit(t, (n) => n * 2))
+        print(spell(t, 0, (s, n) => f"{s} {n}"))
+        let g = gather(t, Seen { sum: 0, last: "", count: 0 }, (s) => s)
+        print(f"{g.sum} {g.last} {g.count}")
+    }
+}
+""",
+    "become_of_every_function_value": """// MYLA-2495: `become` on every kind of function value, made in the function
+// that calls it or handed over with what holds it
+struct Handler { done: (int) -> int, name: str }
+struct Point { x: int, y: int, tag: str }
+struct Loop { f: (int, Loop) -> str }
+fun apply(f: (int) -> int, n: int) -> int { return f(n) }
+fun run(h: Handler, n: int) -> int {
+    if n == 0 { become h.done(1) }
+    if n == 1 { become apply(h.done, 1) }
+    become run(Handler { done: h.done, name: h.name + "" }, n - 1)
+}
+fun inc(n: int) -> int { return n + 1 }
+fun shout(s: str, n: int) -> str { return s + f"!{n}" }
+fun mark(p: Point) -> Point { return Point { x: p.x + 1, y: p.y, tag: p.tag + "m" } }
+fun many(a: int, s: str, xs: [int], p: Point, h: (int) -> int, f: int, k: int, l: Loop) -> str {
+    if k == 0 { return f"{a} {s} {xs.len()} {p.tag} {h(f)}" }
+    become l.f(k - 1, l)
+}
+// function values of every kind called by `become`, each made here
+fun named(n: int) -> int {
+    let f = inc
+    become f(n)
+}
+fun with_text(n: int) -> str {
+    let f = shout
+    let s = f"t{n}"
+    become f(s, n)
+}
+fun with_struct(n: int) -> Point {
+    let f = mark
+    become f(Point { x: n, y: 2, tag: f"p{n}" })
+}
+fun captured(n: int) -> str {
+    let s = f"c{n}"
+    let xs = [n, n + 1]
+    let p = Point { x: n, y: 1, tag: s + "'" }
+    let f = (m: int) => f"{s} {xs.len()} {p.tag} {m}"
+    become f(n + 1)
+}
+fun partial_named(n: int) -> str {
+    let f = shout(f"a{n}", _)
+    become f(n)
+}
+fun partial_value(n: int) -> str {
+    let g = shout
+    let f = g(_, n)
+    become f(f"b{n}")
+}
+fun composed(n: int) -> str {
+    let f = inc >> inc >> ((x: int) => f"o{x}") >> ((s: str) => s + s)
+    become f(n)
+}
+fun composed_structs(n: int) -> Point {
+    let f = ((x: int) => Point { x: x, y: x, tag: f"q{x}" }) >> mark >> mark
+    become f(n)
+}
+fun from_list(n: int) -> int {
+    let fs = [inc, (x: int) => x * n, (x: int) => x - 1]
+    become fs[n % 3](10)
+}
+fun passes(n: int) -> int {
+    let b = [n]
+    become apply((x) => x + b[0], 5)
+}
+fun left_out(n: int, f: (int) -> int = (x: int) => x + 1) -> int { return f(n) }
+fun ahead(n: int) -> int { become left_out(n) }
+fun maybe(n: int, k: (Option<str>) -> Option<str>) -> Option<str> {
+    if n % 2 == 0 { become k(None) }
+    become k(Some(f"m{n}"))
+}
+fun void_one(n: int) {
+    let f = (s: str) => { print(s + f"{n}") }
+    become f(f"v{n}")
+}
+// a value of the caller's, one of this function's own, in turn
+fun turns(f: (int) -> int, n: int, acc: int) -> int {
+    if n == 0 { become f(acc) }
+    if n % 2 == 0 { become turns(f, n - 1, acc + 1) }
+    let g = (x: int) => (f(x) + 1) % 1009
+    become turns(if n % 5 == 0 { g } else { f }, n - 1, acc)
+}
+// generic
+fun fold<T, U>(xs: [T], i: int, acc: U, step: (U, T) -> U, k: (U) -> str) -> str {
+    if i == xs.len() { become k(acc) }
+    become fold(xs, i + 1, step(acc, xs[i]), step, (u) => { become k(u) })
+}
+trait Runs {
+    fun run(self, n: int, f: (str) -> str) -> str
+}
+impl Runs for Point {
+    fun run(self, n: int, f: (str) -> str) -> str {
+        if n == 0 { become f(self.tag) }
+        let o: any Runs = f"{n}"
+        become o.run(n - 1, (s) => { become f(s + self.tag) })
+    }
+}
+impl Runs for str {
+    fun run(self, n: int, f: (str) -> str) -> str {
+        if n == 0 { become f(self) }
+        let o: any Runs = Point { x: n, y: n, tag: f"p{n}" }
+        become o.run(n - 1, (s) => { become f(self) })
+    }
+}
+// a function value in an object that a `become` handed over
+trait Says {
+    fun say(self, f: (str) -> int, n: int) -> int
+}
+impl Says for Handler {
+    fun say(self, f: (str) -> int, n: int) -> int {
+        if n == 0 { become self.done(n) }
+        if n == 1 { become f(self.name) }
+        let s: any Says = Handler { done: self.done, name: self.name + "" }
+        become s.say(f, n - 2)
+    }
+}
+fun bounded<R: Runs>(r: R, n: int) -> str { become r.run(n, (s) => s + ".") }
+struct Count { n: int, log: [str] }
+impl Count {
+    fun step(var self, n: int, f: (int) -> str) -> str {
+        self.n += 1
+        if self.log.len() < 3 { self.log.push(f(n)) }
+        if n == 0 { become f(self.n) }
+        become self.step(n - 1, (x) => f"<{x + n - n}>")
+    }
+}
+// in a function value of its own
+fun lambdas(n: int) -> str {
+    let even: (int, str) -> str = (x, s) => { if x > 5 { return s }; become shout(s + "e", x) }
+    let odd: (int, str) -> str = (x, s) => { become even(x + 1, s + "o") }
+    let f: (int) -> str = (x) => {
+        defer { print(f"d{x}") }
+        if x % 2 == 0 { become even(x, f"{n}") }
+        become odd(x, f"{n}")
+    }
+    return f(n) + f(n + 1)
+}
+fun wide(f: (int, int, int, int, int, int, int, int, Loop) -> str) -> Loop {
+    return Loop { f: f(1, 2, 3, 4, 5, 6, 7, _, _) }
+}
+fun nine(a: int, b: int, c: int, d: int, e: int, f: int, g: int, k: int, l: Loop) -> str {
+    if k == 0 { return f"{a + b + c + d + e + f + g}" }
+    become l.f(k - 1, l)
+}
+fun main() {
+    let deep = 20000
+    let xs = [1, 2]
+    print(run(Handler { done: (x) => x + xs.len(), name: f"{1}" }, 5))
+    print(run(Handler { done: inc, name: f"{1}" }, deep))
+    let h: any Says = Handler { done: (x) => x + xs.len(), name: f"{12}" }
+    print(h.say((s) => s.len(), deep) + h.say((s) => s.len(), deep + 1))
+    print(named(4) + from_list(3) + from_list(4) + from_list(5) + passes(7) + ahead(8))
+    print(with_text(1) + captured(2) + partial_named(3) + partial_value(4) + composed(5))
+    let p = with_struct(3)
+    let q = composed_structs(6)
+    print(f"{p.x}{p.tag} {q.x}{q.tag}")
+    print(maybe(3, (o) => { return match o { Some(s) => Some(s + "?"), None => Some("none") } }).unwrap_or("-"))
+    print(maybe(4, (o) => o).unwrap_or("-"))
+    void_one(9)
+    print(turns((x) => x + xs.len(), 5000, 0))
+    print(fold([1, 2, 3], 0, "", (s, x) => s + f"{x}", (s) => s + "#"))
+    print(fold(["a", "b"], 0, 0, (n, s) => n + s.len(), (n) => f"{n}"))
+    print(bounded(Point { x: 0, y: 0, tag: "R" }, 1) + bounded("r", 4) + bounded(f"r{1}", 3))
+    print(bounded("r", deep))
+    var c = Count { n: 0, log: [] }
+    print(c.step(deep, (x) => f"[{x}]") + f" {c.n} {c.log[0]}{c.log[1]}")
+    print(lambdas(2))
+    print(lambdas(7))
+    let l = Loop { f: many(1, f"s{1}", [1, 2], Point { x: 1, y: 2, tag: f"w{1}" }, (x) => x + xs.len(), 5, _, _) }
+    print(l.f(deep, l))
+    let w = wide(nine)
+    print(w.f(deep, w))
+}
+""",
+    "become_of_a_method_s_partial_application": """// MYLA-2495: a partial application of a `var self` method, which owns the
+// receiver it changes, called by `become` over and over
+struct C { n: int, s: str }
+impl C {
+    fun add(var self, a: int, l: L) -> str {
+        self.n += a
+        self.s = if self.s.len() > 3 { "q" } else { self.s + "x" }
+        if a == 0 { return f"{self.n} {self.s}" }
+        if a % 2 == 0 { become self.again(a, l) }
+        become l.f(a - 1, l)
+    }
+    fun again(var self, a: int, l: L) -> str {
+        self.n += 1000
+        become self.add(a - 1, l)
+    }
+}
+struct L { f: (int, L) -> str }
+struct M { f: (int, M) -> int }
+impl int { fun inc(var self, a: int, l: M) -> int { self = self + a; if a == 0 { return self }; if a % 3 == 0 { become self.inc(a - 1, l) }; become l.f(a - 1, l) } }
+impl [int] { fun more(var self, a: int, l: M) -> int { self.push(a); if a == 0 { return self.len() }; if a % 2 == 1 { become self.more(a - 1, l) }; become l.f(a - 1, l) } }
+enum E { A, B(str, int) }
+impl E { fun turn(var self, a: int, l: L) -> str {
+    self = match self { A => E.B(f"{a}", a), B(s, n) => E.B(f"{n}" + s[:2], a) }
+    if a == 0 { return match self { A => "a", B(s, n) => s + f"{n}" } }
+    if a % 4 == 0 { become l.f(a - 1, l) }
+    become self.turn(a - 1, l)
+} }
+fun main() {
+    let deep = 20000
+    var c = C { n: 1, s: f"{1}" }
+    let l = L { f: c.add(_, _) }
+    print(l.f(1, l)); print(l.f(1, l)); print(l.f(2, l)); print(c.n)
+    print(l.f(deep, l))
+    let k = 5
+    let m = M { f: k.inc(_, _) }
+    print(m.f(1, m)); print(m.f(3, m)); print(m.f(deep, m))
+    let xs = [1, 2, 3]
+    let o = M { f: xs.more(_, _) }
+    print(o.f(1, o)); print(o.f(deep, o)); print(xs.len())
+    let e = E.A
+    let q = L { f: e.turn(_, _) }
+    print(q.f(1, q)); print(q.f(deep, q)); print(q.f(3, q))
+}
+""",
+    "composed_and_partial_values": """// MYLA-2531: a composition whose functions give strings and structs (native
+// code passed a struct's result as if it were one word), its value in between
+// released; MYLA-2532: a partial application of a `var self` method changes a
+// copy at each call (it kept the change, and a number's was read as an address)
+struct P { x: int, s: str }
+fun word(n: int) -> str { return f"s{n}" }
+fun loud(s: str) -> str { return s + "!" }
+fun made(n: int) -> P { return P { x: n, s: f"p{n}" } }
+fun up(p: P) -> P { return P { x: p.x + 1, s: p.s + "u" } }
+fun size(s: str) -> int { return s.len() }
+struct C { n: int, s: str }
+impl C {
+    fun add(var self, a: int, b: int) -> int {
+        self.n += a + b
+        self.s = self.s + "x"
+        return self.n * 100 + self.s.len()
+    }
+}
+impl int {
+    fun inc(var self, a: int) -> int {
+        self = self + a
+        return self
+    }
+}
+impl [str] {
+    fun joined(var self, s: str) -> [str] {
+        self.push(s)
+        return self
+    }
+}
+fun main() {
+    print((word >> loud >> loud)(3))
+    let r = (made >> up >> up)(4)
+    print(f"{r.x} {r.s} {(made >> up >> ((p: P) => p.s) >> size)(12)}")
+    let f = word >> size
+    var t = 0
+    for i in 0..300000 { t += f(i) }
+    print(t)
+    var c = C { n: 1, s: f"{1}" }
+    let add = c.add(_, 2)
+    print(f"{add(1)} {add(1)} {c.n}")
+    var k = 5
+    let inc = k.inc(_)
+    print(f"{inc(1)} {inc(1)} {k}")
+    let xs = [f"a{1}"]
+    let more = xs.joined(_)
+    print(more("b").join(",") + more("c").join(",") + f"{xs.len()}")
+}
+""",
+    "become_of_a_value_whose_code_comes_back": """// MYLA-2495: function values whose ordinary code calls and comes back: a function
+// of many words by value, a composition of functions of strings, a partial
+// application of a function value of many words (MYLA-2526)
+struct A { f: (int, A) -> str }
+struct P { a: int, b: int, c: int, s: str }
+fun word(n: int, a: A) -> str { return f"{n}" }
+fun dec(p: P) -> P { return P { a: p.a - 1, b: p.b, c: p.c, s: p.s } }
+struct B { f: (P) -> int }
+struct D { f: (int, P, P, D) -> int }
+fun wide(n: int, p: P, q: P, d: D) -> int {
+    if n == 0 { return p.a + q.s.len() }
+    if n == 1 { become wide(0, P { a: p.a + 1, b: 0, c: 0, s: q.s }, q, d) }
+    become d.f(n - 1, p, q, d)
+}
+struct E { f: (str) -> str, n: int }
+fun step(e: E, s: str) -> str {
+    if e.n == 0 { return s }
+    become e.f(s)
+}
+fun chain(n: int, k: (str) -> str) -> str {
+    if n == 0 { become k("a") }
+    become chain(n - 1, ((s: str) => if s.len() > 4 { "b" } else { s + "c" }) >> k)
+}
+fun relay(f: (int, int, int, int, int, int, int, R) -> int, n: int, r: R) -> int { become f(1, 2, 3, 4, 5, 6, n, r) }
+struct R { f: (int, R) -> int }
+fun main() {
+    let deep = 20000
+    let d = D { f: wide }
+    let p = P { a: 1, b: 2, c: 3, s: f"p{1}" }
+    print(d.f(deep, p, p, d))
+    print(chain(deep, (s) => s + "."))
+    let r = R { f: relay((a, b, c, d, e, f, n, r) => { if n == 0 { return a + f }; become r.f(n - 1, r) }, _, _) }
+    print(r.f(deep, r))
+}
+""",
+    "become_with_every_kind_of_argument": """// MYLA-2495: second entries with an argument of every kind, more than fit in
+// the registers, vectors, in generic functions, actors and tasks
+import std.task as task
+from std.simd import float32x4
+struct Unit { }
+trait Zero { fun zero() -> Self }
+impl Zero for int { fun zero() -> int { return 0 } }
+impl Zero for str { fun zero() -> str { return "z" } }
+actor Counter { n: int }
+impl Counter {
+    fun count(var self, k: int, f: (int) -> str) -> str {
+        self.n += 1
+        if k == 0 { become f(self.n) }
+        let s = f"{k}"
+        become self.count(k - 1, (x) => if s.len() > 1 { f(x) } else { f(x + 1) })
+    }
+    fun peek(self, k: int, f: (int) -> str) -> str {
+        if k == 0 { become f(self.n) }
+        become self.peek(k - 1, (x) => { become f(x + 1) })
+    }
+}
+fun mixed(a: int8, b: uint8, c: char, d: bool, e: float32, f: float, g: int64, u: (), k: Unit) -> str {
+    return f"{a} {b} {c} {d} {e} {f} {g}"
+}
+fun go(n: int) -> str {
+    let f = mixed
+    let q = (a: int8, b: uint8, c: char, d: bool, e: float32, f: float, g: int64, u: (), k: Unit) => mixed(a - 1, b, c, !d, e * 2.0, -f, g, u, k)
+    if n == 0 { become f(-3, 250, 'x', true, 1.5, 2.25, -5000000000, (), Unit { }) }
+    become q(-3, 250, 'ü', true, 1.5, 2.25, -5000000000, (), Unit { })
+}
+fun vec(v: float32x4, k: (float32x4, int, int, int, int, int) -> float32) -> float32 { become k(v + v, 1, 2, 3, 4, 5) }
+fun sums(n: int, v: float32x4, f: (int, float32x4) -> float32x4) -> float32x4 {
+    if n == 0 { become f(n, v) }
+    become sums(n - 1, v + float32x4.splat(1.0), (m, w) => { become f(m, w + v) })
+}
+fun zeros<T: Zero>(n: int, x: T, f: (T, int) -> str) -> str {
+    let g: (T, int) -> str = (y, m) => { if m > 2 { become f(T.zero(), m) }; become f(y, m) }
+    if n == 0 { become g(x, 5) }
+    become zeros(n - 1, x, g)
+}
+fun pairs(t: (int, str), k: ((int, str)) -> (str, (int, str))) -> (str, (int, str)) { become k((t.0 + 1, t.1 + "p")) }
+fun empty(k: () -> ()) { become k() }
+async fun work(n: int) -> str {
+    let s = f"w{n}"
+    let f: (int) -> str = (x) => { let g = (y: int) => f"{y}" + s; become g(x) }
+    await task.yield()
+    async let c = child(f)
+    let r = await c
+    return r + f(n)
+}
+async fun child(f: (int) -> str) -> str { await task.yield(); return f(7) }
+#main
+async fun main() {
+    print(go(0)); print(go(1))
+    print(vec(float32x4.splat(1.5), (v, a, b, c, d, e) => v.sum() + ((a + b + c + d + e) as float32)))
+    print(sums(5, float32x4.splat(1.0), (n, v) => v).sum())
+    print(zeros(3, 4, (x, m) => f"{x} {m}") + zeros(1, "q", (x, m) => f"{x} {m}"))
+    let base = f"b{1}"
+    let r = pairs((1, "a"), (t) => { return (base, (t.0, t.1 + base)) })
+    print(f"{r.0} {r.1.0} {r.1.1}")
+    empty(() => { print("empty " + base) })
+    let c = Counter { n: 0 }
+    print(await c.count(12, (x) => f"<{x}>"))
+    print(await c.peek(1000, (x) => f"<{x}>"))
+    print(await work(3))
 }
 """,
     # `T.zero()` in async code: across an `await`, in a child task, in an
@@ -13474,6 +14054,13 @@ class TestCompilerParity(unittest.TestCase):
             ("become_in_an_actor_s_method", "", "", "true\ntrue\n1 2 cells\n1 2 cells\n3 cells\n9 2 cells\n"),
             ("become_through_a_partial_application", "", "",
              "s1s1g2s1\n1 s1 2 w17 8 6 t0\n1 b3e5 2 3 4 9 e5\n13\n100c1\n30\n"),
+            ("become_walks_a_tree_with_continuations", "", "",
+             '1999984\n60 1000001\n2999998 l0 1000001\n1999984\n5432101 1000001\n2999998 l1 1000001\n'),
+            ("become_of_every_function_value", "", "",
+             "3\n2\n4\n86\nt1!1c2 2 c2' 3a3!3b4!4o7o7\n4p3m 8q6mm\nm3?\n-\nv99\n984\n123#\n2\n1R.r.r1.\nr.\n<1000001> 1000001 [1000000]<999999>\nd2\nd3\n2e!22oe!4\nd7\nd8\n7o7\n1 s1 2 w1 7\n28\n"),
+            ("become_of_a_method_s_partial_application", "", "",
+             '1 1x\n1 1x\n1 1x\n1\n1 1x\n5\n5\n5\n5\n5\n3\n110\n1230\n1230\n'),
+            ("become_of_a_value_whose_code_comes_back", "", "", "4\nb.\n7\n"),
             ("bound_method_become", "100000", "3000000",
              "circle 2a1, s1, 3 numbers, 7\ncircle 3a1+0 circle 2s1+0 circle 1+0 circle 7+0\n"
              "circle 2a1x! circle 4a1a1y! circle 2a1z 3 numbers circle 2a1\n3\n"),
@@ -13486,6 +14073,14 @@ class TestCompilerParity(unittest.TestCase):
                 if old:
                     source = source.replace(old, new)
                 self.assertEqual(build_and_run(source, timeout=60), (expected, 0))
+
+    def test_become_runs_deep_interpreted(self):
+        # MYLA-2495: the interpreter's stack doesn't grow either (it holds
+        # fewer than 10,000 calls)
+        source = PROGRAMS["become_walks_a_tree_with_continuations"].replace("let deep = 20000", "let deep = 50000")
+        with tempfile.TemporaryDirectory() as tmp:
+            ran = selfhost_run(write_program(tmp, source))
+        self.assertEqual(ran, ("299996\n6012345 50001\n149998 l5 50001\n299996\n5432101 50001\n149998 l1 50001\n", "", 0))
 
     def test_become_releases_the_values_it_copies(self):
         # MYLA-131: each step's copy, with a longer string, is released; kept,
@@ -13864,6 +14459,13 @@ PINNED = {
     "trait_functions_become": '3\n7\n',
     # MYLA-2476: new, as the program says
     "bound_method_become": 'circle 2a1, s1, 3 numbers, 7\ncircle 3a1+0 circle 2s1+0 circle 1+0 circle 7+0\ncircle 2a1x! circle 4a1a1y! circle 2a1z 3 numbers circle 2a1\n3\n',
+    # MYLA-2495, MYLA-2531, MYLA-2532: new, as the programs say
+    "become_walks_a_tree_with_continuations": '119996\n60 20001\n59998 l0 20001\n119996\n5432101 20001\n59998 l1 20001\n',
+    "become_of_every_function_value": "3\n2\n4\n86\nt1!1c2 2 c2' 3a3!3b4!4o7o7\n4p3m 8q6mm\nm3?\n-\nv99\n984\n123#\n2\n1R.r.r1.\nr.\n<20001> 20001 [20000]<19999>\nd2\nd3\n2e!22oe!4\nd7\nd8\n7o7\n1 s1 2 w1 7\n28\n",
+    "become_of_a_method_s_partial_application": '1 1x\n1 1x\n1 1x\n1\n1 1x\n5\n5\n5\n5\n5\n3\n110\n1230\n1230\n',
+    "composed_and_partial_values": 's3!!\n6 p4uu 4\n1988890\n402 402 1\n6 6 5\na1,ba1,c1\n',
+    "become_of_a_value_whose_code_comes_back": '4\nb.\n7\n',
+    "become_with_every_kind_of_argument": '-3 250 x true 1.5 2.25 -5000000000\n-4 250 ü false 3 -2.25 -5000000000\n27\n84\n0 5z 5\nb1 2 apb1\nempty b1\n<22>\n<1013>\n7w33w3\n',
     # MYLA-2494: new, as the program says
     "become_through_a_partial_application": 's1s1g2s1\n1 s1 2 w17 8 6 t0\n1 b3e5 2 3 4 9 e5\n13\n100c1\n30\n',
     # MYLA-384: new; native code gives the same
@@ -14040,6 +14642,9 @@ PINNED = {
     "async_trait_methods": 'memory a: 1 2 3 4 5 6 (memory a)\nslow: 5 1 5 2 5 3 (slow)\ntwice memory b after 0: 1 2 3 4 5 6 7 (twice memory b after 3)\ntwice twice s after 0 after 0: 1 1 1 1 1 1 1 1 1 2 1 2 1 2 1 2 1 3 1 3 1 3 1 3 (twice twice s after 6 after 3)\nin memory memory m: 0 1 2 3 (memory m) and 2 memory m2: 2 3 4 5 6 7 (memory m2)\nslow s: 4 1 4 2 4 3 (s) and 2 s2: 9 1 9 2 9 3 (s2)\n14\n6\n2 1 memory f: 4 (memory f) memory f: 1 2 3 4 (memory f)\n2 2 g: 3 1 3 2 3 3 (g) g: 3 1 3 2 3 3 (g)\nmemory child: 9 8 (memory child) | child: 2 1 2 2 2 3 (child)\n9\n122\nown 5 7\nchild memory child\n',
     "async_trait_methods_without_tasks": 'memory closed with 0\n30\ncounter closed at 17\n44\n3\nmemory closed with 2\n',
     "async_trait_methods_cancelled_and_grouped": 'late\ndone 5\nquick 5\nstopped\n24\n28\nstopped\n',
+    # MYLA-2489: new; `an actor can't implement a trait` before
+    "actors_behind_a_bound": 'actor: 3 1,one,two\nslow actor: 3 2,one#1,two#2\nstruct: 1 3\nlogged actor: 4 4,logone,logtwo,log\nshared slow actor: 3 5,one#1,two#2\nshared logged shared actor: 4 6,logone,logtwo,log\nshared struct: 1 7\n2\n10\n8,x,y\n',
+    "actors_behind_a_bound_without_tasks": 'x,a,b,c\nfixed a\nfixed b\nfixed c\nx\n',
     "operator_impls_whose_bounds_hold": 'A7*2\n-A7\na7[3]\nA7:5=z\n3\nA7:5=za7\n6\nA7*3 -A7\na7[1] A7:4=q\n',
     # MYLA-802: new; `cannot infer type parameter(s) T for 'sum3'` before
     # MYLA-1101: new; natively a pointer, `false`, `true`, 2, a pointer, a float's bits before

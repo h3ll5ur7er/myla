@@ -1489,22 +1489,23 @@ fun main() {
 
     def test_a_method_that_got_its_object_as_one_word(self) -> None:
         """A bound's `become` hands `Wide.run` seven words, enough for its own
-        `become`; the same bound's with an object hands it the object's one,
-        which only `build` sees."""
-        source = ("trait Runs {\n    fun run(self, n: int) -> int\n}\n"
+        `become`; one on an object hands it the object's one, and it passes
+        its eight on in a cell. What it is given on an object needs no more
+        room either (MYLA-2527)."""
+        source = ("trait Runs {\n    fun run(self, n: int) -> int\n    fun step(self, n: int, c: Context) -> str\n}\n"
+                  "struct Context { a: int, b: str, c: [int], d: int, e: int }\n"
                   "struct Wide { a: int, b: int, c: int, d: int, e: int, f: int, g: int }\n"
                   "impl Wide {\n    fun sum(self, n: int) -> int { return self.a + self.g + n }\n}\n"
-                  "impl Runs for Wide {\n    fun run(self, n: int) -> int { become self.sum(n) }\n}\n"
+                  "impl Runs for Wide {\n    fun run(self, n: int) -> int { become self.sum(n) }\n"
+                  "    fun step(self, n: int, c: Context) -> str {\n        if n == 0 { return c.b + f\"{c.a} {c.c.len()} {c.e}\" }\n"
+                  "        let o: any Runs = n\n        become o.step(n - 1, Context { a: c.a + 1, b: c.b + \"\", c: c.c, d: c.d, e: n })\n    }\n}\n"
+                  "impl Runs for int {\n    fun run(self, n: int) -> int { return n }\n"
+                  "    fun step(self, n: int, c: Context) -> str {\n        if n == 0 { return c.b }\n"
+                  "        let o: any Runs = Wide { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7 }\n        become o.step(n - 1, c)\n    }\n}\n"
                   "fun last<T: Runs>(x: T, n: int) -> int {\n    if n == 0 { become x.run(1) }\n    become last(x, n - 1)\n}\n"
-                  "fun main() {\n    let w = Wide { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7 }\n    print(last(w, 3))\n    OBJECT\n}\n")
-        self.assertEqual(run_source_both_now(source.replace("OBJECT", "")), ("9\n", "", 0))
-        with tempfile.TemporaryDirectory() as tmp:
-            path = write_program(tmp, source.replace("OBJECT", "print(last(w as any Runs, 3))"))
-            self.assertEqual(selfhost_run(path), ("9\n9\n", "", 0))
-            built = subprocess.run([selfhost_tool("main"), "build", path, "-o", os.path.join(tmp, "prog"), "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
-        self.assertEqual(built.returncode, 1)
-        self.assertIn("type error: 'become' passes 8 argument words, 2 of them on the stack, but 'Wide.run' received 0 there", built.stderr)
-        self.assertIn("note: 'Wide.run' is called here on an object, which is one word", built.stderr)
+                  "fun main() {\n    let w = Wide { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7 }\n    print(last(w, 3))\n"
+                  "    print(last(w as any Runs, 3))\n    let c = Context { a: 0, b: f\"b{1}\", c: [1, 2], d: 0, e: 0 }\n    print((w as any Runs).step(100000, c))\n}\n")
+        self.assertEqual(run_source_both_now(source), ("9\n9\nb150000 2 2\n", "", 0))
 
     @unittest.skipUnless(READS_X86, X86_REASON)
     def test_the_tables_of_format(self) -> None:

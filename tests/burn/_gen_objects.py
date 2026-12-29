@@ -356,7 +356,7 @@ class Case:
         # (six words go in registers: itself by value, the count, the pair's
         # two, the object and a pair's result)
         small = self.words(t) + 4 + self.pairs[tr] <= 6
-        on = ["given", "given", "made", "made", "function", "bound"] + ["own"] * small
+        on = ["given", "given", "made", "made", "function", "bound", "lambda", "partial"] + ["own"] * small
         held = [name for name, ft in t.fields if t.kind == "struct" and isinstance(ft, tuple) and ft[0] == "obj" and tr in ft[1]]
         how = rng.choice(on + ["held"] * 3 * bool(held))
         made = self.make(frozenset([tr]), 1) if how == "made" else None
@@ -382,10 +382,15 @@ class Case:
             out += ["var c = self", f"c.bump{self.k}_{tr}(n)"]
         q = {"self": "self", "changed": "c", "given": "o", "made": new and new[0]}[other]
         args = f'(n - 1, (p.0 + "{text}", {"p.1" if text else "[n]"}), {q})'
-        on = {"given": "o." + name, "own": "self." + name, "held": f"self.{held}.{name}", "made": "", "function": f"on{self.k}_{tr}", "bound": f"by{self.k}_{tr}"}[how]
+        on = {"given": "o." + name, "own": "self." + name, "held": f"self.{held}.{name}", "made": "", "function": f"on{self.k}_{tr}", "bound": f"by{self.k}_{tr}", "lambda": "g", "partial": "g"}[how]
         if how == "made":
             out += [f"let m: {any_t} = {made[0]}"]
             on = "m." + name
+        if how == "lambda":
+            # a function value made here, which holds the object (MYLA-2495)
+            out += [f"let g: (int, (str, [int]), {any_t}) -> {self.turn_result(tr)} = (m, q, r) => {{ become o.{name}(m, q, r) }}"]
+        if how == "partial":
+            out += [f"let g = on{self.k}_{tr}(o, _, _, _)"]
         if how in ("function", "bound"):
             args = "(o, " + args[1:]
         return out + [f"become {on}{args}"]
@@ -403,7 +408,7 @@ class Case:
             q = {"self": v, "changed": v, "given": o, "made": new and new[1]}[other]
             if other == "changed":
                 q = self.bump(deepcopy(v), tr, n)
-            on = {"given": o, "function": o, "bound": o, "own": v, "made": made and made[1], "held": held and v.fields.get(held)}[how]
+            on = {"given": o, "function": o, "bound": o, "lambda": o, "partial": o, "own": v, "made": made and made[1], "held": held and v.fields.get(held)}[how]
             v, n, p, o = on, n - 1, (p[0] + text, p[1] if text else [n]), q
 
     def turn(self, i: int) -> None:

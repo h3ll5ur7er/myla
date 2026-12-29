@@ -183,7 +183,7 @@ var z = y
 print(await z.read(20))       // 10: y never changed
 ```
 
-- **To another task** an object goes as a deep copy, made while the sender alone holds it. There is no moment at which a pending call and a copy meet, so Myla needs no `Send`. `async let a = x.read(4)` stays an error for a `var self` method: `an 'async let' can't change 'x': its child task works on a copy`.
+- **To another task** an object goes as a deep copy, made while the sender alone holds it. There is no moment at which a pending call and a copy meet, so Myla needs no `Send`. `async let a = x.read(4)` with a `var self` method is allowed, as for any method: the child task changes its own copy, and `x` keeps its value.
 - **In an actor's field**, `await self.input.read(n)` works on a copy and writes it back (D99), as for a struct. Two calls of the actor that both do so read the same bytes, and the later one wins. That is an actor's own rule (its state may change during an `await`), and the reference should show it for streams. A socket or a file isn't touched by it, since its copies are the same connection.
 
 **Which traits qualify** (D901) doesn't change: async methods are allowed, a function without `self` isn't.

@@ -1,0 +1,11 @@
+//~ type error: an actor can't implement 'Eq': its method 'eq' isn't async, and a call into an actor is awaited
+//~ span: impl Eq for Counter {
+// `==` has no place for an `await` (D941): the traits of the operators are
+// never an actor's.
+actor Counter { count: int }
+
+impl Eq for Counter {
+    fun eq(self, other: Counter) -> bool { return true }
+}
+
+fun main() {}

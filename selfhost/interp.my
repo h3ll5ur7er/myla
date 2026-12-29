@@ -3242,8 +3242,9 @@ impl Interp {
         }
     }
 
-    // Whether the awaited `op` calls something with a `.` that is no actor's
-    // method: a method of another type, a type's function, a field's value.
+    // Whether the awaited `op` calls something with a `.` that is no call into
+    // an actor: a method of another type, a type's function, a field's value,
+    // or a method of the actor's own (`self.m()`), which it is in already.
     #test(interp_on("[int]"), expr_of("f(1)"))[false]
     #test(interp_on("[int]"), expr_of("a.m()"))[true]
     fun off_actors(self, op: Expr) -> bool {
@@ -3252,6 +3253,7 @@ impl Interp {
                 match c.kind {
                     ExprKind.GetField(t, m) => {
                         if self.actor_types.len() == 0 || self.static_calls.contains(op.id) { return true }
+                        match t.kind { ExprKind.Name(n) => { if n == "self" { return true } }, _ => {} }
                         let key = self.type_key(t)
                         return !self.is_actor_type(key) || self.func_idx(format("{}.{}", key, m)) < 0
                     },
@@ -5215,18 +5217,7 @@ impl Interp {
                     self.enter_func(fi, argv)
                     return
                 }
-                self.scopes = []
-                self.push_scope()
-                var i = 0
-                while i < cnames.len() {
-                    self.define(cnames[i], cvals[i])
-                    i = i + 1
-                }
-                var k = 0
-                while k < ps.len() {
-                    self.define(ps[k].name, argv[k])
-                    k = k + 1
-                }
+                self.closure_frame(ps, cnames, cvals, argv)
                 match body {
                     ExprOrBlock.EB_Expr(ex) => {
                         let rv = self.eval(ex)
@@ -6409,6 +6400,17 @@ impl Interp {
         return Value.VClosure(params, body, cnames, cvals, "", false)
     }
 
+    // The frame of a lambda called with `argv`: its captures, the type
+    // parameters bound where it was made (`eval_lambda`) and its parameters.
+    fun closure_frame(var self, ps: [Param], cnames: [str], cvals: [Value], argv: [Value]) {
+        self.scopes = []
+        self.push_scope()
+        for i in 0..cnames.len() {
+            if i == 0 && cnames[0] == "%env" { self.scopes[0].env = as_int(cvals[0]) as int32 } else { self.define(cnames[i], cvals[i]) }
+        }
+        for k in 0..ps.len() { self.define(ps[k].name, argv[k]) }
+    }
+
     #test(interp_on("[int]"), [], ExprOrBlock.EB_Block(Block { line: 0, col: 0, sp: SrcSpan { sline: 0, scol: 0, eline: 0, ecol: 0 }, stmts: [] }), [], [], "inc", true, [Value.VInt(3)])[Value.VUnit]
     fun call_closure(var self, ps: [Param], body: ExprOrBlock, cnames: [str], cvals: [Value], fname: str, isfunc: bool, argv: [Value]) -> Value {
         if isfunc {
@@ -6429,22 +6431,7 @@ impl Interp {
         }
         if !self.enter_call() { return Value.VUnit }
         let saved = self.scopes
-        self.scopes = []
-        self.push_scope()
-        var i = 0
-        while i < cnames.len() {
-            if i == 0 && cnames[0] == "%env" {
-                self.scopes[0].env = as_int(cvals[0]) as int32
-            } else {
-                self.define(cnames[i], cvals[i])
-            }
-            i = i + 1
-        }
-        var k = 0
-        while k < ps.len() {
-            self.define(ps[k].name, argv[k])
-            k = k + 1
-        }
+        self.closure_frame(ps, cnames, cvals, argv)
         if self.defer_lambda(body) {
             self.scopes = saved
             self.depth = self.depth - 1
