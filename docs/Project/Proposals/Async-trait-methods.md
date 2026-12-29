@@ -2,6 +2,9 @@
 
 What it would mean for Myla to let a trait have `async` methods: called through a bound, behind an object, on an actor, and with `become`. The design round of [[MYLA-434]], [[MYLA-2449]] and [[MYLA-2477]], written on 28 December 2026 at `0eef522a`. Part of [[Project/Proposals]].
 
+> [!NOTE]
+> The owner accepted it on 28 December 2026 (D941 to D943, D945 to D950), and it is built ([[MYLA-2485]] to [[MYLA-2497]]), but for lib/ui's use of it ([[MYLA-2498]]). The page stays as it was written: "today" is before the build. What holds now is on [[Language/Methods-and-traits#async-methods]], [[Language/Concurrency]] and [[Architecture/Native-backend#async-methods-of-traits]].
+
 **What changed since 2 December 2026**, when the first version of this page was written:
 
 - Trait objects exist (`any Shape`, D897 to D909), and an async method behind one turned out to be the easy part.

@@ -15,7 +15,7 @@ From [[Language/Concurrency]].
 
 **Async functions and `await`**
 
-- `#test` on an async function runs the case as the entry task of a program of its own (D162, [[Language/Attributes-and-testing#async-cases]]); `become` can't stand in an async function, and a trait's methods can't be async.
+- `#test` on an async function runs the case as the entry task of a program of its own (D162, [[Language/Attributes-and-testing#async-cases]]). `become` stands in an async function as `become await` (D946), and a trait's methods may be async (D941).
 
 **Child tasks: `async let`**
 

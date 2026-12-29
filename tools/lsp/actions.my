@@ -1,0 +1,33 @@
+// actions.my: the edits of the code actions (MYLA-2499).
+
+from .rename import Edit, apply
+from .symbols import Range
+from .text import Pos, lines_of, part
+
+// The insertion that gives the impl at `range` of `text` a method for each of
+// `signatures`, before its closing brace, which ends the range. A blank line
+// parts each method from what is above it. Nothing is removed.
+pub fun stubs_edit(path: str, text: str, range: Range, signatures: [str]) -> Edit {
+    let end = range.end
+    let brace = Pos { line: end.line, character: end.character - 1 }
+    let lines = lines_of(text)
+    // `impl T for X {}` has its brace on the first line, else on one of its own
+    let alone = lines[end.line].trim().starts_with("}")
+    let at = if alone { Pos { line: end.line, character: 0 } } else { brace }
+    let empty = !alone && lines[end.line].trim().ends_with("{}") || alone && lines[end.line - 1].trim_end().ends_with("{")
+    var out = if alone { "" } else { "\n" }
+    for i in 0..signatures.len() {
+        if i > 0 || !empty { out += "\n" }
+        out += "    " + signatures[i] + " {\n        panic(\"not written yet\")\n    }\n"
+    }
+    return Edit { path: path, range: Range { start: at, end: at }, text: out }
+}
+
+#test("impl T for X {}\n", 0, 15)["impl T for X {\n    fun f(self) {\n        panic(\"not written yet\")\n    }\n}\n"]
+#test("impl T for X {\n}\n", 1, 1)["impl T for X {\n    fun f(self) {\n        panic(\"not written yet\")\n    }\n}\n"]
+#test("impl T for X { fun g(self) {} }\n", 0, 31)["impl T for X { fun g(self) {} \n\n    fun f(self) {\n        panic(\"not written yet\")\n    }\n}\n"]
+#test("impl T for X {\n    // é\n}\n", 2, 1)["impl T for X {\n    // é\n\n    fun f(self) {\n        panic(\"not written yet\")\n    }\n}\n"]
+fun with_stub(text: str, line: int, end: int) -> str {
+    let range = Range { start: Pos { line: 0, character: 0 }, end: Pos { line: line, character: end } }
+    return apply(text, [stubs_edit("x.my", text, range, ["fun f(self)"])])
+}

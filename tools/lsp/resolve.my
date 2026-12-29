@@ -61,12 +61,18 @@ pub struct Use { range: Range, def: Def }
 // `unresolved`: the identifiers after a `.` that resolved to nothing (a
 // member of a value whose type isn't known), each with a `Def` that only
 // names it. `toks`: the document's tokens (semantic tokens color them).
+// `gaps`: the impls that lack methods of their traits.
 pub struct Resolution { uses: [Use], defs: [Def], ok: bool, known: [str: Outline], completion: Completion,
-                        symbols: [Symbol], deps: [str], links: [Link], unresolved: [Use], toks: [Token] }
+                        symbols: [Symbol], deps: [str], links: [Link], unresolved: [Use], toks: [Token], gaps: [Gap] }
 
 // A method of an impl of the trait `owner` (`method`) and the trait's method
 // it implements (`member`).
 pub struct Link { owner: str, member: Def, method: Def }
+
+// An impl of the trait `owner`, declared at `start`, that lacks methods: the
+// signature of each as the impl would write it, `async` where the trait's is
+// (MYLA-2499).
+pub struct Gap { owner: str, start: Pos, missing: [str] }
 
 // What completes at the asked position: `found` when an identifier is
 // there; `member` when it follows a `.`, with the receiver's members (when
@@ -136,6 +142,7 @@ struct Resolver {
     links: [Link],
     unresolved: [Use],
     exported: [str: [str: Global]],   // what each module gives an importer (`exports`), once per resolution
+    gaps: [Gap],
 }
 
 // A file's tokens and line index, while its text is the same.
@@ -153,7 +160,7 @@ pub fun resolve(path: str, source: str, opts: LoadOptions, known: [str: Outline]
 // resolve, also telling what completes at `want` (the start of the
 // identifier there).
 pub fun resolve_at(path: str, source: str, opts: LoadOptions, known: [str: Outline], want: Pos) -> Resolution {
-    let none = Resolution { uses: [], defs: [], ok: false, known: known, completion: no_completion(), symbols: [], deps: [], links: [], unresolved: [], toks: [] }
+    let none = Resolution { uses: [], defs: [], ok: false, known: known, completion: no_completion(), symbols: [], deps: [], links: [], unresolved: [], toks: [], gaps: [] }
     let toks = match lex(source) {
         Ok(t) => t,
         Err(d) => { return none },
@@ -195,7 +202,7 @@ fun resolve_parsed(path: str, source: str, toks: [Token], program: Program, opts
         if !kind_is_impl(sym.kind) { defs.push(sym_def(path, sym)) }
     }
     var r = Resolver { path: path, opts: opts, toks: idents, lines: line_index(source), scopes: [], globals: globals_of(path, symbols), modules: [:], known: known, methods: [:], with_methods: [:], self_type: "", want: want, completion: no_completion(), uses: [], defs: defs, used: [:], source: source, lexed: [:],
-                       expected: "", ret: "", read: [:], links: [], unresolved: [], exported: [:] }
+                       expected: "", ret: "", read: [:], links: [], unresolved: [], exported: [:], gaps: [] }
     r.add_methods(path, symbols)
     if imports {
         for d in program.decls { r.import_decl(d) }
@@ -207,7 +214,7 @@ fun resolve_parsed(path: str, source: str, toks: [Token], program: Program, opts
         if f != path { deps.push(f) }
     }
     return Resolution { uses: r.uses, defs: r.defs, ok: true, known: r.known, completion: r.completion, symbols: symbols, deps: deps.sorted(), links: r.links,
-                       unresolved: r.unresolved, toks: toks }
+                       unresolved: r.unresolved, toks: toks, gaps: r.gaps }
 }
 
 fun sym_def(path: str, s: Symbol) -> Def {
@@ -913,6 +920,17 @@ impl Resolver {
         }
     }
 
+    // Notes the methods of the trait `tr<targs>` that the impl `d` lacks. A
+    // trait whose declaration isn't known (an operator's) has none here.
+    fun note_gap(var self, d: Decl, tr: str, targs: [TypeExpr], methods: [FunData]) {
+        let args = if targs.len() > 0 { "<" + targs.map(type_str).join(", ") + ">" } else { "" }
+        var missing: [str] = []
+        for m in self.object_members("any " + tr + args) {
+            if !methods.any((have) => have.name == m.name) { missing.push(subst(m.detail, ["Self"], [self.self_type])) }
+        }
+        if missing.len() > 0 { self.gaps.push(Gap { owner: tr, start: self.lines.pos(d.line, d.col), missing: missing }) }
+    }
+
     fun type_params(var self, tps: [TypeParam]) {
         // its bounds, whose traits' functions `T.f()` calls (D172)
         for tp in tps { self.declare_detail(tp.line, tp.col, tp.name, DefKind.TypeParam, "", join_bounds(tp.bounds)) }
@@ -962,6 +980,7 @@ impl Resolver {
                     Some(t) => {
                         self.use_impl_trait(d.line, d.col, t)
                         self.link_methods(t, methods)
+                        self.note_gap(d, t, targs, methods)
                     },
                     None => {},
                 }

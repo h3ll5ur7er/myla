@@ -5,26 +5,26 @@
 
 // The innermost call whose argument list is still open at the end of the
 // text: `found` when there is one; `callee` the name before its `(` (a
-// method's name for `x.m(`), `index` the argument the cursor is in (from
-// 0), `named` the names of its arguments written `name: value` so far,
+// method's name for `x.m(`), `at` where that name starts (in characters),
+// `index` the argument the cursor is in (from 0), `named` the names of its arguments written `name: value` so far,
 // `current` the name of the one the cursor is in when it is named, and
 // `bare` whether that argument is so far an identifier or nothing, where a
 // parameter's name may be typed.
-pub struct CallSpot { found: bool, callee: str, index: int32, named: [str], current: str, bare: bool }
+pub struct CallSpot { found: bool, callee: str, at: int32, index: int32, named: [str], current: str, bare: bool }
 
 // A bracket still open: its character, its offset, its argument's start
 // and how many arguments came before.
 struct Open { ch: char, at: int32, arg_start: int32, index: int32, named: [str] }
 
-#test("f(1, ")[CallSpot { found: true, callee: "f", index: 1, named: [], current: "", bare: true }]
-#test("x.slider(0.5, to: 2.0, st")[CallSpot { found: true, callee: "slider", index: 2, named: ["to"], current: "", bare: true }]
-#test("g(a, [1, 2], step: h(3), ")[CallSpot { found: true, callee: "g", index: 3, named: ["step"], current: "", bare: true }]
-#test("g(\"(,\", y: ")[CallSpot { found: true, callee: "g", index: 1, named: [], current: "y", bare: false }]
-#test("fun f(a: int")[CallSpot { found: false, callee: "", index: 0, named: [], current: "", bare: false }]
-#test("if (a")[CallSpot { found: false, callee: "", index: 0, named: [], current: "", bare: false }]
-#test("f(1) + 2")[CallSpot { found: false, callee: "", index: 0, named: [], current: "", bare: false }]
+#test("f(1, ")[CallSpot { found: true, callee: "f", at: 0, index: 1, named: [], current: "", bare: true }]
+#test("x.slider(0.5, to: 2.0, st")[CallSpot { found: true, callee: "slider", at: 2, index: 2, named: ["to"], current: "", bare: true }]
+#test("g(a, [1, 2], step: h(3), ")[CallSpot { found: true, callee: "g", at: 0, index: 3, named: ["step"], current: "", bare: true }]
+#test("g(\"(,\", y: ")[CallSpot { found: true, callee: "g", at: 0, index: 1, named: [], current: "y", bare: false }]
+#test("fun f(a: int")[CallSpot { found: false, callee: "", at: 0, index: 0, named: [], current: "", bare: false }]
+#test("if (a")[CallSpot { found: false, callee: "", at: 0, index: 0, named: [], current: "", bare: false }]
+#test("f(1) + 2")[CallSpot { found: false, callee: "", at: 0, index: 0, named: [], current: "", bare: false }]
 pub fun call_spot(text: str) -> CallSpot {
-    let none = CallSpot { found: false, callee: "", index: 0, named: [], current: "", bare: false }
+    let none = CallSpot { found: false, callee: "", at: 0, index: 0, named: [], current: "", bare: false }
     let cs = text.chars()
     var stack: [Open] = []
     var i = 0
@@ -76,7 +76,7 @@ pub fun call_spot(text: str) -> CallSpot {
     for c in rest.chars() {
         if !is_word(c) { bare = false }
     }
-    return CallSpot { found: true, callee: callee, index: top.index, named: top.named, current: current, bare: bare }
+    return CallSpot { found: true, callee: callee, at: k + 1, index: top.index, named: top.named, current: current, bare: bare }
 }
 
 // The name of the argument `cs[lo:hi]` when it is written `name: value`
@@ -102,7 +102,7 @@ fun is_word(c: char) -> bool {
 }
 
 #test("abc".chars(), 1, 3)["bc"]
-fun text_of(cs: [char], lo: int32, hi: int32) -> str {
+pub fun text_of(cs: [char], lo: int32, hi: int32) -> str {
     var sb = StringBuilder()
     var i = lo
     while i < hi {
