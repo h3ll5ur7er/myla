@@ -1,0 +1,24 @@
+//~ type error: 'become' can't call a function value held in 'self': a 'become' in 'start' hands 'self' over to 'Handler.run'
+//~ errors: 2
+//~ next: 'become' can't pass 's' on to a function value: a 'become' in 'start' hands it over to 'Handler.say'
+//~ span: self.done
+//~ note: it is handed over here
+//~ note span: s
+// `become` on an object hands the object over, with what is in it: a
+// function value there can't be called in the method's place.
+trait Runs {
+    fun run(self, n: int) -> int
+    fun say(self, f: (str) -> int, s: str) -> int
+}
+struct Handler { done: (int) -> int }
+impl Runs for Handler {
+    fun run(self, n: int) -> int { become self.done(n) }
+    fun say(self, f: (str) -> int, s: str) -> int { become f(s) }
+}
+fun start(s: any Runs, f: (str) -> int, n: int) -> int {
+    if n == 0 { become s.say(f, "a") }
+    become s.run(n)
+}
+fun main() {
+    print(start(Handler { done: (x) => x + 1 }, (s) => s.len(), 5))
+}

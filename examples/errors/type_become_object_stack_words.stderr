@@ -1,0 +1,10 @@
+type error: 'become' passes 8 argument words, 2 of them on the stack, but 'Wide.run' received 0 there
+  --> examples/errors/type_become_object_stack_words.my:10:68
+   |
+10 | impl Runs for Wide { fun run(self, n: int) -> int { become self.sum(n) } }
+   |                                                            ^^^^^^^^^^^
+note: a 'become' in 'by_object' calls it on an object, which is one word
+  --> examples/errors/type_become_object_stack_words.my:15:44
+   |
+15 | fun by_object(r: any Runs) -> int { become r.run(1) }
+   |                                            ^

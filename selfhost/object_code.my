@@ -20,12 +20,18 @@
 //   address of the value in the cell and each argument as a word that the
 //   caller keeps. Most methods are compiled that way; the others get an
 //   adapter (`object_adapter_ir`).
+// - `become o.m(x)` jumps, so nobody is left to release the object: a method
+//   that some `become` calls has a second entry, which owns the cell and every
+//   argument (D945). It is the method compiled once more with another
+//   beginning (`taken_receiver`), under the method's name and `TAKEN`. Each
+//   has its place in the tables as a trait of one method would, so a program
+//   without such a `become` has none.
 // - `Format`: a hole and `print` call it, and the built-in types' is made here
 //   (`note_format`, `builtin_format_ir`, MYLA-2447).
 
 from .ast import Expr, ExprKind, FunData, DeclKind
 from .checker import Checker, Type, FuncSig, subst_type, opt_subst_type, is_printable
-from .codegen import CodeGen, DropEntry, is_aggregate, is_aggregate_opt, is_cell_t, mono_token, recv_by_address, type_job_name
+from .codegen import CodeGen, DropEntry, is_aggregate, is_aggregate_opt, is_cell_t, is_tfunc, mono_token, mangle_fn, MonoFn, recv_by_address, type_job_name
 from .ir import Inst, Term, Intrinsic
 from .lower import Lower, Routine, CallTarget, Want, routine
 from .objects import is_object, trait_of
@@ -55,14 +61,33 @@ pub const ANY_FORMAT: str = "any Format.format"
 // The second of them for a written method, which takes every spec.
 const ANY_SPEC: str = "__object_fits"
 
+// The end of the name of a method's second entry, and of its place's.
+const TAKEN: str = "$taken"
+
+// Whether the function `name` is a method's second entry.
+#test("Circle.name$taken")[true]
+#test("a$taken")[false] // a module's function
+pub fun is_taken(name: str) -> bool { return name.ends_with(TAKEN) && name.contains(".") }
+
+// How a second entry takes an argument of the type `t`: a struct, tuple or
+// enum by value (D88), its words with references of their own ...
+#test(Type.TStruct("Circle", []))[true]
+#test(Type.TStr)[false]
+#test(Type.TFunc([], None))[false] // stays its caller's, as in every `become`
+pub fun taken_by_value(t: Type) -> bool { return is_aggregate(t) && !is_tfunc(t) }
+
+// ... and a string, list, map, builder or object with a reference of its own.
+pub fun taken_owned(cg: CodeGen, t: Type) -> bool { return !is_aggregate(t) && cg.owns_heap(t) }
+
 // What a function does with objects, in the order of its code: a value of
 // the type `t` becomes one with the trait `name` among its traits; without
 // a type, a method of the trait is called on one.
 pub struct ObjectUse { t: Option<Type>, name: str }
 
 // A trait of the program: its type parameters and its methods, each with
-// its receiver, which is no parameter of the signature's.
-struct TraitMethods { type_params: [str], methods: [FuncSig] }
+// its receiver, which is no parameter of the signature's. Or one method's
+// second entry, of the trait `of`, "" for a trait.
+struct TraitMethods { type_params: [str], methods: [FuncSig], of: str }
 
 // A type that becomes an object: the name of its table and its routines,
 // and for each trait it does so with the functions the table lists.
@@ -74,8 +99,9 @@ pub struct ObjectAdapter { name: str, target: str, sig: FuncSig, params: [Type],
 
 // The program's method tables as they grow: each trait's place, the first
 // free one (`end`), the types with a table, the adapters to emit, and
-// whether a `var self` method is called on an object (`changes`).
-pub struct ObjectTables { traits: [str: TraitMethods], places: [str: int32], end: int32, types: [ObjectType], index: [str: int32], adapters: [ObjectAdapter], changes: bool }
+// whether a `var self` method is called on an object (`changes`), and the
+// methods whose second entry some `become` calls (`taken`).
+pub struct ObjectTables { traits: [str: TraitMethods], places: [str: int32], end: int32, types: [ObjectType], index: [str: int32], adapters: [ObjectAdapter], changes: bool, taken: [str] }
 
 pub fun object_tables(c: Checker) -> ObjectTables {
     var traits: [str: TraitMethods] = [:]
@@ -88,10 +114,17 @@ pub fun object_tables(c: Checker) -> ObjectTables {
         }
         // (both of the words of `format(self, spec: str) -> str`)
         let method = traits[FORMAT].methods[0]
-        traits[CALLED] = TraitMethods { type_params: [], methods: [method, method] }
+        for n in traits.keys() {
+            for m in traits[n].methods { traits[taken_name(n, m)] = TraitMethods { type_params: traits[n].type_params, methods: [m], of: n } }
+        }
+        traits[CALLED] = TraitMethods { type_params: [], methods: [method, method], of: "" }
     }
-    return ObjectTables { traits: traits, places: [:], end: METHODS_AT, types: [], index: [:], adapters: [], changes: false }
+    return ObjectTables { traits: traits, places: [:], end: METHODS_AT, types: [], index: [:], adapters: [], changes: false, taken: [] }
 }
+
+// What the second entry of the method `m` of the trait `tr` is called among
+// the traits.
+fun taken_name(tr: str, m: FuncSig) -> str { return format("{}.{}{}", tr, m.decl.name, TAKEN) }
 
 fun trait_methods(c: Checker, name: str, declared: [FunData]) -> TraitMethods {
     for t in c.traits {
@@ -103,9 +136,9 @@ fun trait_methods(c: Checker, name: str, declared: [FunData]) -> TraitMethods {
             // (a name no function has: "any " is no part of one)
             out.push(FuncSig { name: format("any {}.{}", name, m.name), params: m.params[1:], ret: m.ret, type_params: [], own_type_params: 0, bounds: [], has_decl: true, decl: declared[i], decl_id: -1 })
         }
-        return TraitMethods { type_params: t.type_params, methods: out }
+        return TraitMethods { type_params: t.type_params, methods: out, of: "" }
     }
-    return TraitMethods { type_params: [], methods: [] }
+    return TraitMethods { type_params: [], methods: [], of: "" }
 }
 
 // The call `c`'s instruction: of `target`, or with `at` >= 0 through the
@@ -188,7 +221,8 @@ impl Lower {
 
     // `recv.field(args)`, a call of the method `field` of one of the traits
     // of the object `recv`, lowered as a call of any method is
-    // (`call_with`): the receiver's place, the arguments, then the object.
+    // (`call_with`): the receiver's place, the arguments, then the object;
+    // with `tail`, by the method's second entry.
     fun object_call(var self, cg: CodeGen, e: Expr, recv: Expr, traits: [Type], field: str, args: [Expr], into: int32, tail: bool) -> int32 {
         for tr in traits {
             let (name, targs) = trait_of(tr)
@@ -200,7 +234,7 @@ impl Lower {
                 var params = [cg.type_of(recv.id)]
                 for p in sig.params { params.push(subst_type(p, sub)) }
                 sig.params = params
-                let at = self.object_place(cg, if name == FORMAT { CALLED } else { name }) + 8 * i
+                let at = if tail { self.object_place(cg, taken_name(name, sig)) } else { self.object_place(cg, if name == FORMAT { CALLED } else { name }) + 8 * i }
                 var argv = [recv]
                 for a in args { argv.push(a) }
                 return self.call_with(cg, e, sig, CallTarget { name: sig.name, params: params, ret: opt_subst_type(sig.ret, sub) }, argv, into, tail, 0, at)
@@ -219,11 +253,12 @@ impl Lower {
         return self.owned_value(cg, d, Type.TStr)
     }
 
-    // Why the spec in `words`, those of a call of the method at `at` in the
-    // method table `table`, doesn't fit the type inside (`CALLED`).
-    fun object_misfit(var self, cg: CodeGen, table: int32, at: int32, words: [int32]) -> int32 {
+    // Why the spec in `words`, those of a call of `format` by the method
+    // table `table`, doesn't fit the type inside (`CALLED`).
+    fun object_misfit(var self, cg: CodeGen, table: int32, words: [int32]) -> int32 {
+        let at = self.object_place(cg, CALLED) + 8
         let d = self.temp(Type.TStr)
-        self.add(Inst.CallTable(d, table, at + 8, -1, words))
+        self.add(Inst.CallTable(d, table, at, -1, words))
         return self.owned_value(cg, d, Type.TStr)
     }
 
@@ -245,28 +280,32 @@ impl Lower {
         return (table, words)
     }
 
-    // Whether `become e` calls a method on an object with something that
-    // this function owns, the object itself among it: a table's function
-    // only borrows what it gets, so a call in the place of this function
-    // would find it released (D934, MYLA-2477).
-    fun object_keeps(self, cg: CodeGen, e: Expr) -> bool {
-        match e.kind {
-            ExprKind.Call(callee, args, targs) => {
-                match callee.kind {
-                    ExprKind.GetField(recv, field) => {
-                        if !is_object(cg.type_of(recv.id)) { return false }
-                        if !self.caller_holds(recv) || cg.method_may_write(recv, field) { return true }
-                        for a in args {
-                            let t = cg.type_of(a.id)
-                            if (is_aggregate(t) || cg.owns_heap(t)) && !self.caller_holds(a) { return true }
-                        }
-                    },
-                    _ => {},
-                }
-            },
-            _ => {},
+    // The beginning of a second entry: the object is this function's, its
+    // cell the one that holds the value whose address came in the word
+    // `word`. `self`, of the type `t`, is lent from it, as an ordinary call's
+    // is from the caller's object; it is read by way of the slot that owns
+    // the cell, so that a call with a part of it isn't made in this
+    // function's place (`drops_after_free`).
+    fun taken_receiver(var self, cg: CodeGen, name: str, t: Type, word: int32) {
+        let came = self.new_slot(name, if is_aggregate(t) { t } else { Type.TPtr }, 8, word, false)
+        let cell = self.new_slot("%object", Type.TAny([]), 8, -1, true)
+        self.add(Inst.Store(cell, self.offset(self.read_ptr(came), 0 - VALUE_AT)))
+        self.own(cell)
+        let at = self.offset(self.read_ptr(cell), VALUE_AT)
+        if is_aggregate(t) {
+            let s = self.new_slot(name, Type.TPtr, 8, -1, false)
+            self.add(Inst.Store(s, at))
+            self.by_addr[s] = t
+            self.declare_as(name, s, true)
+            self.add(Inst.Bind(name, came))
+            return
         }
-        return false
+        let s = self.new_slot(name, t, 8, -1, false)
+        let v = self.temp(t)
+        self.add_load(v, at, 0)
+        self.add(Inst.Store(s, v))
+        self.declare_as(name, s, true)
+        self.add(Inst.Bind(name, s))
     }
 }
 
@@ -320,6 +359,11 @@ impl CodeGen {
             self.objects.places[u.name] = self.objects.end
             self.objects.end += 8 * methods.len()
             if u.name == CALLED { self.request_plain("std$fmt$spec_misfit") }
+            let of = self.objects.traits[u.name].of
+            if of != "" {
+                self.objects.taken.push(u.name)
+                for i in 0..self.objects.types.len() { if self.objects.types[i].methods.contains(of) { self.note_taken(i, u.name) } }
+            }
         }
         let t = match u.t { Some(x) => x, None => { return } }
         let name = object_name_of(t)
@@ -329,13 +373,33 @@ impl CodeGen {
         }
         let i = self.objects.index[name]
         if self.objects.types[i].methods.contains(u.name) { return }
-        if u.name == FORMAT {
-            self.note_format(i)
+        if u.name == FORMAT { self.note_format(i) } else {
+            var entries: [str] = []
+            for m in methods { entries.push(self.object_entry(t, name, m.decl.name)) }
+            self.objects.types[i].methods[u.name] = entries
+        }
+        for k in self.objects.taken { if self.objects.traits[k].of == u.name { self.note_taken(i, k) } }
+    }
+
+    // The second entry `k` in the table of the type numbered `i`: the type's
+    // method compiled once more; or for a `format` nobody wrote, a function
+    // made for it (`taken_format_ir`).
+    fun note_taken(var self, i: int32, k: str) {
+        let o = self.objects.types[i]
+        let (method, targs) = self.type_method(o.t, self.objects.traits[k].methods[0].decl.name)
+        if !self.has_func(method) {
+            self.objects.types[i].methods[k] = [o.name + TAKEN]
             return
         }
-        var entries: [str] = []
-        for m in methods { entries.push(self.object_entry(t, name, m.decl.name)) }
-        self.objects.types[i].methods[u.name] = entries
+        let tps = self.sig_of(method).type_params
+        let target = if tps.len() == 0 { method } else { mangle_fn(method, targs) }
+        let mangled = target + TAKEN
+        if !self.fn_seen.contains(mangled) {
+            self.fn_seen[mangled] = true
+            self.fn_worklist.push(MonoFn { orig: method, mangled: mangled, subst: self.type_subst(tps, targs) })
+            self.chains[mangled] = self.chains.get_or(target, [method])
+        }
+        self.objects.types[i].methods[k] = [mangled]
     }
 
     // What the table of the type numbered `i` has for `Format`: the function
@@ -396,6 +460,9 @@ impl CodeGen {
             } else if self.objects.changes { self.need_sb = true }
         }
         if self.objects.changes { self.emit_wanting(copy_call_ir()) }
+        for o in self.objects.types {
+            for k in self.objects.taken { if o.methods.contains(k) && o.methods[k] == [o.name + TAKEN] { self.emit_env_routine(taken_format_ir(self, o)) } }
+        }
         if self.objects.places.contains(CALLED) {
             self.emit_env_routine(any_spec_ir())
             for o in self.objects.types { if o.methods.contains(CALLED) && o.methods[CALLED][1] != ANY_SPEC { self.emit_env_routine(misfit_ir(self, o)) } }
@@ -503,6 +570,24 @@ pub fun builtin_format_ir(cg: CodeGen, t: Type, name: str) -> Routine {
     vals.push(spec)
     let s = lw.call_owning(cg, f, vals)
     return returns_str(lw, cg, s)
+}
+
+// The second entry of the `format` that nobody wrote for the builtin type of
+// `o`: the text, then the object and the spec released. It calls nothing that
+// comes back to the program's code, so no stack piles up.
+fun taken_format_ir(cg: CodeGen, o: ObjectType) -> Routine {
+    var lw = routine(o.name + TAKEN, Some(Type.TStr))
+    lw.begin_temps()
+    lw.taken_receiver(cg, "self", o.t, 0)
+    let spec = lw.new_slot("spec", Type.TStr, 8, 1, true)
+    lw.own(spec)
+    let made = lw.temp(Type.TStr)
+    let p = lw.read_ptr(0)
+    let s = lw.read_cell(spec)
+    lw.add(Inst.Call(made, o.methods[CALLED][0], [p, s]))
+    lw.drop_owners(0)
+    lw.finish(Term.Ret(made))
+    return Routine { f: lw.f, wants: lw.wants }
 }
 
 // Why the spec doesn't fit the builtin type of `o`.
