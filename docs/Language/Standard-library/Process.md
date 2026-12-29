@@ -138,7 +138,17 @@ fun main() {
 | `id() -> int32` | its process number |
 | `wait_async()`, `wait_with_output_async()` | the waits for a task |
 
-The streams are those of [[Language/Standard-library/Io#streams]]: `write`, `flush`, `write_async` and `close` on the input, `read` and `close` on the others.
+The streams are those of [[Language/Standard-library/Io#streams]]: `write`, `flush`, `write_async` and `close` on the input, `read`, `read_async` and `close` on the others.
+
+In a task, use the `_async` methods. Other tasks go on while the child thinks, and `task.timeout` can give up on it:
+
+```myla fragment
+var lines = buffered(child.take_stdout().expect("a pipe"))
+while let Ok(Some(line)) = await lines.read_line_async() {
+    print(line)
+}
+let status = await child.wait_async()
+```
 
 ## On Windows
 

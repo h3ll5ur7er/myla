@@ -81,13 +81,12 @@ What [[Architecture/Reference-notes]] describes, from the second pass over the s
 - `connect(a)`, `connect_timeout(a, ms)`, `connect_async(a)` (async): A connection: `ConnectionRefused`, `HostUnreachable`, `NetworkUnreachable`, `TimedOut`
 - `connect_host(host: str, port: int)`: `lookup(host)`'s addresses tried in turn
 - `TcpStream`: `peer_addr()`, `local_addr()`, `shutdown(how)`, `set_nodelay(on)`, `set_read_timeout(ms)`, `set_write_timeout(ms)`, `close()`: `how` is `Shutdown.Read`, `Write` or `Both`; after `Write` the peer reads the end. A timeout (negative: none, the default) makes a blocking wait `TimedOut`
-- `LineReader`: `read_line_async()` (async), `read_line()`: The next line without its `"\n"` (a `"\r"` before it kept, as `io.Buffered.read_line` keeps it), a last line without one too, which `cut_off()` then tells apart; `None` at the end of the stream. The async form waits with the task suspended, as `read_async` does; a cancelled task gets `Cancelled`, the bytes read so far kept. Each byte is copied a bounded number of times, however long its line
-- `LineReader`: `rest()`: The bytes read past the last line given (a body after a protocol's header lines), taken out of the reader
+- Lines: `io.buffered(s)` (D949, [[MYLA-2497]]; before, a `LineReader` of this module). `read_line_async()` waits with the task suspended, as `read_async` does; a cancelled task gets `Cancelled`, the bytes read so far kept. Each byte is copied a bounded number of times, however long its line
 - `udp_bind(a) -> Result<UdpSocket, IoError>`: A UDP socket bound to `a`
 - `UdpSocket`: `send_to(b, to)`, `send_str_to(s, to)`: One datagram: its length
 - `UdpSocket`: `recv_from(n)`, `recv_str_from(n)`, `recv_from_async(n)`, `recv_str_from_async(n)` (async): The next datagram, at most `n` bytes of it (the rest dropped), and its sender
 - `UdpSocket`: `local_addr()`, `set_read_timeout(ms)`, `set_broadcast(on)`, `close()`: A second close is `Other(9)`
-- A line protocol in tasks reads through a `LineReader` and writes to the stream itself, a copy of which is the same connection. `io.buffered(s).read_line()` would block its worker until the line came, and with one worker (`MYLA_THREADS=1`, a machine of one CPU, the interpreter) the peer never ran:
+- A line protocol in tasks reads through a `Buffered` and writes to the stream itself, a copy of which is the same connection. Its blocking `read_line()` would hold its worker until the line came, and with one worker (`MYLA_THREADS=1`, a machine of one CPU, the interpreter) the peer never ran:
 - `unix_listen(path: str) -> Result<UnixListener, IoError>`: Listening at `path`, whose socket file it makes: `AddrInUse` when the file exists, `NotFound` when its directory doesn't, `InvalidInput` for an empty path or one past 107 bytes (108 for an abstract name with its NUL). The file stays when the listener closes: remove it with `fs.remove_file`. Up to 128 connections wait to be accepted
 - `UnixListener`: `accept()`, `accept_async()` (async), `path()`, `set_timeout(ms)`, `close()`: As `TcpListener`'s; `path()` is where it listens
 - `unix_connect(path)`, `unix_connect_async(path)` (async): A connection: `NotFound` for no such file, `ConnectionRefused` when nobody listens on it any more (and for an abstract name nobody holds), `PermissionDenied`
@@ -97,7 +96,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass over the s
 - `struct Resolver { hosts_path: str, servers: [SocketAddr], timeout_ms: int, attempts: int }`: Where to look: the hosts file (`""`: none), then the name servers, each query waited for `timeout_ms` (2000) and tried `attempts` times (2)
 - `system_resolver()`, `resolver(hosts_path, servers)`: The system's (its hosts file and the `nameserver` lines of its resolver's configuration, as the platform gives them: on Linux `/etc/hosts` and `/etc/resolv.conf`), or one of your own
 - `hosts_lookup(text, name) -> [IpAddr]`, `nameservers(text) -> [SocketAddr]`: The two parsers, for a hosts file's and a resolv.conf's text
-- **In a task, use the `_async` functions** and `net.line_reader`; the plain ones hold up other tasks.
+- **In a task, use the `_async` functions** (`await lines.read_line_async()`); the plain ones hold up other tasks.
 
 ## Dbus
 

@@ -5,8 +5,8 @@
 //   port: Myla values, parsed by `parse_ip` and `parse_addr` and printed by
 //   their `Format` (IPv6 in RFC 5952's short form, `[v6]:port` with a port).
 // - `listen` gives a `TcpListener`, whose `accept` gives a `TcpStream`, as
-//   `connect` does: a `Read` and a `Write` of `std.io`, so `buffered`,
-//   `copy` and `read_all` take it. `udp_bind` gives a `UdpSocket`, which
+//   `connect` does: a `Read` and a `Write` of `std.io`, and an `AsyncRead`
+//   and `AsyncWrite` in a task, so `buffered`, `copy` and `read_all` take it. `udp_bind` gives a `UdpSocket`, which
 //   sends and receives datagrams. A socket is an opaque handle inside them;
 //   nothing here is a file descriptor. Close a socket yourself (`close`).
 // - Every operation that waits has an async twin (`accept_async`,
@@ -30,11 +30,11 @@
 
 from .ioerror import IoError, from_cause, INTERRUPTED, WOULD_BLOCK, CONNECTION_ABORTED, IN_PROGRESS
 from .fs import read_to_string
-from .io import Read, Write, AsyncRead, AsyncWrite, Close, Buffered, buffered, eprint
+from .io import Read, Write, AsyncRead, AsyncWrite, Close, eprint
 import .fmt as fmt
 import .bytes as bytes_m // `from_str`, `to_str`
 import .str as str_m // `find`, `find_from`, `contains`, `to_lower`
-import .list as list_m // `contains`, `extend`
+import .list as list_m // `contains`
 import .option as option_m // `unwrap_or`, `is_some`
 import .char as char_m // `to_digit`
 
@@ -716,7 +716,7 @@ fun wait_ready(h: int, events: int, ms: int) -> Result<(), IoError> {
             held += slice
         }
         if held >= HOLD_WARN_MS && !told && __tasks_waiting() > 0 {
-            eprint("warning: a blocking wait for a socket has held its worker for a second while other tasks wait for one; in a task, use the async calls (lines: 'net.line_reader(s)' and 'await r.read_line_async()')\n")
+            eprint("warning: a blocking wait for a socket has held its worker for a second while other tasks wait for one; in a task, use the async calls (lines: 'await r.read_line_async()')\n")
             told = true
         }
     }
@@ -1326,21 +1326,6 @@ impl Close for UnixStream {
         self.handle = -1
         return close_handle(h)
     }
-}
-
-// --- lines of text (D180) --------------------------------------------------------
-
-// A line reader over the stream `s`, for lines of any length.
-pub fun line_reader(s: TcpStream) -> Buffered<TcpStream> {
-    return buffered(s)
-}
-
-// Reads lines of at most `max_line` bytes; a longer one is `InvalidData`, so a
-// hostile client can't fill the memory. A negative limit stops the program.
-pub fun line_reader_with(s: TcpStream, max_line: int) -> Buffered<TcpStream> {
-    var r = buffered(s)
-    r.set_max_line(max_line)
-    return r
 }
 
 // --- UDP -----------------------------------------------------------------------
