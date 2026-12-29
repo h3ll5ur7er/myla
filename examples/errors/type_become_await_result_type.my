@@ -1,0 +1,7 @@
+//~ type error: 'become' needs a call returning 'str', found 'int32'
+//~ span: await one()
+async fun one() -> int { return 1 }
+async fun start() -> str {
+    become await one()
+}
+fun main() {}

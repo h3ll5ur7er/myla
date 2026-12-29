@@ -8991,7 +8991,7 @@ impl Checker {
         match op.kind {
             ExprKind.Call(Expr { id: _, line: _, col: _, sp: _, kind: ExprKind.GetField(r, _) }, _, _) => { recv = Some(r) },
             ExprKind.Call(_, _, _) => {},
-            _ => { return Err(with_notes(terr_at(op.line, op.col, op.sp, "'become await' needs a call"), help("write 'return await'"))) },
+            _ => { return Err(with_notes(terr_at(op.line, op.col, op.sp, "'become await' needs a call"), help("await the child task first, then 'return'"))) },
         }
         self.call_kind_id = -1
         let t = self.infer_node(ve, self.cur_ret)?
@@ -9005,12 +9005,12 @@ impl Checker {
         if changes {
             if let Some(r) = recv {
                 on_self = match r.kind { ExprKind.Name(n) => n == "self", _ => false }
-                if !on_self { return Err(with_notes(terr_at(r.line, r.col, r.sp, "'become await' can call a method that changes its receiver only on 'self'"), help("write 'return await'"))) }
+                if !on_self { return Err(with_notes(terr_at(r.line, r.col, r.sp, "'become await' can call a method that changes its receiver only on 'self'"), help("await the call first, then 'return'"))) }
             }
         }
         if self.lambda_depth == 0 && !on_self && !self.is_actor(self.cur_key) {
             let gives_back = match self.functions[self.func_idx(self.fun_name)].decl.receiver { Some(r) => r == "var self", None => false }
-            if gives_back { return Err(with_notes(terr_at(ve.line, ve.col, ve.sp, "in a 'var self' method 'become await' can only call another 'var self' method of 'self'"), help("the caller gets the changed 'self' back when the method ends: write 'return await'"))) }
+            if gives_back { return Err(with_notes(terr_at(ve.line, ve.col, ve.sp, "in a 'var self' method 'become await' can only call another 'var self' method of 'self'"), help("the caller gets the changed 'self' back as this method ends: await the call first, then 'return'"))) }
         }
         // the frames hand themselves over, so the program has frames
         self.passes_frames = true
