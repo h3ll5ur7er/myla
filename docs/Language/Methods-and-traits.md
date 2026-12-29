@@ -217,8 +217,61 @@ async fun main() {
 - A plain `fun` in the trait can only be implemented by a plain `fun`.
 - On a value whose type you know, the type's own method counts: `read` of a `Memory` needs no `await`. One is allowed, so the line needs no change when the `Memory` becomes a `Slow`.
 - A function without `self` can be async as well: `async fun open(path: str) -> Self` is called `await T.open(path)`.
-- A trait with an async method can be used in a bound, but not as a type: `any Source` isn't possible yet. An actor can't implement a trait yet, whether its methods are async or not.
+- A trait with an async method can be used in a bound, but not as a type: `any Source` isn't possible yet.
 - The operators' traits, `Eq`, `Ord`, `Hash`, `Format` and `Iterator` have plain methods only.
+
+### Actors with traits
+
+An actor ([[Language/Concurrency#actors]]) can implement a trait whose methods are all async, because every call into an actor is awaited. Generic code then works with the actor, which its callers share, as well as with a struct, which everybody has a copy of:
+
+```myla
+trait Store {
+    async fun load(self, key: str) -> Option<str>
+    async fun save(self, key: str, value: str)
+}
+
+actor Memory {
+    rows: [str: str],
+}
+
+impl Store for Memory {
+    fun load(self, key: str) -> Option<str> { return self.rows.get(key) }
+
+    fun save(var self, key: str, value: str) { self.rows[key] = value }
+}
+
+struct Nothing {}                                      // keeps nothing: for a test
+
+impl Store for Nothing {
+    fun load(self, key: str) -> Option<str> { return None }
+
+    fun save(self, key: str, value: str) {}
+}
+
+async fun greet<S: Store>(store: S, name: str) -> str {
+    if let Some(old) = await store.load("name") { return f"{name}, after {old}" }
+    await store.save("name", name)
+    return f"{name} is the first"
+}
+
+async fun main() {
+    let memory = Memory { rows: [:] }
+    print(await greet(memory, "Ada"))
+    print(await greet(memory, "Bob"))                  // the same actor
+    print(await greet(Nothing {}, "Ada"))
+    print(await greet(Nothing {}, "Bob"))
+}
+// output:
+// Ada is the first
+// Bob, after Ada
+// Ada is the first
+// Bob is the first
+```
+
+- The actor's methods can be plain ones. A plain method runs to its end before the actor serves the next call; an `async` one lets others in at each `await`.
+- Where the trait says `self`, an actor's method may say `var self` and change the actor's fields. The caller's handle stays the same, so it can be in a `let`. A struct's method must say what the trait says.
+- A function without `self` in the trait can be a plain `fun`: it is called on the type, not on an actor.
+- Inside the actor, `await self.load(key)` of a plain method is allowed. It is an ordinary call: no other call comes in between.
 
 ## Bounds
 
@@ -404,7 +457,7 @@ fun main() {
 
 - A copy is cheap: the content is copied only when one of the copies is changed.
 - A `var self` method needs a `var` place, as on any value.
-- To share one store, keep it in one place and pass it on from there, or make it an actor: every copy of an actor's handle reaches the same actor ([[Language/Concurrency#actors]]). An actor can't implement a trait, so it is used by its own type.
+- To share one store, keep it in one place and pass it on from there, or make it an actor: every copy of an actor's handle reaches the same actor. An actor implements only traits whose methods are async, and `any` of such a trait isn't possible yet, so pass it by a bound ([[#actors-with-traits]]) or by its own type.
 - A task that gets an object gets a copy as well.
 
 ### Several traits
@@ -724,6 +777,7 @@ fun main() {
 - **`a > b` on a `T`**: `operator '>' on a value of type parameter 'T' requires the bound 'T: Ord'`.
 - **`for` over a type with a `next` method only**: it needs `impl Iterator<T> for …`.
 - **`async fun name` in an `impl` where the trait has a plain `fun name`**: `method 'name' in impl of trait 'Named' for 'File' can't be 'async': the trait's method isn't, and it is called without 'await'`. Make it `async` in the trait, or don't wait in it.
+- **An actor and a trait with a plain method**: `an actor can't implement 'Named': its method 'name' isn't async, and a call into an actor is awaited`. Make the method `async` in the trait; the types that implement it can keep their plain `fun`.
 - **An async method of a trait called without `await`**: `a call to the async method 'read' needs 'await'`, also when the type's own method is a plain `fun`.
 - **A trait where a type belongs**, `s: Shape`: `'Shape' is a trait, not a type`. Write `any Shape`, or `<S: Shape>` and `s: S`.
 - **A list of different types without its type**, `let xs = [Square { side: 2.0 }, Circle { radius: 1.0 }]`: `type mismatch: 'Square' vs 'Circle'`. Write `let xs: [any Shape] = …`.

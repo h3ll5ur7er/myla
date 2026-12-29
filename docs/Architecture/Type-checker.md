@@ -142,6 +142,8 @@ D89, [[MYLA-135]], [[Language/Concurrency]]. The checker keeps the actor types (
 
 A trait's async methods (D941, D942, [[MYLA-2488]]): `TraitMethodSig.is_async` marks a call through a bound (`trait_method_call`, `bound_static_call`), so it needs `await` whatever the instance's method is. `check_trait_conformance` lets a plain method meet an async one and notes it in `awaitable`, which allows `await` on a call of that method on the type itself (`allow_await`). Both runners then make such a call where it stands, without a frame and without a turn for the other tasks (`Lower.await_let`, `Interp.exec_await`). `any` of a trait with an async method is refused at the type (`disqualified`) until [[MYLA-2490]], so no runner meets one.
 
+An actor implements a trait whose methods are all async (D943, [[MYLA-2489]]): `plain_requirement` names the first that isn't, a function without `self` aside, as it never enters the actor; `check_trait_conformance` lets an actor's `var self` meet the trait's `self`, since its handle stays the same. Nothing else knows about it: a bound's call is monomorphized to a call of the actor's method, which `Lower.actor_call` or the method's frame enters. The walk of D95 (`Reentrancy`) starts a new epoch at every `await` but those of a plain method allowed by `allow_await` (`plain_awaits`: a struct's, or the actor's own through `self`), which never suspend; and a `var self` method of an actor in a field is no change of that field.
+
 ## Recursion classification
 
 `resolve_recursion` finds by-value cycles between aggregates. Every enum on a cycle is marked recursive (`recursive_enums`), which the native backend boxes; a cycle that remains once boxed enums are cut (only structs and tuples) is an "infinite size" error.
