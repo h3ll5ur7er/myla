@@ -1,7 +1,7 @@
 // std.process — process control: the command-line arguments, the
 // environment, termination, and child processes.
 
-from .io import Read, Write, Pollable, buffered
+from .io import Read, Write, AsyncRead, AsyncWrite, Close, Pollable, buffered
 from .ioerror import IoError, from_cause, code_number, NOT_FOUND, PERMISSION_DENIED, UNSUPPORTED, CANCELLED, INVALID_INPUT, BAD_HANDLE
 import .bytes as bytes_m
 from .platform import TARGET // the cases' statuses on Windows (MYLA-727)
@@ -659,6 +659,17 @@ fun read_fd(fd: int32, n: int32) -> Result<[uint8], IoError> {
     return Ok(chunk)
 }
 
+// `read_fd`, the task waiting until there is something to read.
+async fun read_fd_async(fd: int32, n: int32) -> Result<[uint8], IoError> {
+    if n > 0 {
+        await __wait_readable(held(fd))
+        if __task_cancelled() {
+            return Err(IoError.Cancelled)
+        }
+    }
+    return read_fd(fd, n)
+}
+
 // All of `b` written to `fd`: its length, or why not.
 fun write_fd(fd: int32, b: [uint8]) -> Result<int, IoError> {
     if fd < HANDLE_MIN {
@@ -739,7 +750,7 @@ impl Pollable for ChildStdin {
     }
 }
 
-impl ChildStdin {
+impl AsyncWrite for ChildStdin {
     // `write`, the task waiting while the pipe is full, the other tasks
     // running: the bytes go a piece the pipe has room for at a time (POSIX
     // lets PIPE_BUF bytes in at once when the pipe has room), each after a
@@ -767,7 +778,9 @@ impl ChildStdin {
         }
         return Ok(b.len())
     }
+}
 
+impl Close for ChildStdin {
     // The pipe closed: the child reads the end of its input. A second close
     // is `Other(9)`.
     fun close(var self) -> Result<(), IoError> {
@@ -779,8 +792,8 @@ impl ChildStdin {
 
 // The read end of a child's standard output. `Read`: a read blocks until the
 // child wrote something or closed its output; `[]` at the end.
-// `Pollable`, so a `Buffered` over it reads lines, and has the async reads
-// that wait with the task suspended (`std.io`).
+// `Pollable`, for a wait of one's own, and `AsyncRead`: a `Buffered` over it
+// reads lines, in a task with the task suspended (`std.io`).
 pub struct ChildStdout {
     fd: int32,           // -1 once closed
 }
@@ -797,7 +810,14 @@ impl Pollable for ChildStdout {
     }
 }
 
-impl ChildStdout {
+impl AsyncRead for ChildStdout {
+    // `read`, the task waiting for the child.
+    async fun read_async(var self, n: int) -> Result<[uint8], IoError> {
+        return await read_fd_async(self.fd, n)
+    }
+}
+
+impl Close for ChildStdout {
     // The pipe closed; what the child writes to it from then on fails
     // there (it gets SIGPIPE). A second close is `Other(9)`.
     fun close(var self) -> Result<(), IoError> {
@@ -825,7 +845,14 @@ impl Pollable for ChildStderr {
     }
 }
 
-impl ChildStderr {
+impl AsyncRead for ChildStderr {
+    // `read`, the task waiting for the child.
+    async fun read_async(var self, n: int) -> Result<[uint8], IoError> {
+        return await read_fd_async(self.fd, n)
+    }
+}
+
+impl Close for ChildStderr {
     // The pipe closed, as `ChildStdout.close` closes it.
     fun close(var self) -> Result<(), IoError> {
         let r = close_fd(self.fd)
@@ -1634,6 +1661,32 @@ async fun input_written_while_output_read() {
     assert(await wrote == 600000, "every byte written")
     assert(await got == 600000, "and read back")
     assert(waited(child.wait()) == ExitStatus.Exited(0), "cat ended well")
+}
+
+// Lines back and forth with a child in a task, then the calls on
+// closed pipes.
+#test
+async fun child_line_by_line_in_a_task() {
+    let started = tool(["cat"]).spawn()
+    if no_processes(started, "cat") {
+        return
+    }
+    var child = running(started)
+    var w = input(child.take_stdin())
+    var out = output_of(child.take_stdout())
+    var err = error_of(child.take_stderr())
+    var lines = buffered(out)
+    for text in ["one", "two"] {
+        assert(wrote(await w.write_async(bytes_m.from_str(text + "\n"))) == 4, "a line went")
+        assert(line(await lines.read_line_async()) == text, "and came back")
+    }
+    assert(w.close() == Ok(()), "its input closed")
+    assert(line(await lines.read_line_async()) == "<end>", "then the end")
+    assert(await err.read_async(10) == Ok([]), "nothing on its error output")
+    assert(waited(await child.wait_async()) == ExitStatus.Exited(0), "cat ended well")
+    assert(out.close() == Ok(()) && err.close() == Ok(()), "its output closed")
+    assert(is_closed(await out.read_async(1)) && is_closed(await err.read_async(1)), "read after the close")
+    assert(is_closed(await w.write_async([10u8])), "written after the close")
 }
 
 // `rounds` writes of `n` bytes each to `w`, then its close: how many went.

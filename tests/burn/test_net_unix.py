@@ -33,6 +33,7 @@ from ._native import (
 
 PRELUDE = """from std.fs import IoError
 import std.bytes as bytes
+import std.io as io
 import std.net as net
 import std.process as process
 from std.net import UnixListener, UnixStream, Shutdown
@@ -141,6 +142,15 @@ async fun main() {
         Ok(b) => print(bytes.to_str(b))
         Err(e) => print(cause(e))
     }
+    // lines, in a task and blocking, through one reader (MYLA-2496)
+    let w3 = s.write(bytes.from_str("a line\\nanother\\n"))
+    var lines = io.buffered(c)
+    for r in [await lines.read_line_async(), lines.read_line()] {
+        match r {
+            Ok(Some(text)) => print(text)
+            _ => print("no line")
+        }
+    }
     let c1 = s.close()
     match c.read(16) {
         Ok(b) => print(f"end: {b.len()}")
@@ -204,6 +214,8 @@ served 24 bytes
 true
 ping
 pong
+a line
+another
 end: 0
 second close: Other(9)
 again: AddrInUse
