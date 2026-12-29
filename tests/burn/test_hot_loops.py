@@ -99,10 +99,12 @@ fun two_lists(us: [int], vs: [int], m: [[int]], a: int, n: int) -> int {
     var g = m
     var s = 0
     for k in 0..n {
-        xs[a] = slow(xs[a] + k)
-        ys[a] = slow(ys[a] + xs[a])
+        let t = slow(s + k)
+        xs[a] = t
+        ys[a] = t + 1
+        s = s * 3 + xs[a] + ys[a]
+        s += g[0][a] * g[k][a]
         g[k][a] += slow(g[k][a])
-        s = s * 3 + xs[a] + ys[a] + g[k][a] + g[0][a]
     }
     return s
 }""", "two_lists([1, 2, 3, 4], [5, 6, 7], [[1, 2, 3], [4, 5], [6]], a, b)", [(0, 3), (0, 4), (1, 2), (1, 3), (2, 1), (2, 2), (3, 1), (4, 1)]),
