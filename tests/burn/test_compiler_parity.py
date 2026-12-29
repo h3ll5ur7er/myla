@@ -713,7 +713,7 @@ async fun main() {
     print(await o.work(1000000))
     print(await o.work(2))
     print(f"{o.name()} {await o.state()}")
-    print((await task.timeout(20, async () => await run(o, 1000000))).unwrap_or("late"))
+    print((await task.timeout(20, async () => await run(slow, 1000000))).unwrap_or("late"))
     async let a = run(slow, 1000000)
     async let direct = slow.state()
     await task.sleep(5)
@@ -854,6 +854,19 @@ impl Source for Memory {
     }
     fun name(self) -> str { return self.label + ":" + self.xs.join(",") }
 }
+// says when a read has begun, and waits until it may go on
+struct Gate { began: task.Channel<int>, go: task.Channel<int>, xs: [str] }
+impl Source for Gate {
+    async fun read(var self, n: int, seen: [str]) -> [str] {
+        let out = self.xs[:n]
+        let a = await self.began.send(n)
+        let b = await self.go.recv()
+        self.xs = self.xs[n:]
+        return out
+    }
+    async fun count(self, seen: [str]) -> int { return self.xs.len() + seen.len() }
+    fun name(self) -> str { return "gate " + self.xs.join(",") }
+}
 struct Other { n: int }
 impl Source for Other {
     async fun read(var self, n: int, seen: [str]) -> [str] {
@@ -897,21 +910,27 @@ async fun main() {
     print((await hub.take(1)).join(","))
     print(await hub.names())
     // two at once read the same, the later write wins (D99)
-    async let x = hub.take(2)
-    async let y = hub.take(2)
-    print((await x).join(",") + ";" + (await y).join(","))
+    let began: task.Channel<int> = task.channel(4)
+    let go: task.Channel<int> = task.channel(4)
+    let was = await hub.swap(Gate { began: began, go: go, xs: ["b", "c", "d"] })
+    async let x = hub.take(1)
+    async let y = hub.take(1)
+    let begun = (await began.recv()).unwrap_or(0) + (await began.recv()).unwrap_or(0)
     print((await hub.names()).len())
+    for i in 0..2 { let s = await go.send(1) }
+    print(f"{begun} " + (await x).join(",") + ";" + (await y).join(","))
+    print(await hub.names())
     print(await hub.all())
     print(await hub.all())
     print(await hub.names())
     // replaced by another type while it waits: the write-back wins
     async let z = hub.take(1)
-    await task.sleep(0)
-    await task.yield()
+    let k = await began.recv()
     let old = await hub.swap(Other { n: 5 })
-    print(old.name())
+    print(old.name() + " " + (await hub.names())[:7])
+    let sent = await go.send(1)
     print((await z).join(","))
-    print((await hub.names())[:5])
+    print((await hub.names())[:6])
     print(await hub.counted() > 0)
     print((await hub.swap(Other { n: 7 })).name().len() > 0)
     print((await hub.take(3)).join(",") + f" {await hub.counted()}")
@@ -14637,7 +14656,7 @@ PINNED = {
     "async_object_methods_given_the_receiver": '1\n2\n2\n4\n3\n4\n16\n5\n6\n64\n7\n192\n14\n128 128 64\n',
     "async_object_methods_cancelled_and_grouped": 'done 3\nlate 2\ndone 5\nover slow 5 305\nlate\nstopped 0\n2445\nstopped\ndone 6 over slow 6 over slow 5\n',
     "async_object_methods_on_every_receiver": 'm1\n2\n10\n26\n15\n404\nleft with 2\n-1\nm4\nm12\n3\n3\nm991\n',
-    "async_object_methods_in_an_actor": 'a\nm:b,c,d,e,+0 | m:a,b,c,d,e other 1 m:a,b,c,d,e | m:a,b,c,d,e | a\nb,c;b,c\n71\na o2 a l/a 8\nb o3 b l/a/b 10\nm:d,e,+0,+1 | m:c,d,e,+5,+5 other 3 m:c,d,e,+5,+5 | m:c,d,e,+1,+2 | a,b,c,b,c\nm:d,e,+0,+1\nd\nm:e,+\ntrue\ntrue\no10 10\nm:a,b,c,d,e\n',
+    "async_object_methods_in_an_actor": 'a\nm:b,c,d,e,+0 | m:a,b,c,d,e other 1 m:a,b,c,d,e | m:a,b,c,d,e | a\n62\n2 b;b\ngate c,d | m:a,b,c,d,e other 1 m:a,b,c,d,e | m:a,b,c,d,e | a,b,b\na o2 a l/a 8\nb o3 b l/a/b 10\ngate c,d | m:c,d,e,+3,+3 other 3 m:c,d,e,+3,+3 | m:c,d,e,+1,+2 | a,b,b\ngate c,d other 5\nc\ngate d\ntrue\ntrue\no10 10\nm:a,b,c,d,e\n',
     "async_object_methods_without_tasks": 'closed with 0\n110\ncounter closed at 11\n30\n7 x1 y2\na+b\n',
     "async_trait_methods": 'memory a: 1 2 3 4 5 6 (memory a)\nslow: 5 1 5 2 5 3 (slow)\ntwice memory b after 0: 1 2 3 4 5 6 7 (twice memory b after 3)\ntwice twice s after 0 after 0: 1 1 1 1 1 1 1 1 1 2 1 2 1 2 1 2 1 3 1 3 1 3 1 3 (twice twice s after 6 after 3)\nin memory memory m: 0 1 2 3 (memory m) and 2 memory m2: 2 3 4 5 6 7 (memory m2)\nslow s: 4 1 4 2 4 3 (s) and 2 s2: 9 1 9 2 9 3 (s2)\n14\n6\n2 1 memory f: 4 (memory f) memory f: 1 2 3 4 (memory f)\n2 2 g: 3 1 3 2 3 3 (g) g: 3 1 3 2 3 3 (g)\nmemory child: 9 8 (memory child) | child: 2 1 2 2 2 3 (child)\n9\n122\nown 5 7\nchild memory child\n',
     "async_trait_methods_without_tasks": 'memory closed with 0\n30\ncounter closed at 17\n44\n3\nmemory closed with 2\n',
