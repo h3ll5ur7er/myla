@@ -3293,6 +3293,51 @@ fun main() {
     print(Rect.kind())
 }
 """,
+    # a deferred block that reads a `match`'s binding, on each way out
+    "defer_reads_a_match_binding": """// MYLA-2546: the value matched was released before the deferred block read
+// a part of it, wherever the arm was left early
+fun mk(n: int) -> Option<str> { return Some(f"value {n}") }
+fun other() -> str { return f"{12345}" + "zzzz" }
+fun ret(n: int) -> str {
+    match mk(n) { Some(x) => { defer { print("return " + x) }
+        return other() }, None => { return "" } }
+}
+fun num(n: int) -> int {
+    match mk(n) { Some(x) => { defer { print("number " + x) }
+        return other().len() }, None => { return 0 } }
+}
+fun none(n: int) {
+    match mk(n) { Some(x) => { defer { print("nothing " + x) }
+        return }, None => { return } }
+}
+fun bec(n: int) -> str {
+    match mk(n) { Some(x) => { defer { print("become " + x) }
+        become other() }, None => { return "" } }
+}
+fun opt(n: int) -> Option<str> { return if n == 0 { None } else { Some(other()) } }
+fun q(n: int) -> Option<str> {
+    match mk(n) { Some(x) => { defer { print("? " + x) }
+        let y = opt(n)?
+        return Some(y + x) }, None => { return None } }
+}
+fun lp() {
+    for i in 0..3 {
+        match mk(i) { Some(x) => { defer { print("loop " + x) }
+            let o = other()
+            if i == 1 { continue }
+            if i == 2 { break } }, None => {} }
+    }
+}
+fun main() {
+    lp()
+    let a = q(0)
+    let b = q(1)
+    none(4)
+    print(num(5))
+    print(bec(6))
+    print(ret(7))
+}
+""",
     # a generic function with `T.default()` that calls itself by `become`
     "trait_functions_become": """// D172 (MYLA-384): `T.default()` in a generic function that `become`s
 // itself: the tail call keeps the type its frame binds
