@@ -4899,7 +4899,7 @@ impl Lower {
             if sig.name == ANY_FORMAT && !is_plain_spec(argv[1]) { self.spec_fits(self.object_misfit(cg, methods, vals), Pos { line: e.line, col: e.col, file: 0 }) }
         }
         if tail {
-            self.tail_call(call_inst(-1, target, methods, table, if has_ret && is_aggregate(ret_t) { self.slot_addr(self.sret) } else { -1 }, vals))
+            self.tail_call(call_inst(-1, target, -1, -1, self.result_address(), vals))
             return -1
         }
         if !has_ret {
