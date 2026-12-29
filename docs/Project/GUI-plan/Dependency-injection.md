@@ -10,7 +10,7 @@ Myla has no global variables and no reflection, so the two usual mechanisms don'
 
 Two things work against that today:
 
-- **The standard library's effects are free functions.** `time.now_ms()`, `fs.read_to_string(p)`, `http.get(url)`, `random.seeded(n)`: a function that calls them can't be given others. The `Read` and `Write` traits are the exception, and the model to follow.
+- **The standard library's effects are free functions.** `time.now_ms()`, `fs.read_to_string(p)`, `http.get(url)`, `random.seeded(n)`: a function that calls them can't be given others. `std.io`'s traits (`Read`, `Write`, and `AsyncRead`, `AsyncWrite` and `Close` for tasks) are the exception, and the model to follow.
 - **Passing is by hand**, through every function between the one that provides and the one that uses.
 
 ## Four forms that work today
@@ -204,6 +204,8 @@ async fun main() {
 
 - **Services stay out of the model.** A model that holds a function can't be compared or saved: `#derive(Eq)` on a struct with a function field is `field 'now' has type '() -> int32', which is not Eq`. Tests, undo and record-and-replay ([[Project/GUI-plan/Testing-and-automation]]) all want the model to be plain data. (The probe on [[Project/GUI-plan/Concurrency]] keeps an actor handle in the model; this is why it shouldn't.)
 - **So the dependencies are a third thing**, beside the model and the message: `ui.run(model, deps)`, and `update(var self, msg: M, cx: Context<M, D>)`, where `cx.deps` is the program's `Deps` and `cx.send`, `cx.sender` are what `ui` was. Jobs capture the services they need from it.
+- **A service there is an object.** [[examples/ui_timer.my]] is `Model<Msg, any Clock>`: the program runs with `SystemClock {}`, its tests with `FakeClock { ms: 0 }`, an actor, so that each tick's job reads one clock that moves on. With one service the object itself is `D`; with several, a `Deps` of objects.
+- **lib/ui does it itself**: the automation server's client is an `any AsyncRead + AsyncWrite + Close`, over TCP or a Unix socket ([[Architecture/UI#the-automation-server]]).
 - **A test's app is the same model with other dependencies**: `ui.test(model, fake_deps())`. This is what "effects are swapped at the edge" on the testing page means, made part of the API.
 - **Values that flow down the view tree** (theme, locale, text size) are SwiftUI's `@Environment`. The framework's own are a fixed struct. A program's own, keyed by type as in SwiftUI (`.environment(session)`, read anywhere below), need type-erased storage ([[Project/GUI-plan/Gaps#l1-type-erased-storage]]); until then they travel in `D` or as parameters of the program's view functions.
 

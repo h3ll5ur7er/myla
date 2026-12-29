@@ -596,23 +596,23 @@ A job that posts a message whose `update` asks for another job (a ticking clock)
 The second type argument of `Model<M, D>` is the program's dependencies: services the model uses but doesn't hold, such as a store, a clock or a client. `ui.run(model, deps)` and `ui.test(model, deps)` take them, and `update` reads them as `cx.deps`. The model stays plain data, and a test passes a fake:
 
 ```myla fragment
-struct Clock {
-    now: async () -> int64,
-    sleep: async (int) -> (),
+trait Clock {
+    async fun now(self) -> int64
+    async fun sleep(self, ms: int)
 }
 
-impl Model<Msg, Clock> for Timer {
-    fun update(var self, msg: Msg, cx: Context<Msg, Clock>) -> [Job] {
+impl Model<Msg, any Clock> for Timer {
+    fun update(var self, msg: Msg, cx: Context<Msg, any Clock>) -> [Job] {
         let clock = cx.deps
         …
     }
 }
 
-// the program: ui.run(timer(10), system_clock())
-// a test:      ui.test(timer(2), fake_clock(FakeTime { ms: 0 }))
+// the program: ui.run(timer(10), SystemClock {})
+// a test:      ui.test(timer(2), FakeClock { ms: 0 })
 ```
 
-`examples/ui_timer.my` is the whole program, with its fake clock on an actor.
+`any Clock` holds a value of any type that implements the trait ([[Language/Methods-and-traits#trait-objects]]). The fake clock is an actor, so the model's jobs all read one clock. `examples/ui_timer.my` is the whole program. One with several services puts them in a struct, `struct Deps { clock: any Clock, store: any Store }`, and uses that as its second type argument.
 
 ## Themes and styles
 
