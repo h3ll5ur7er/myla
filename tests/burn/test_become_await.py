@@ -401,6 +401,121 @@ nothing 1
 nothing 0
 """
 
+EVERY = '''// MYLA-2493: functions of a type, defaults, recursive enums, generic actors
+import std.task as task
+enum List { Nil, Cons(str, List) }
+trait Make { async fun make(n: int, s: str) -> Self  async fun grow(self, n: int) -> str }
+struct A { s: str }
+struct B { n: int }
+impl Make for A {
+    async fun make(n: int, s: str) -> A {
+        if n == 0 { return A { s: s } }
+        await task.yield()
+        become await A.make(n - 1, s + "a")
+    }
+    async fun grow(self, n: int) -> str {
+        if n == 0 { return self.s }
+        become await A { s: self.s + "g" }.grow(n - 1)
+    }
+}
+impl Make for B {
+    fun make(n: int, s: str) -> B { return B { n: s.len() + n } }
+    fun grow(self, n: int) -> str { return f"{self.n + n}" }
+}
+async fun made<T: Make>(n: int, s: str) -> T {
+    if n > 2 { become await made(n - 1, s + "!") }
+    become await T.make(n, s)
+}
+async fun grown<T: Make>(x: T, n: int) -> str { become await x.grow(n) }
+async fun list(n: int, l: List) -> List {
+    defer { let k = l }
+    if n == 0 { return l }
+    if n % 100 == 0 { await task.yield() }
+    become await list(n - 1, List.Cons(f"{n}", l))
+}
+async fun opt(n: int) -> Option<List> {
+    if n == 0 { become await wrap(List.Cons("w", List.Nil)) }
+    become await opt(n - 1)
+}
+async fun wrap(l: List) -> Option<List> { return Some(l) }
+fun length(l: List) -> int {
+    var n = 0
+    var at = l
+    while true {
+        match at { Nil => { return n }, Cons(_, r) => { n += 1
+            at = r } }
+    }
+    unreachable()
+}
+enum Light { Red(int), Green(int, [str]) }
+impl Light {
+    async fun turn(var self, n: int, log: [str]) -> int {
+        await task.yield()
+        if n == 0 { return log.len() }
+        become await self.again(log: log.concat(["t"]), n: n - 1)
+    }
+    async fun again(var self, n: int, log: [str]) -> int {
+        self.flip(log)
+        become await self.turn(n, log)
+    }
+    fun flip(var self, log: [str]) {
+        self = match self { Red(k) => Light.Green(k + 1, log), Green(k, x) => if x.len() > 3 { Light.Red(k) } else { Light.Green(k + 1, x) } }
+    }
+}
+async fun named(n: int, step: int = 2, tag: str = "z") -> str {
+    if n <= 0 { return tag }
+    become await named(n: n - step, tag: tag + f"{n}")
+}
+actor Cell<T> { v: T, n: int }
+impl<T> Cell<T> {
+    async fun put(var self, v: T, times: int) -> T {
+        self.v = v
+        self.n += 1
+        if times == 0 { return self.v }
+        become await self.put(self.v, times - 1)
+    }
+    async fun swap(var self, other: Cell<T>, times: int) -> T {
+        let old = self.v
+        if times == 0 { return old }
+        become await other.put(old, times)
+    }
+}
+#main
+async fun main() {
+    let a: A = await made(5, "s")
+    print(a.s)
+    let b: B = await made(5, "s")
+    print(f"{b.n}")
+    print(await grown(a, 3) + await grown(b, 4))
+    print(f"{length(await list(3000, List.Nil))}")
+    let o = await opt(10)
+    print(f"{length(o.unwrap_or(List.Nil))}")
+    async let c = list(500, List.Nil)
+    print(f"{length(await c)}")
+    var l = Light.Red(0)
+    print(f"{await l.turn(9, [])}")
+    match l { Red(k) => print(f"red {k}"), Green(k, x) => print(f"green {k} {x.len()}") }
+    print(await named(9))
+    let p: Cell<List> = Cell { v: List.Cons("p", List.Nil), n: 0 }
+    let q: Cell<List> = Cell { v: List.Nil, n: 0 }
+    print(f"{length(await p.swap(q, 7))} {length(await q.put(List.Nil, 0))}")
+    print(match await task.timeout(1000, async () => { become await grown(A { s: "l" }, 2) }) { Some(s) => s, None => "late" })
+}
+'''
+
+EVERY_OUT = """s!!!aa
+6
+s!!!aaggg10
+3000
+1
+500
+9
+green 9 1
+z97531
+1 0
+lgg
+"""
+
 CANCEL = '''// MYLA-2493: a chain of `become await` under a cancel, a time limit, in a group
 import std.task as task
 
@@ -646,6 +761,9 @@ class BecomeAwait(unittest.TestCase):
     def test_what_ends_before_the_call(self) -> None:
         self.assertEqual(run_source_both_now(ORDER), (ORDER_OUT, "", 0))
 
+    def test_calls_of_every_kind(self) -> None:
+        self.assertEqual(run_source_both_now(EVERY), (EVERY_OUT, "", 0))
+
     def test_a_chain_hears_a_cancel_and_a_time_limit(self) -> None:
         self.assertEqual(run_source_both_now(CANCEL), (CANCEL_OUT, "", 0))
 
@@ -663,7 +781,7 @@ class BecomeAwait(unittest.TestCase):
         # on one worker, as another may be freeing one as the program ends
         shallow = DEEP.replace("2000000", "2000").replace("1000000", "1000")
         with mock.patch.dict(os.environ, MYLA_THREADS="1"):
-            for source in (shallow, STRESS):
+            for source in (shallow, EVERY, STRESS):
                 plain = re.sub(r"become await (feed|self\.down)\b", r"await \1", source).replace("become await", "return await")
                 self.assertNotIn("become", re.sub("//.*", "", plain))
                 self.assertEqual(cells_left(source), cells_left(plain))

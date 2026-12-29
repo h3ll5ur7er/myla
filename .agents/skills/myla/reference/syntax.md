@@ -158,7 +158,7 @@ Anything else (`#inline`, `#[test]`, `#deprecated`) is "unknown attribute".
 | `while c { }`, `while let P = e { }` | no `loop`, no `do`, no labels |
 | `for x in e { }`, `for (k, v) in e { }`, `for i in a..b { }` | `..` (half-open) only here, not in parentheses (`for i in (0..n)` errors) and not as a value; `a..b + 1` is `a..(b + 1)` |
 | `return`, `return e`, `return a, b` | `return a, b` returns the tuple `(a, b)` |
-| `become f(args)` | guaranteed tail call |
+| `become f(args)` | guaranteed tail call; in async code `become await f(args)` |
 | `break`, `continue` | no labels, no value |
 | `defer { … }` | `defer` stays an ordinary name elsewhere |
 | `place = e`, `place op= e` | `op` ∈ `+ - * / % & \| ^ << >>`; place = a name or `self` followed by `.field` / `[index]`; **not** `t.0` (`t.0 = 5` is "invalid assignment target") |

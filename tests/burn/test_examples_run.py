@@ -57,6 +57,7 @@ EXPECTED = {
     "traits_on_builtins.my": ("49\nhaha 67\n42\nI'm a teapot\nThis is not the error you are looking for. It is the answer to life, the universe, and everything.\nThis is not the error you are looking for. It is 13\nThis is not the error you are looking for. It is 15\nSuccess\n"),
     "semicolons.my": "12\nsize\n7\n15\n21\n42\n",
     "concurrency.my": "40\n30\n200\ntrue\nfalse\n150\n50\n31\n",
+    "async_tail_calls.my": "even\n4\ntrue\n1000\n",
     # the November features (MYLA-299)
     "slices_and_formats.my": ("50\n3\n30\nalym\n3.14 [   42] [007] 0xff\n19.99 or about 19\n"
                               "0.30000000000000004\n0.25\n"),
