@@ -91,6 +91,21 @@ CASES = {
     }
     return s
 }""", "replaced([1, 2, 3, 4], [5, 6], a, b)", [(0, 5), (1, 5), (2, 1), (2, 2), (3, 5), (4, 1)]),
+    # two lists written at one index, made their own every turn, and two rows
+    "two_lists": ("""fun slow(x: int) -> int { return if x > 3 { slow(x - 3) } else { x } }
+fun two_lists(us: [int], vs: [int], m: [[int]], a: int, n: int) -> int {
+    var xs = us
+    var ys = vs
+    var g = m
+    var s = 0
+    for k in 0..n {
+        xs[a] = slow(xs[a] + k)
+        ys[a] = slow(ys[a] + xs[a])
+        g[k][a] += slow(g[k][a])
+        s = s * 3 + xs[a] + ys[a] + g[k][a] + g[0][a]
+    }
+    return s
+}""", "two_lists([1, 2, 3, 4], [5, 6, 7], [[1, 2, 3], [4, 5], [6]], a, b)", [(0, 3), (0, 4), (1, 2), (1, 3), (2, 1), (2, 2), (3, 1), (4, 1)]),
     # a call that changes the list of a struct
     "shrinks": ("""struct Stack { xs: [int], n: int }
 impl Stack {
@@ -231,30 +246,32 @@ class Narrow:
     def value(self, t: str, depth: int) -> str:
         r = self.rng
         if depth == 0 or r.random() < 0.15:
-            return r.choice([v for v, vt in self.vars if vt == t] + [f"{r.choice([1, 3, 7, 100, 127])}{TYPES[t]}"])
+            names = [v for v, vt in self.vars if vt == t]
+            return r.choice(names) if names and r.random() < 0.8 else f"{r.choice([1, 3, 7, 100, 127])}{TYPES[t]}"
         a = self.value(t, depth - 1)
-        k = r.randrange(14)
+        k = r.randrange(15)
         if k < 5:
             return f"{a}.wrapping_{r.choice(['add', 'sub', 'mul'])}({self.value(t, depth - 1)})"
         if k < 8:
             return f"({a} {r.choice('&|^')} {self.value(t, depth - 1)})"
         if k == 8:
             return f"(~{a})"
-        if k == 9:
+        if k in (9, 10):
             bits = int(re.sub(r"\D", "", t))
             return f"({a} {r.choice(['<<', '>>'])} {r.randrange(bits)})"
-        if k == 10:
+        if k == 11:
             return f"({a} {r.choice('/%')} {r.choice([3, 7, 10])}{TYPES[t]})"
-        if k == 11 and t.startswith("uint") and t in ("uint32", "uint64"):
+        if k == 12 and t in ("uint32", "uint64"):
             return f"{a}.rotate_left({r.randrange(31)})"
         other = r.choice(list(TYPES))
-        if k == 12:
+        if k == 13:
             return f"(xs[({self.value(other, depth - 1)} & 7{TYPES[other]}) as int] as {t})"
         return f"({self.value(other, depth - 1)} as {t})"
 
     def function(self, name: str) -> str:
         r = self.rng
-        self.vars = [(f"v{k}", r.choice(list(TYPES))) for k in range(r.randrange(2, 6))]
+        types = r.sample(list(TYPES), 2)
+        self.vars = [(f"v{k}", r.choice(types)) for k in range(r.randrange(2, 6))]
         lines = [f"fun {name}(xs: [int], n: int) -> uint64 {{"]
         lines += [f"    var {v}: {t} = {r.randrange(100)}" for v, t in self.vars]
         own = self.vars[:]
@@ -263,6 +280,8 @@ class Narrow:
         for _ in range(r.randrange(2, 7)):
             v, t = r.choice(own)
             line = f"{v} = {self.value(t, r.randrange(1, 4))}"
+            if r.random() < 0.6:     # (what a variable was goes on in it)
+                line = f"{v} = {v}.wrapping_{r.choice(['add', 'sub', 'mul'])}({self.value(t, r.randrange(1, 4))})"
             if r.random() < 0.3:
                 w, wt = r.choice(self.vars)
                 line = f"if {w} {r.choice(['<', '>', '==', '!='])} {self.value(wt, 1)} {{ {line} }}"
