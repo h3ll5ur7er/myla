@@ -766,17 +766,18 @@ second closes: Other(9) Other(9) Other(9)
 """
 
 # D180: lines of text over sockets in tasks, without blocking a worker
-# (`net.line_reader`): 20 connections echo lines given in pieces, with a
-# "\r" kept and a last line without "\n", also on one worker, where
-# `io.buffered(s).read_line()` hangs
+# (`io.buffered(s)`, `await r.read_line_async()`): 20 connections echo lines
+# given in pieces, with a "\r" kept and a last line without "\n", also on one
+# worker, where `r.read_line()` hangs
 LINES = """import std.net as net
+import std.io as io
 import std.task as task
 import std.bytes as bytes
 from std.net import TcpStream, TcpListener, SocketAddr
 
 async fun serve_one(s: TcpStream) -> int {
     var out = s
-    var r = net.line_reader(s)
+    var r = io.buffered(s)
     var n = 0
     while true {
         match await r.read_line_async() {
@@ -809,7 +810,7 @@ async fun client(at: SocketAddr, id: int, count: int) -> int {
         Ok(s) => s
         Err(e) => { return -1 }
     }
-    var r = net.line_reader(s)
+    var r = io.buffered(s)
     var ok = 0
     for i in 0..count {
         let msg = f"client {id} line {i} grüße €"
@@ -855,11 +856,88 @@ async fun main() {
 """
 LINES_OUT = "clients ok 1040\nserver lines 1020\n"
 
-# MYLA-548: a line reader's limit (`line_reader_with`): a line of the
+# MYLA-2496: any stream in a task: one echo for a TCP connection behind an
+# object (`any AsyncRead + AsyncWrite + Close`), one function over a bound
+# for a connection and for memory, and a read given up by a timeout
+ANY_STREAM = """import std.net as net
+import std.io as io
+import std.task as task
+import std.bytes as bytes
+from std.io import AsyncRead, AsyncWrite, Close
+from std.net import TcpListener
+
+typealias Conn = any AsyncRead + AsyncWrite + Close
+
+async fun echo(c: Conn) -> int {
+    var out = c
+    var lines = io.buffered_async(c)
+    var n = 0
+    while let Ok(Some(line)) = await lines.read_line_async() {
+        n += 1
+        let sent = await out.write_async(bytes.from_str(line.to_upper() + "\\n"))
+    }
+    let closed = out.close()
+    return n
+}
+
+async fun serve(l: TcpListener) -> int {
+    let s = (await l.accept_async()).expect("accept")
+    return await echo(s)
+}
+
+// How many bytes `r` gives up to its end.
+async fun size_of<R: AsyncRead>(r: R) -> int {
+    var src = r
+    var n = 0
+    while let Ok(b) = await src.read_async(4) {
+        if b.len() == 0 { return n }
+        n += b.len()
+    }
+    return -1
+}
+
+fun gone<T: Close>(x: T) -> bool {
+    var y = x
+    let first = y.close()
+    var z = x
+    return first.is_ok() && z.close().is_err()
+}
+
+#main
+async fun main() {
+    let l = net.listen(net.addr(net.loopback(), 0)).expect("listen")
+    async let served = serve(l)
+    var s = (await net.connect_async(l.local_addr().expect("addr"))).expect("connect")
+    var lines = io.buffered(s)
+    for word in ["one", "two"] {
+        let w = await s.write_async(bytes.from_str(word + "\\n"))
+        print((await lines.read_line_async()).expect("read").unwrap_or("end"))
+    }
+    // nothing comes: the wait is given up, the connection stays
+    let quiet = lines
+    let late = await task.timeout(30, async () => {
+        var q = quiet
+        return await q.read_line_async()
+    })
+    print(late.is_none())
+    let w = await s.write_async(bytes.from_str("12345"))
+    let e = s.shutdown(net.Shutdown.Write)
+    print(await size_of(lines))
+    print(await served)
+    print(await size_of(io.from_str("in memory")))
+    print(f"{gone(s)} {gone(l)}")
+    let u = net.udp_bind(net.addr(net.loopback(), 0)).expect("bind")
+    print(gone(u))
+}
+"""
+ANY_STREAM_OUT = "ONE\nTWO\ntrue\n6\n3\n9\ntrue true\ntrue\n"
+
+# MYLA-548: a line reader's limit (`set_max_line`): a line of the
 # limit's length is taken, a longer one is `InvalidData`, before its end
 # has come and on every read after it; and a last line the peer's close
 # cut off is told apart (`cut_off`)
 LINE_LIMITS = """import std.net as net
+import std.io as io
 import std.bytes as bytes
 from std.net import TcpListener, SocketAddr
 from std.fs import IoError
@@ -893,13 +971,14 @@ async fun main() {
     let long = "x".repeat(1000)
     async let fed = feed(at, ["short\\n", long + "\\n", long, "y".repeat(3000)], false)
     var s = (await l.accept_async()).expect("accept")
-    var r = net.line_reader_with(s, 1000)
+    var r = io.buffered(s)
+    r.set_max_line(1000)
     for i in 0..4 { print(shown(await r.read_line_async())) }
     let c = s.close()
     let z = await fed
     async let fed2 = feed(at, ["abc\\nla", "st"], true)
     var s2 = (await l.accept_async()).expect("accept")
-    var r2 = net.line_reader(s2)
+    var r2 = io.buffered(s2)
     for i in 0..3 {
         let got = shown(await r2.read_line_async())
         print(f"{got} cut off {r2.cut_off()}")
@@ -1108,6 +1187,11 @@ class Tcp(unittest.TestCase):
         with mock.patch.dict(os.environ, {"MYLA_THREADS": "1"}):
             self.assertEqual(run_both(LINES), (LINES_OUT, "", 0))
 
+    def test_any_stream_in_a_task(self):
+        self.assertEqual(run_both(ANY_STREAM), (ANY_STREAM_OUT, "", 0))
+        with mock.patch.dict(os.environ, {"MYLA_THREADS": "1"}):
+            self.assertEqual(run_both(ANY_STREAM), (ANY_STREAM_OUT, "", 0))
+
     def test_a_line_readers_limit_and_a_line_cut_off(self):
         self.assertEqual(run_both(LINE_LIMITS), (LINE_LIMITS_OUT, "", 0))
 
@@ -1238,7 +1322,7 @@ class Tcp(unittest.TestCase):
                         proc.communicate()
                     self.assertTrue(line.startswith("warning: a blocking wait for a socket has held its worker "
                                                     "for a second while other tasks wait for one;"), line)
-                    self.assertIn("'net.line_reader(s)'", line)
+                    self.assertIn("'await r.read_line_async()'", line)
                     self.assertGreaterEqual(took, 0.9)
                     self.assertTrue(still)
 

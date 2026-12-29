@@ -367,7 +367,7 @@ Import: `import std.fs as fs`. `IoError`, `from_errno` and `io_error_name` are r
   - `pub struct Metadata { size: int64, kind: FileKind, permissions: int32, modified_ns: int64 }` is `Eq`, with `md.is_file() -> bool`, `md.is_dir() -> bool` and `md.is_symlink() -> bool`.
   - `pub enum FileKind { File, Dir, CharDevice, BlockDevice, Fifo, Socket, Symlink, Other }` is `Eq`.
 - Streams:
-  - `pub struct File { fd: int32 }` implements `io.Read`, `io.Write`, `io.Seek` and `io.Pollable`.
+  - `pub struct File { fd: int32 }` implements `io.Read`, `io.Write`, `io.Seek`, `io.AsyncRead`, `io.Close` and `io.Pollable`.
   - Opening: `pub fun open(path: str) -> Result<File, IoError>` (read), `pub fun create(path: str) -> Result<File, IoError>` (write, truncate), `pub fun open_append(path: str) -> Result<File, IoError>`
   - `impl File`: `f.len() -> Result<int64, IoError>`, `f.metadata() -> Result<Metadata, IoError>`, `f.close() -> Result<(), IoError>` (`var self`)
   - Also on a `File`, from the traits: `f.read(n: int) -> Result<[uint8], IoError>`, `f.write(b: [uint8]) -> Result<int, IoError>`, `f.flush()`, `f.seek(pos: io.SeekFrom) -> Result<int64, IoError>`, `f.descriptor() -> int32`
@@ -562,23 +562,25 @@ Import: `import std.io as io` or `from std.io import println`. `IoError` is **no
   - `pub trait Read { fun read(var self, n: int) -> Result<[uint8], IoError> }` gives `[]` only at the end, and fewer than `n` bytes doesn't mean the end.
   - `pub trait Write { fun write(var self, b: [uint8]) -> Result<int, IoError>; fun flush(var self) -> Result<(), IoError> }`
   - `pub trait Seek { fun seek(var self, pos: SeekFrom) -> Result<int64, IoError> }`
+  - `pub trait AsyncRead { async fun read_async(var self, n: int) -> Result<[uint8], IoError> }`, `pub trait AsyncWrite { async fun write_async(var self, b: [uint8]) -> Result<int, IoError> }`: a type has one method of a name, so these end in `_async`. Any connection: `any AsyncRead + AsyncWrite + Close`.
+  - `pub trait Close { fun close(var self) -> Result<(), IoError> }`
   - `pub trait Pollable { fun descriptor(self) -> int32 }`
   - `pub enum SeekFrom { Start(int64), Current(int64), End(int64) }` is `Eq`.
 - Descriptors:
-  - `pub struct FdStream { fd: int32 }` implements `Read`, `Write`, `Seek` and `Pollable`. `pub fun fd_stream(fd: int32) -> FdStream`.
-  - `async fun write_async(var self, b: [uint8]) -> Result<int, IoError>` must be awaited.
+  - `pub struct FdStream { fd: int32 }` implements `Read`, `Write`, `Seek`, `AsyncRead`, `AsyncWrite` and `Pollable`. `pub fun fd_stream(fd: int32) -> FdStream`.
 - Memory:
-  - `pub struct MemoryStream` implements `Read`, `Write` and `Seek`.
+  - `pub struct MemoryStream` implements `Read`, `Write`, `Seek`, `AsyncRead` and `AsyncWrite` (the async ones plain `fun`s: `await` them through a bound, optional on the type itself).
   - `pub fun memory_stream() -> MemoryStream`, `pub fun from_bytes(b: [uint8]) -> MemoryStream`, `pub fun from_str(s: str) -> MemoryStream`
   - `ms.bytes() -> [uint8]`, `ms.text() -> str`, `ms.position() -> int64`.
 - Buffered reading:
-  - `pub struct Buffered<R>`, `pub fun buffered<R: Read>(r: R) -> Buffered<R>`. `pub typealias Reader = Buffered<FdStream>`, with `pub fun stdin() -> Reader` and `pub fun reader(fd: int32) -> Reader`.
+  - `pub struct Buffered<R>`, `pub fun buffered<R: Read>(r: R) -> Buffered<R>`, `pub fun buffered_async<R: AsyncRead>(r: R) -> Buffered<R>` (for a stream without `Read`). `pub typealias Reader = Buffered<FdStream>`, with `pub fun stdin() -> Reader` and `pub fun reader(fd: int32) -> Reader`.
   - `impl<R: Read> Buffered<R>`, all `var self`:
     - `b.read_line() -> Result<Option<str>, IoError>`, `b.read_exact(n: int32) -> Result<Option<str>, IoError>`, `b.read_to_end() -> Result<str, IoError>`
-    - `b.into_inner() -> R` (takes `self`, not `var self`)
     - Lower level: `b.fill(want: int32) -> Result<bool, IoError>`.
-  - `Buffered<R>` also implements `Read`, `Seek` when `R: Read + Seek`, and `Pollable` when `R: Pollable`.
-  - `impl<R: Read + Pollable> Buffered<R>`: `b.ready(timeout_ms: int32) -> bool`. The **async** variants must be awaited: `b.fill_async(want: int32) -> Result<bool, IoError>`, `b.read_line_async() -> Result<Option<str>, IoError>`, `b.read_exact_async(n: int32) -> Result<Option<str>, IoError>`, `b.read_to_end_async() -> Result<str, IoError>`.
+  - For any `R`: `b.set_max_line(max_line: int)` (`var self`; a longer line is `InvalidData` and stays unread: use it for peers you don't trust), `b.cut_off() -> bool` (the last line had no `\n`), `b.rest() -> [uint8]` (`var self`; the bytes held but not given yet), `b.into_inner() -> R`
+  - `Buffered<R>` also implements `Read`, `Seek` when `R: Read + Seek`, `AsyncRead` when `R: AsyncRead`, and `Pollable` when `R: Pollable`.
+  - `impl<R: Read + Pollable> Buffered<R>`: `b.ready(timeout_ms: int32) -> bool`.
+  - `impl<R: AsyncRead> Buffered<R>` (a socket, a child's output, stdin, a file, memory), to be awaited: `b.fill_async(want: int32) -> Result<bool, IoError>`, `b.read_line_async() -> Result<Option<str>, IoError>`, `b.read_exact_async(n: int32) -> Result<Option<str>, IoError>`, `b.read_to_end_async() -> Result<str, IoError>`.
 - Buffered writing:
   - `pub struct BufferedWriter<W>`, `pub fun buffered_writer<W: Write>(w: W) -> BufferedWriter<W>` (8 KiB), `pub fun buffered_writer_with<W: Write>(w: W, capacity: int32) -> BufferedWriter<W>`
   - `bw.write_str(s: str) -> Result<int, IoError>`, `bw.into_inner() -> Result<W, IoError>`.
@@ -738,12 +740,12 @@ TCP/UDP sockets, IP addresses, DNS without libc. `import std.net as net`. Failur
 - `IpAddr`: `.is_ipv4()`, `.is_ipv6()`, `.is_loopback()`, `.is_unspecified()`, `.octets() -> [uint8]`; both types `Format` (`f"{a}"`, RFC 5952)
 - TCP: `fun listen(a: SocketAddr) -> Result<TcpListener, IoError>` (port 0: system picks; SO_REUSEADDR) · `fun connect(a) -> Result<TcpStream, IoError>` · `fun connect_timeout(a, ms: int)` · `async fun connect_async(a)` · `fun connect_host(host: str, port: int) -> Result<TcpStream, IoError>` (looks the name up)
 - `TcpListener`: `.accept() -> Result<TcpStream, IoError>` · `async .accept_async()` · `.local_addr() -> Result<SocketAddr, IoError>` · `.set_timeout(var self, ms: int)` · `.close(var self) -> Result<(), IoError>`
-- `TcpStream` (a `Read` and `Write` of std.io: `.read(var self, n) -> Result<[uint8], IoError>` (`[]` = end), `.write(var self, b) -> Result<int, IoError>`, `.flush`): `async .read_async(var self, n: int) -> Result<[uint8], IoError>` · `async .write_async(var self, b: [uint8]) -> Result<int, IoError>` · `.peer_addr()` · `.local_addr()` · `.shutdown(how: Shutdown) -> Result<(), IoError>` · `.set_nodelay(on: bool) -> Result<(), IoError>` · `.set_read_timeout(var self, ms)` · `.set_write_timeout(var self, ms)` · `.close(var self) -> Result<(), IoError>`
-- Lines: `fun line_reader(s: TcpStream) -> LineReader`: `async .read_line_async(var self) -> Result<Option<str>, IoError>` · `.read_line(var self)` (blocking) · `.rest(var self) -> [uint8]` (bytes past the last line)
+- `TcpStream` (std.io's `Read`, `Write`, `AsyncRead`, `AsyncWrite` and `Close`: `.read(var self, n) -> Result<[uint8], IoError>` (`[]` = end), `.write(var self, b) -> Result<int, IoError>`, `.flush`): `async .read_async(var self, n: int) -> Result<[uint8], IoError>` · `async .write_async(var self, b: [uint8]) -> Result<int, IoError>` · `.peer_addr()` · `.local_addr()` · `.shutdown(how: Shutdown) -> Result<(), IoError>` · `.set_nodelay(on: bool) -> Result<(), IoError>` · `.set_read_timeout(var self, ms)` · `.set_write_timeout(var self, ms)` · `.close(var self) -> Result<(), IoError>`
+- Lines: `io.buffered(s)`, then `await r.read_line_async()` in a task or `r.read_line()` (blocking); `r.set_max_line(n)`, `r.cut_off()`, `r.rest()`. Write to the stream itself
 - UDP: `fun udp_bind(a: SocketAddr) -> Result<UdpSocket, IoError>`: `.send_to(b: [uint8], to: SocketAddr) -> Result<int, IoError>` · `.send_str_to(s: str, to)` · `.recv_from(n: int) -> Result<([uint8], SocketAddr), IoError>` · `.recv_str_from(n) -> Result<(str, SocketAddr), IoError>` · `async .recv_from_async(n)` · `async .recv_str_from_async(n)` · `.local_addr()` · `.set_read_timeout(var self, ms)` · `.set_broadcast(on: bool)` · `.close(var self)`
-- Unix-domain streams (MYLA-984; Linux only, `Unsupported` on Windows and wasm32): `fun unix_listen(path: str) -> Result<UnixListener, IoError>` (makes the socket file, which stays after `close`: `AddrInUse` next time until `fs.remove_file`; a leading `"\0"` is an abstract name) · `fun unix_connect(path: str) -> Result<UnixStream, IoError>` · `async fun unix_connect_async(path)`; `UnixListener`: `.accept()`, `async .accept_async()`, `.path()`, `.set_timeout(var self, ms)`, `.close(var self)`; `UnixStream`: `Read`/`Write`, `async .read_async`, `async .write_async`, `.peer_path()` (`""` when accepted), `.shutdown(how)`, `.set_read_timeout`, `.set_write_timeout`, `.close(var self)`. A path past 107 bytes is `InvalidInput`
+- Unix-domain streams (MYLA-984; Linux only, `Unsupported` on Windows and wasm32): `fun unix_listen(path: str) -> Result<UnixListener, IoError>` (makes the socket file, which stays after `close`: `AddrInUse` next time until `fs.remove_file`; a leading `"\0"` is an abstract name) · `fun unix_connect(path: str) -> Result<UnixStream, IoError>` · `async fun unix_connect_async(path)`; `UnixListener`: `.accept()`, `async .accept_async()`, `.path()`, `.set_timeout(var self, ms)`, `.close(var self)`; `UnixStream`: the same traits as `TcpStream`, `async .read_async`, `async .write_async`, `.peer_path()` (`""` when accepted), `.shutdown(how)`, `.set_read_timeout`, `.set_write_timeout`, `.close(var self)`. A path past 107 bytes is `InvalidInput`
 - DNS: `fun lookup(name: str) -> Result<[IpAddr], IoError>` · `struct Resolver { hosts_path: str, servers: [SocketAddr], timeout_ms: int, attempts: int }` · `fun system_resolver() -> Resolver` · `fun resolver(hosts_path: str, servers: [SocketAddr]) -> Resolver` · `.lookup(name)` · `fun hosts_lookup(text: str, name: str) -> [IpAddr]` · `fun nameservers(text: str) -> [SocketAddr]`
-- Gotchas: a copy of a stream is the same connection; close sockets yourself. In a task use the `*_async` twins (a blocking `read` or `io.buffered(s).read_line()` holds the worker). A task asked to stop gets `IoError.Cancelled`. The reads/writes are bytes: `bytes.from_str` / `bytes.to_str`.
+- Gotchas: a copy of a stream is the same connection; close sockets yourself. In a task use the `*_async` twins (a blocking `read` or `read_line` holds the worker). A task asked to stop gets `IoError.Cancelled`. The reads/writes are bytes: `bytes.from_str` / `bytes.to_str`.
 
 ## std.num: number parsing and formatting
 Import: `import std.num as num`.
@@ -800,8 +802,8 @@ Import: `import std.process as process`.
   - `.pipe(next: Command) -> Pipeline`
 - `pub struct Pipeline`, with `.output() -> Result<PipelineOutput, SpawnError>`. `pub struct PipelineOutput { first: Output, second: Output }`.
 - Child stream types:
-  - `pub struct ChildStdin { fd: int32 }` implements `io.Write` and `Pollable`. It has `async write_async(var self, b: [uint8]) -> Result<int, IoError>` and `close(var self) -> Result<(), IoError>`.
-  - `pub struct ChildStdout { fd: int32 }` and `pub struct ChildStderr { fd: int32 }` implement `io.Read` and `Pollable`. Each has `close(var self) -> Result<(), IoError>`.
+  - `pub struct ChildStdin { fd: int32 }` implements `io.Write`, `io.AsyncWrite`, `io.Close` and `Pollable`.
+  - `pub struct ChildStdout { fd: int32 }` and `pub struct ChildStderr { fd: int32 }` implement `io.Read`, `io.AsyncRead`, `io.Close` and `Pollable`.
 - `pub struct Child`:
   - `c.id() -> int32`
   - Taking streams (`var self`): `c.take_stdin() -> Option<ChildStdin>`, `c.take_stdout() -> Option<ChildStdout>`, `c.take_stderr() -> Option<ChildStderr>`

@@ -24,7 +24,6 @@ The targets are x86-64 and aarch64 Linux, wasm32 on WASI and x86-64 Windows; mac
 
 - A non-reentrant actor method kind is still open ([[MYLA-274]]).
 - Natively, on 16 workers, armed timers make every loop top take `__timer_lock`: CPU-bound tasks about 15 % slower ([[MYLA-296]]).
-- std has no async `Read` or `Write` yet ([[MYLA-2496]]).
 - The poller takes at most four events a wait (under 2 percent to gain, [[MYLA-531]]); a keep-alive request through std.http's lot costs 4 to 6 percent more than a worker waiting on its connection ([[MYLA-530]]).
 
 ## Tooling in Myla

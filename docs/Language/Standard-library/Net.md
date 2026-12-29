@@ -10,11 +10,12 @@ This program is both sides. The server reads one line and sends it back in capit
 ```myla
 import std.net as net
 from std.net import TcpListener
+from std.io import buffered
 import std.bytes as bytes
 
 async fun shout(l: TcpListener) {
     var s = (await l.accept_async()).expect("accept")
-    var lines = net.line_reader(s)
+    var lines = buffered(s)
     while let Ok(Some(line)) = await lines.read_line_async() {
         let _ = await s.write_async(bytes.from_str(line.to_upper() + "\n"))
     }
@@ -30,7 +31,7 @@ async fun main() {
 
     var s = (await net.connect_async(address)).expect("connect")
     let _ = await s.write_async(bytes.from_str("hello\n"))
-    var lines = net.line_reader(s)
+    var lines = buffered(s)
     if let Ok(Some(line)) = await lines.read_line_async() { print(line) }
     let _ = s.close()
 
@@ -124,17 +125,50 @@ A `TcpStream` is a stream of bytes, like a file. `io.copy`, `io.read_all` and `b
 
 ### Lines
 
-Many protocols send lines of text. A `LineReader` collects the bytes of a stream and gives whole lines:
+Many protocols send lines of text. `io.buffered(s)` collects the bytes of a stream and gives whole lines ([[Language/Standard-library/Io#reading]]). Write to the stream itself, as the first example on this page does.
 
-| Function or method | Does |
+| Method of `Buffered` | Does |
 | --- | --- |
-| `line_reader(s: TcpStream) -> LineReader` | reads lines of any length |
-| `line_reader_with(s: TcpStream, max_line: int) -> LineReader` | refuses a line longer than `max_line` bytes with `InvalidData` |
 | `read_line() -> Result<Option<str>, IoError>`, `read_line_async()` | the next line without its `\n`, or `None` at the end |
+| `set_max_line(max_line: int)` | refuses a line longer than `max_line` bytes with `InvalidData` |
 | `cut_off() -> bool` | whether the last line had no `\n`, because the other side stopped in the middle |
 | `rest() -> [uint8]` | the bytes read after the last line |
 
-A line that ends with `\r\n` keeps its `\r`; `trim_end()` removes it. Use `line_reader_with` for clients you don't know: without a limit, one endless line fills the memory.
+A line that ends with `\r\n` keeps its `\r`; `trim_end()` removes it. Use `set_max_line` for clients you don't know: without a limit, one endless line fills the memory.
+
+### Any connection
+
+A `TcpStream` and a `UnixStream` both have the traits `AsyncRead`, `AsyncWrite` and `Close` of [[Language/Standard-library/Io#streams]]. A function or a field that takes either says so:
+
+```myla
+import std.net as net
+import std.task as task
+from std.io import AsyncRead, AsyncWrite, Close, buffered_async
+
+typealias Connection = any AsyncRead + AsyncWrite + Close
+
+async fun greet(c: Connection) {
+    var out = c
+    var lines = buffered_async(c)
+    if let Ok(Some(name)) = await lines.read_line_async() {
+        let _ = await out.write_async(f"hello, {name}".bytes())
+    }
+    let _ = out.close()
+}
+
+#main
+async fun main() {
+    var l = net.listen(net.addr(net.loopback(), 0)).expect("listen")
+    var s = (await net.connect_async(l.local_addr().expect("address"))).expect("connect")
+    let _ = await s.write_async("Ada\n".bytes())
+    await greet((await l.accept_async()).expect("accept"))
+    print((await s.read_async(100)).expect("read").len())
+    let _ = s.close()
+    let _ = l.close()
+}
+// output:
+// 10
+```
 
 ## UDP
 
@@ -236,7 +270,7 @@ The file stays when the listener closes; remove it with `fs.remove_file`. A path
 - **One `read` isn't one message.** Bytes may arrive in other pieces than they were sent. Read lines, or send the length first.
 - **`AddrInUse`**: another program, or an earlier run of yours, uses the port.
 - **`127.0.0.1` accepts connections from this computer only.** For others, listen on `net.unspecified()`.
-- **In a task, use the `_async` functions** and `line_reader`, not `buffered(s)`. A plain function holds up other tasks; if the other side of the connection is one of them, the program hangs.
+- **In a task, use the `_async` functions**, for lines `await lines.read_line_async()`. A plain function holds up other tasks; if the other side of the connection is one of them, the program hangs.
 - **Cancelling a task** ends its waiting: the function gives `Cancelled`.
 - **Close connections**, with `defer`. Closing twice gives `Other(9)`.
 - **Nothing is encrypted.** TLS isn't available.
