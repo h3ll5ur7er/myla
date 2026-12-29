@@ -130,17 +130,15 @@ pub struct TreeSpec {
     priv open: [str],
 }
 
-// The nodes a tree shows, in order (internal): how many, each one's key,
-// depth, parent's index (-1 for a root), whether it has children, its
-// row's view; the index of a key.
+// The nodes a tree shows, in order (internal): each one's key, depth and
+// parent's index (-1 for a root); whether the one at an index has children,
+// and its row's view.
 pub struct TreeRows {
-    priv count: int,
-    priv key_at: (int) -> str,
-    priv depth_at: (int) -> int,
-    priv parent_at: (int) -> int,
+    priv keys: [str],
+    priv depths: [int],
+    priv parents: [int],
     priv has_kids: (int) -> bool,
     priv build: (int) -> View,
-    priv find: (str) -> int,
 }
 
 // ---- views --------------------------------------------------------------
@@ -230,17 +228,8 @@ pub fun tree<T, K: Format>(roots: [T], children: (T) -> [T], key: (T) -> K, row:
                 }
             }
         }
-        let n = items.len()
-        let find = (k: str) => {
-            for i in 0..n {
-                if keys[i] == k {
-                    return i
-                }
-            }
-            return -1
-        }
-        return TreeRows { count: n, key_at: (i: int) => keys[i], depth_at: (i: int) => depths[i], parent_at: (i: int) => parents[i],
-                          has_kids: (i: int) => children(items[i]).len() > 0, build: (i: int) => row(items[i]), find: find }
+        return TreeRows { keys: keys, depths: depths, parents: parents,
+                          has_kids: (i: int) => children(items[i]).len() > 0, build: (i: int) => row(items[i]) }
     }
     return tree_list(TreeSpec { flatten: flat, bound: None, set: None, rows: None, open: [] })
 }
@@ -495,9 +484,9 @@ impl Matcher {
         let f = t.flatten
         let rows = f(set)
         var s = given
-        s.count = rows.count
-        s.key_at = rows.key_at
-        s.find = rows.find
+        s.count = rows.keys.len()
+        s.key_at = (i: int) => rows.keys[i]
+        s.find = (k: str) => rows.keys.index_of(k).unwrap_or(-1)
         s.build = (i: int) => tree_row(rows, i, set)
         var nt = t
         nt.rows = Some(rows)
@@ -510,8 +499,8 @@ impl Matcher {
 // The row `i` of a tree: indented by its depth, its disclosure mark (room
 // for one when it has no children), its view.
 fun tree_row(rows: TreeRows, i: int, open: [str: bool]) -> View {
-    let depth = rows.depth_at(i)
-    let k = rows.key_at(i)
+    let depth = rows.depths[i]
+    let k = rows.keys[i]
     let has = rows.has_kids(i)
     let build = rows.build
     let mark = if has { view_of(Kind.Pane(PaneKind.Disclosure(k, open.contains(k)), [])) } else { empty().frame(width: MARK, height: MARK) }
@@ -890,12 +879,10 @@ impl Interaction {
             return None
         }
         let rows = t.rows
-        let find = rows.find
-        let i = find(info.selected[^1])
-        if i < 0 {
+        let Some(i) = rows.keys.index_of(info.selected[^1]) else {
             return None
         }
-        let k = rows.key_at(i)
+        let k = rows.keys[i]
         let has = rows.has_kids(i)
         let open = t.open.contains(k)
         match key {
@@ -903,7 +890,7 @@ impl Interaction {
                 if has && !open {
                     return Some(self.toggle(eid, k, true))
                 }
-                if has && i + 1 < rows.count {
+                if has && i + 1 < rows.keys.len() {
                     return Some(self.pick_row(eid, info, i + 1, false, false))
                 }
                 return Some([])
@@ -912,7 +899,7 @@ impl Interaction {
                 if has && open {
                     return Some(self.toggle(eid, k, false))
                 }
-                let p = rows.parent_at(i)
+                let p = rows.parents[i]
                 if p >= 0 {
                     return Some(self.pick_row(eid, info, p, false, false))
                 }

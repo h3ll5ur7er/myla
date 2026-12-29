@@ -29,7 +29,7 @@ impl CodeGen {
     // An ownership instruction reaching the translation, which
     // `expand_ownership` makes plain first.
     fun unplain(self) {
-        panic("internal error: an ownership instruction reached the x86 translation")
+        panic(self.internal("an ownership instruction reached the x86 translation"))
     }
 
     // `f` with the owners a block drops after a call that replaces the
@@ -664,7 +664,7 @@ impl CodeGen {
                 self.emit("cmovzl %ecx, %eax")
                 self.store_temp(d, temp_base)
             },
-            Intrinsic.CountOnes => { panic("internal error: no instruction counts ones on every x86-64") },
+            Intrinsic.CountOnes => { panic(self.internal("no instruction counts ones on every x86-64")) },
             Intrinsic.Select => {
                 if self.temp_uses[d] == 0 { return }
                 self.emit_test(args[0], temp_base)
@@ -1290,7 +1290,7 @@ impl CodeGen {
             _ => { return },
         }
         let m = ws.len() - REG_WORDS
-        if m > self.arg_words { panic(format("internal error: a tail call with {} argument words on the stack in a function that received {}", m, self.arg_words)) }
+        if m > self.arg_words { panic(self.internal(format("a tail call with {} argument words on the stack in a function that received {}", m, self.arg_words))) }
         // the stack words, pushed the last first (but one already where it
         // goes, a parameter passed on in its place); the registers loaded
         // before anything is written over the words received

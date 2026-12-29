@@ -25,8 +25,7 @@ struct Clock {
 }
 
 pub fun system_clock() -> Clock {
-    // a block, not `=> await task.sleep(ms)`: that doesn't build natively (MYLA-1240)
-    return Clock { now: async () => time.now_ms(), sleep: async (ms: int) => { await task.sleep(ms) } }
+    return Clock { now: async () => time.now_ms(), sleep: async (ms: int) => await task.sleep(ms) }
 }
 
 // A clock that moves on 100 ms each time it is read and never sleeps.

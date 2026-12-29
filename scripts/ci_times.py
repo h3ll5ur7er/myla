@@ -36,7 +36,8 @@ from datetime import datetime
 # What a step is, by the start of its name (the bootstrap's looked at first);
 # the steps left are the tests.
 SETUP = ("Set up job", "Run actions/", "Post ", "Complete job", "gdb for", "gdb,", "clang", "llvm", "LLVM", "just",
-         "tree-sitter CLI", "Toolchain versions", "The checkout's line", "Playwright", "Install dependencies")
+         "tree-sitter CLI", "Toolchain versions", "The packages", "Their versions", "Its version", "The checkout's line",
+         "Playwright", "Install dependencies")
 BOOTSTRAP = ("Build stage 0", "just bootstrap", "scripts/bootstrap.sh", "Bootstrap build/myla")
 LINE = re.compile(r"^\ufeff?(\S+Z) (ok  |FAIL) tests\.burn\.(\S+) \((\d+) s(?:, (\d+) s CPU)?\)", re.M)
 
