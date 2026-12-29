@@ -670,7 +670,7 @@ class Case:
         of itself or of the other object."""
         rng = self.waiting
         held = [name for name, ft in t.fields if t.kind == "struct" and isinstance(ft, tuple) and ft[0] == "obj" and tr in ft[1]]
-        return rng.random() < 0.5, rng.random() < 0.5, rng.choice(held) if held and rng.random() < 0.7 else "", rng.random() < 0.3, rng.random() < 0.5
+        return rng.random() < 0.5, rng.random() < 0.5, rng.choice(held) if held and rng.random() < 0.8 else "", rng.random() < 0.5, rng.random() < 0.5
 
     def async_signatures(self, i: int) -> list[str]:
         out = [f"    async fun look{self.k}_{i}(self, n: int, o: any {self.trait(i)}, p: (str, [int])) -> (str, any {self.trait(i)})",
@@ -713,23 +713,25 @@ class Case:
         the generator of these statements."""
         self.rng, saved = self.waiting, self.rng
         some = [i for i, (_, t, v) in enumerate(self.vars) if not isinstance(t, str) and v is not None and (t[0] in ("obj", "opt") or v) and set(t[1]) & set(self.waits)]
+        # (more often one that a method can change)
+        most = [i for i in some if any(self.waits.get(tr) == 2 for tr in self.vars[i][1][1])]
         if some:
-            self.awaited(self.rng.choice(some))
+            self.awaited(self.rng.choice(most if most and self.rng.random() < 0.8 else some))
         self.rng = saved
 
     def awaited(self, i: int) -> None:
         rng = self.rng
         name, t, v = self.vars[i]
-        tr = rng.choice(sorted(set(t[1]) & set(self.waits)))
+        tr = max(rng.sample(sorted(set(t[1]) & set(self.waits)), 1) + [tr for tr in t[1] if self.waits.get(tr) == 2 and rng.random() < 0.7], key=self.waits.get)
         key = None if t[0] in ("obj", "opt") else rng.randrange(len(v)) if t[0] == "objs" else rng.choice(sorted(v))
         inside = v if key is None else v[key]
         place = name if key is None else f"{name}[{key}]" if t[0] == "objs" else f'{name}["{key}"]'
         n = rng.randint(0, 3)
         # the other object: a new one, or the receiver itself
-        text, o = (place, deepcopy(inside)) if t[0] != "opt" and rng.random() < 0.4 else self.make(frozenset([tr]), 1)
+        text, o = (place, deepcopy(inside)) if t[0] != "opt" and rng.random() < 0.5 else self.make(frozenset([tr]), 1)
         said = self.fresh("w")
         how = rng.choice(["here", "here", "here", "through", "bound", "lambda"] + (["child", "group", "limit", "actor"] if self.tasks else []))
-        if self.waits[tr] == 1 or rng.random() < 0.3:
+        if self.waits[tr] == 1 or rng.random() < 0.25:
             (s, st), (xs, ps) = self.field("str", 0), self.field("ints", 0)
             call = f"look{self.k}_{tr}({n}, {text}, ({s}, {xs}))"
             self.look(how, place, t, inside, tr, call, self.looked(inside, tr, n, o, (st, ps)), said)
@@ -802,7 +804,7 @@ class Case:
         self.helpers: list[str] = []
         for _ in range(steps):
             self.step()
-            if self.waits and self.waiting.random() < 0.5:
+            if self.waits and self.waiting.random() < 0.7:
                 self.async_step()
         for name, t, v in self.vars:
             self.say(name, t, v)

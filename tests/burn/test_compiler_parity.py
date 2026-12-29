@@ -527,11 +527,11 @@ impl Worker for Slow {
     async fun state(self) -> int { return self.log.len() }
     fun name(self) -> str { return f"slow {self.steps}" }
 }
-struct Over { inner: any Worker, tries: int }
+struct Over { inner: any Worker, tries: int }  // a limit that an endless one meets
 impl Worker for Over {
     async fun work(var self, n: int) -> str {
         self.tries += 1
-        let r = await task.timeout(20, async () => {
+        let r = await task.timeout(if n > 100 { 20 } else { 60000 }, async () => {
             var w = self.inner
             let s = await w.work(n)
             return (w, s)
