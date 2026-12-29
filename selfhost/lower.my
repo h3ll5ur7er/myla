@@ -425,12 +425,23 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
     return Ok(Lowered { f: lw.f, lams: lw.lams, partials: lw.partials, fnvals: lw.fnvals, refused: lw.refused, wants: lw.wants, objects: lw.objects, composes: lw.composes })
 }
 
+// Where the frame of a method with the result `ret` has its `self`: after the
+// result's slot, the first that `lower_function` makes.
+#test(codegen_on("[int]"), None)[72]
+#test(codegen_on("[int]"), Some(Type.TBool))[80]
+pub fun frame_self(cg: CodeGen, ret: Option<Type>) -> int32 {
+    return match ret {
+        Some(t) => FRAME_RESULT + if is_aggregate(t) { (cg.size(t) + 7) / 8 * 8 } else { 8 }
+        None => FRAME_RESULT
+    }
+}
+
 // Whether a value of type `t` crosses into or out of an actor as a deep copy
 // (D92): one that owns heap values, but an actor's handle, which is shared.
 #test(codegen_on("[int]"), Type.TStr)[true]
 #test(codegen_on("[int]"), Type.TInt(32, true))[false]
 #test(codegen_on("[int]"), Type.TActor("Account", []))[false]
-fun copied_across(cg: CodeGen, t: Type) -> bool {
+pub fun copied_across(cg: CodeGen, t: Type) -> bool {
     return cg.owns_heap(t) && !is_actor_t(t)
 }
 
@@ -601,7 +612,7 @@ fun is_none_type(t: Option<Type>) -> bool {
 // builders, function values, and structs, tuples and enums (recursive ones
 // too, whose members are boxed) of such values.
 #test(codegen_on("[int]"), Type.TStr)[true]
-fun lowerable(cg: CodeGen, t: Type) -> bool {
+pub fun lowerable(cg: CodeGen, t: Type) -> bool {
     return member_lowerable(t, cg.ir_blocked)
 }
 
@@ -2113,7 +2124,7 @@ impl Lower {
             _ => {},
         }
         if target == "" {
-            if self.actor_call(cg, s, k, name, op) { return }
+            if self.object_awaited(cg, k, name, op) || self.actor_call(cg, s, k, name, op) { return }
             // a plain method that meets a trait's async one, made here, its
             // value bound as a `let`'s. It gives the others no turn, as an
             // async one that never waits gives none (D942)
@@ -2140,7 +2151,7 @@ impl Lower {
                 let d = self.unsupported("an awaited 'var self' method on that receiver")
                 return
             }
-            argv[0] = self.fixed_receiver(cg, argv[0], op.id)
+            argv[0] = self.fixed_receiver(cg, argv[0], op.id, name)
             back = true
         }
         // what leaves this actor or enters another is copied deeply here
@@ -2173,15 +2184,10 @@ impl Lower {
         if back && !in_actor { self.drop_place(cg, argv[0], ct.params[0]) }
         var rt = Type.TBool
         var has = false
-        var self_off = FRAME_RESULT
         match ct.ret {
             Some(r) => {
                 rt = r
                 has = true
-                // after the result slot `lower_function` makes
-                var rsize = 8
-                if is_aggregate(r) { rsize = cg.size(r) }
-                self_off = FRAME_RESULT + (rsize + 7) / 8 * 8
             },
             None => {},
         }
@@ -2195,9 +2201,23 @@ impl Lower {
             let local = self.owned_local(argv[0])
             let dst = if local >= 0 { self.slot_addr(local) } else { self.value_place(cg, t, argv[0]) }
             if in_actor { self.release_value(cg, t, dst) }
-            self.add(Inst.Copy(dst, self.offset(done, self_off), cg.size(t)))
+            self.add(Inst.Copy(dst, self.offset(done, frame_self(cg, ct.ret)), cg.size(t)))
             self.add(Inst.Rt(-1, "__free", [done]))
         }
+    }
+
+    // `await_object` for a method called on an object; false for another.
+    fun object_awaited(var self, cg: CodeGen, k: str, name: str, op: Expr) -> bool {
+        match op.kind {
+            ExprKind.Call(Expr { id: _, line: _, col: _, sp: _, kind: ExprKind.GetField(recv, field) }, args, _) => {
+                match cg.type_of(recv.id) {
+                    Type.TAny(traits) => { return self.await_object(cg, k, name, op, recv, traits, field, args) },
+                    _ => {},
+                }
+            },
+            _ => {},
+        }
+        return false
     }
 
     // The slot of the local variable `e` that owns its value, or -1.
@@ -2220,15 +2240,15 @@ impl Lower {
         if cg.owns_heap(t) { self.release_value(cg, t, self.value_place(cg, t, e)) }
     }
 
-    // Whether `e` is a local variable or a field of one, through structs
-    // only: a place no other task or call reaches while this function waits
+    // Whether `e` is a local variable or a field, a list's or a map's element
+    // of one: a place no other task or call reaches while this function waits
     // (an actor's field could change meanwhile, D89).
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("a.b[0]"))[false]
     fun local_place(var self, cg: CodeGen, e: Expr) -> bool {
         return match e.kind {
             ExprKind.Name(n) => self.lookup(n) >= 0,
             ExprKind.GetField(recv, f) => !is_actor_t(cg.type_of(recv.id)) && self.local_place(cg, recv),
-            ExprKind.Index(base, idx) => is_list_t(cg.type_of(base.id)) && self.local_place(cg, base),
+            ExprKind.Index(base, idx) => (is_list_t(cg.type_of(base.id)) || is_map_t(cg.type_of(base.id))) && self.local_place(cg, base),
             _ => false,
         }
     }
@@ -2249,12 +2269,14 @@ impl Lower {
 
     // The place `e` (`local_place`) with each index computed now into a slot
     // of its own, so that reading the receiver and writing it back after the
-    // method name the same element.
-    fun fixed_receiver(var self, cg: CodeGen, e: Expr, call: int32) -> Expr {
+    // method name the same element. The result is bound to `bound`: a
+    // receiver in a variable of that name gets another for its slot, as in
+    // `let r = await r.read(1)` in an inner block.
+    fun fixed_receiver(var self, cg: CodeGen, e: Expr, call: int32, bound: str) -> Expr {
         return match e.kind {
-            ExprKind.GetField(recv, f) => Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.GetField(self.fixed_receiver(cg, recv, call), f) },
+            ExprKind.GetField(recv, f) => Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.GetField(self.fixed_receiver(cg, recv, call, bound), f) },
             ExprKind.Index(base, idx) => {
-                let b2 = self.fixed_receiver(cg, base, call)
+                let b2 = self.fixed_receiver(cg, base, call, bound)
                 let nm = format("%index{}_{}", call, idx.id)
                 var n = idx
                 match from_end_of(idx) {
@@ -2266,6 +2288,11 @@ impl Lower {
                 // a `^n` keeps its `^` (MYLA-811)
                 if n.id != idx.id { i2 = Expr { id: idx.id, line: idx.line, col: idx.col, sp: idx.sp, kind: ExprKind.Unary("^", i2) } }
                 Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Index(b2, i2) }
+            },
+            ExprKind.Name(n) if n == bound => {
+                let nm = format("%receiver{}", call)
+                self.declare_as(nm, self.lookup(n), false)
+                Expr { id: e.id, line: e.line, col: e.col, sp: e.sp, kind: ExprKind.Name(nm) }
             },
             _ => e,
         }

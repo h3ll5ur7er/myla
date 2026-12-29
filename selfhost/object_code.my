@@ -26,14 +26,19 @@
 //   beginning (`taken_receiver`), under the method's name and `TAKEN`. Each
 //   has its place in the tables as a trait of one method would, so a program
 //   without such a `become` has none.
+// - An async method (D941, MYLA-2490), in a program whose tasks take turns:
+//   its entry makes the method's frame, as an async function value's code
+//   does, and `await o.m(x)` runs that (`await_object`). A `var self` method's
+//   entry moves the value into the frame, and one more word of the table moves
+//   it back (`BACK`). Elsewhere it is an ordinary method.
 // - `Format`: a hole and `print` call it, and the built-in types' is made here
 //   (`note_format`, `builtin_format_ir`, MYLA-2447).
 
 from .ast import Expr, ExprKind, FunData, DeclKind
-from .checker import Checker, Type, FuncSig, subst_type, opt_subst_type, is_printable
-from .codegen import CodeGen, DropEntry, is_aggregate, is_aggregate_opt, is_cell_t, is_tfunc, mono_token, mangle_fn, MonoFn, recv_by_address, type_job_name
+from .checker import Checker, Type, FuncSig, subst_type, opt_subst_type, is_none_type, is_printable
+from .codegen import CodeGen, DropEntry, is_aggregate, is_aggregate_opt, is_cell_t, is_tfunc, mono_token, mangle_fn, place_root, MonoFn, recv_by_address, type_job_name
 from .ir import Inst, Term, Intrinsic
-from .lower import Lower, Routine, CallTarget, Want, routine
+from .lower import Lower, Routine, CallTarget, Want, routine, frame_self, copied_across, lowerable
 from .objects import is_object, trait_of
 from .parser import expr_of  // for the cases
 
@@ -64,6 +69,11 @@ const ANY_SPEC: str = "__object_fits"
 // The end of the name of a method's second entry, and of its place's.
 pub const TAKEN: str = "$taken"
 
+// The place of the function that moves a value out of a finished frame back
+// into its cell (`object_back_ir`): a trait's of one method, given out by the
+// first `await` of a `var self` method on an object.
+const BACK: str = "$back"
+
 // Whether the function `name` is a method's second entry.
 #test("Circle.name$taken")[true]
 #test("a$taken")[false] // a module's function
@@ -84,8 +94,9 @@ struct TraitMethods { type_params: [str], methods: [FuncSig], of: str }
 struct ObjectType { t: Type, name: str, methods: [str: [str]] }
 
 // The function `name` of a table, which calls the method `target`, declared
-// as `sig`, with the parameters `params` and the result `ret` in its instance.
-pub struct ObjectAdapter { name: str, target: str, sig: FuncSig, params: [Type], ret: Option<Type> }
+// as `sig`, with the parameters `params` and the result `ret` in its instance;
+// `makes`: the target makes the method's frame (`object_maker_ir`).
+pub struct ObjectAdapter { name: str, target: str, sig: FuncSig, params: [Type], ret: Option<Type>, makes: bool }
 
 // The program's method tables as they grow: each trait's place, the first
 // free one (`end`), the types with a table, the adapters to emit, and
@@ -108,6 +119,8 @@ pub fun object_tables(c: Checker) -> ObjectTables {
             for m in traits[n].methods { traits[taken_name(n, m)] = TraitMethods { type_params: traits[n].type_params, methods: [m], of: n } }
         }
         traits[CALLED] = TraitMethods { type_params: [], methods: [method, method], of: "" }
+        // (and as many words as `BACK` needs)
+        traits[BACK] = TraitMethods { type_params: [], methods: [method], of: "" }
     }
     return ObjectTables { traits: traits, places: [:], end: METHODS_AT, types: [], index: [:], adapters: [], changes: false, taken: [] }
 }
@@ -145,6 +158,9 @@ pub fun call_inst(d: int32, target: str, table: int32, at: int32, r: int32, args
 fun changes_receiver(sig: FuncSig) -> bool {
     return match sig.decl.receiver { Some(r) => r == "var self", None => false }
 }
+
+// Whether an awaited method of the trait `t` changes the value.
+fun awaits_changes(t: TraitMethods) -> bool { return t.methods.any((m) => m.decl.is_async && changes_receiver(m)) }
 
 impl Lower {
     // The value of `x` as an object of the type `t`, held by the statement:
@@ -231,6 +247,98 @@ impl Lower {
             }
         }
         return self.unsupported("a call of a method the object's traits don't have")
+    }
+
+    // `let name = await recv.field(args)`, `recv` an object of the traits
+    // `traits`, in a frame function: the table's entry makes the method's
+    // frame, which runs as an async function value's does. A `var self`
+    // method's holds the value until it ends, the cell of `recv` nothing;
+    // nobody reads that meanwhile, as the place is this function's. One in the
+    // state of this actor keeps its object, which the actor's other calls
+    // read: the method works on a copy, which replaces the object there once
+    // this function holds the actor again (D99). False for a plain method.
+    fun await_object(var self, cg: CodeGen, k: str, name: str, op: Expr, recv: Expr, traits: [Type], field: str, args: [Expr]) -> bool {
+        for tr in traits {
+            let (tn, targs) = trait_of(tr)
+            let of = cg.objects.traits[tn]
+            for i in 0..of.methods.len() {
+                let sig = of.methods[i]
+                if sig.decl.name != field { continue }
+                if !sig.decl.is_async { return false }
+                let sub = cg.type_subst(of.type_params, targs)
+                var params: [Type] = []
+                for p in sig.params { params.push(subst_type(p, sub)) }
+                self.await_entry(cg, k, name, op, recv, self.object_place(cg, tn) + 8 * i, changes_receiver(sig), args, params, opt_subst_type(sig.ret, sub))
+                return true
+            }
+        }
+        return false
+    }
+
+    // `await_object`'s call of the entry at `at` in the table, with `back`
+    // that of a `var self` method.
+    fun await_entry(var self, cg: CodeGen, k: str, name: str, op: Expr, recv0: Expr, at: int32, back: bool, args: [Expr], params: [Type], ret: Option<Type>) {
+        let ot = cg.type_of(recv0.id)
+        let in_actor = back && self.actor_place(cg, recv0)
+        if back && !in_actor && !self.local_place(cg, recv0) {
+            let d = self.unsupported("an awaited 'var self' method on that receiver")
+            return
+        }
+        let recv = if back { self.fixed_receiver(cg, recv0, op.id, name) } else { recv0 }
+        // what leaves this actor is copied deeply (`await_let`)
+        let crosses = !cg.wasm && self.actor_self >= 0
+        self.begin_temps()
+        var cell = -1
+        if !back { cell = if crosses { self.read_cell(self.crossing(cg, recv, ot, "__crossing")) } else { self.operand(cg, recv, args) } }
+        var words = [cell]
+        for j in 0..args.len() {
+            let pt = params[j]
+            if !lowerable(cg, pt) {
+                let d = self.unsupported("a call with an argument of that type")
+                return
+            }
+            if crosses && copied_across(cg, pt) {
+                let c = self.crossing(cg, args[j], pt, "__crossing")
+                words.push(if is_aggregate(pt) { self.slot_addr(c) } else { self.read_cell(c) })
+            }
+            // (an argument that shares the receiver's cell keeps the value)
+            else if back && cg.owns_heap(pt) && place_root(args[j]) == place_root(recv) { words.push(self.stage(cg, pt, args[j]).1) }
+            else { words.push(if is_aggregate(pt) { self.operand_addr(cg, args[j], args[j + 1:]) } else { self.operand(cg, args[j], args[j + 1:]) }) }
+        }
+        // the object that holds the value: the place's, or the copy of an
+        // actor's
+        var held = -1
+        if in_actor {
+            held = self.new_slot("__object", ot, 8, -1, false)
+            let v = self.expr(cg, recv)
+            self.add(Inst.Store(held, v))
+            self.retain(cg, ot, v)
+            if crosses { self.add(Inst.Deep(ot, self.slot_addr(held))) }
+        }
+        if back {
+            cell = self.temp(ot)
+            self.add(Inst.Cow(cell, ot, if in_actor { self.slot_addr(held) } else { self.place(cg, recv) }))
+        }
+        let table = self.temp(Type.TPtr)
+        self.add_load(table, cell, 0)
+        words[0] = self.offset(cell, VALUE_AT)
+        let fr = self.temp(Type.TPtr)
+        self.add(Inst.CallTable(fr, table, at, -1, words))
+        self.end_temps()
+        let done = self.run_frame(cg, k, name, fr, "__resume", !is_none_type(ret), match ret { Some(t) => t, None => Type.TBool }, back)
+        if !back { return }
+        let ended = self.read_ptr(done)
+        let own = self.temp(ot)
+        self.add_load(own, if in_actor { self.slot_addr(held) } else { self.place(cg, recv) }, 0)
+        let table2 = self.temp(Type.TPtr)
+        self.add_load(table2, own, 0)
+        self.add(Inst.CallTable(-1, table2, self.object_place(cg, BACK), -1, [own, self.offset(ended, frame_self(cg, ret))]))
+        self.add(Inst.Rt(-1, "__free", [ended]))
+        if in_actor {
+            let dst = self.place(cg, recv)
+            self.add(Inst.DropAt(ot, dst))
+            self.add_store(dst, 0, self.read_cell(held))
+        }
     }
 
     // The text of the object `arg`, of the type `t`, in a hole with the spec
@@ -422,8 +530,13 @@ impl CodeGen {
         let sub = self.type_subst(sig.type_params, targs)
         var params: [Type] = []
         for p in sig.params { params.push(subst_type(p, sub)) }
-        if self.takes_as_lent(sig, params) { return target }
-        let a = ObjectAdapter { name: format("{}.{}", name, m), target: target, sig: sig, params: params, ret: opt_subst_type(sig.ret, sub) }
+        var a = ObjectAdapter { name: format("{}.{}", name, m), target: target, sig: sig, params: params, ret: opt_subst_type(sig.ret, sub), makes: false }
+        if self.frames && sig.has_decl && sig.decl.is_async {
+            // (as it lends every word)
+            if is_aggregate(params[0]) && !(changes_receiver(sig) && self.owns_heap(params[0])) { return target + "__new" }
+            a.target = target + "__new"
+            a.makes = true
+        } else if self.takes_as_lent(sig, params) { return target }
         self.objects.adapters.push(a)
         return a.name
     }
@@ -442,7 +555,15 @@ impl CodeGen {
     // lowered: what releases and copies the value in a cell, as for an
     // environment that holds it.
     fun emit_objects(var self) {
-        for a in self.objects.adapters { self.emit_env_routine(object_adapter_ir(self, a)) }
+        for a in self.objects.adapters { self.emit_env_routine(if a.makes { object_maker_ir(self, a) } else { object_adapter_ir(self, a) }) }
+        if self.objects.places.contains(BACK) {
+            for i in 0..self.objects.types.len() {
+                let o = self.objects.types[i]
+                if !o.methods.keys().any((n) => awaits_changes(self.objects.traits[n])) { continue }
+                self.objects.types[i].methods[BACK] = [o.name + "_back"]
+                self.emit_env_routine(object_back_ir(self, o))
+            }
+        }
         for o in self.objects.types {
             if self.owns_heap(o.t) {
                 self.emit_env_routines(o.name, [DropEntry { off: VALUE_AT, ty: o.t }])
@@ -527,6 +648,44 @@ pub fun object_adapter_ir(cg: CodeGen, a: ObjectAdapter) -> Routine {
     let d = if jumps || sret { -1 } else { lw.temp(word) }
     lw.add(call_inst(d, a.target, -1, -1, if sret { came[0] } else { -1 }, words))
     lw.finish(if jumps { Term.Become } else { Term.Ret(d) })
+    return Routine { f: lw.f, wants: lw.wants }
+}
+
+// The function of a table that makes the frame of an async method whose
+// `__new` doesn't do as it stands: a type of one word is read from the cell;
+// a `var self` method's value moves into the frame, so the cell's references
+// go. The frame then has the only ones, and the method's writes copy nothing
+// (MYLA-2487).
+fun object_maker_ir(cg: CodeGen, a: ObjectAdapter) -> Routine {
+    let word = Type.TInt(64, true)
+    let t = a.params[0]
+    var lw = routine(a.name, Some(word))
+    var words: [int32] = []
+    for i in 0..a.params.len() { words.push(lw.read_cell(lw.new_slot(format("__w{}", i), word, 8, i, false))) }
+    if !is_aggregate(t) {
+        let v = lw.temp(word)
+        lw.add(Inst.LoadAt(v, words[0], 0, 8))
+        words[0] = v
+        lw.add(Inst.Call(-1, a.target, words))
+        lw.finish(Term.Become)
+        return Routine { f: lw.f, wants: lw.wants }
+    }
+    let frame = lw.temp(word)
+    lw.add(Inst.Call(frame, a.target, words))
+    lw.release_value(cg, t, words[0])
+    lw.finish(Term.Ret(frame))
+    return Routine { f: lw.f, wants: lw.wants }
+}
+
+// `myla_<name>_back(cell, from)`: the value at `from`, the `self` of a frame
+// that ended, moved into the cell, which holds none.
+fun object_back_ir(cg: CodeGen, o: ObjectType) -> Routine {
+    let word = Type.TInt(64, true)
+    var lw = routine(o.name + "_back", None)
+    let cell = lw.read_cell(lw.new_slot("cell", word, 8, 0, false))
+    let came = lw.read_cell(lw.new_slot("from", word, 8, 1, false))
+    lw.add(Inst.Copy(lw.offset(cell, VALUE_AT), came, cg.size(o.t)))
+    lw.finish(Term.Ret(-1))
     return Routine { f: lw.f, wants: lw.wants }
 }
 

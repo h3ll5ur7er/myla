@@ -1,0 +1,5 @@
+(trait "Source" [(fun "name" [] (tref "str" []) nil [] [] "self" false) (async-fun "read" [(param "n" (tref "int" []))] (tref "int" []) nil [] [] "var self" false)] [] false)
+(struct "Memory" [(field "n" (tref "int" []))] [] [] false)
+(impl (tref "Memory" []) [(fun "name" [] (tref "str" []) (block [(return (str "memory"))]) [] [] "self" false) (fun "read" [(param "n" (tref "int" []))] (tref "int" []) (block [(return (binary "+" (getfield (name "self") "n") (name "n")))]) [] [] "var self" false)] [] "Source" [])
+(async-fun "first" [(param "s" (atype [(tref "Source" [])]))] (tref "int" []) (block [(vardecl "var" "r" nil (name "s")) (return (await (call (getfield (name "r") "read") [(int 4 nil false)])))]) [] [] nil false)
+(async-fun "main" [] nil (block [(vardecl "let" "m" nil (structlit "Memory" [(finit "n" (int 1 nil false))])) (exprstmt (call (name "print") [(await (call (name "first") [(name "m")]))]))]) [] [] nil false)

@@ -1,0 +1,5 @@
+type error: a call to the async method 'read' needs 'await'
+  --> examples/errors/type_object_async_call_without_await.my:13:17
+   |
+13 |     print(s.read())
+   |           ^^^^^^^^

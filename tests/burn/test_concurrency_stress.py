@@ -182,6 +182,9 @@ EXPECTED = {
     "t45_actors_and_structs_behind_one_bound": (
         "actor: 640 right\na struct with an actor: 640 right\ntwo of them: 320 right\n"
         "1 keys, 801 rows, 0 torn\n200\nall\ncached: 320 right\n100\n", 0),
+    # 46. async methods of objects, in an actor's state and the clients' own
+    # (MYLA-2490)
+    "t46_async_methods_of_objects": ("480\n", 0),
 }
 
 # program -> what it writes to standard error (the others write nothing

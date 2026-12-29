@@ -145,11 +145,15 @@ enum Cont {
     KLet(str, int32),                          // waiting: the child task awaited (-1: a call), its result for a name
 }
 
-// A call being evaluated asynchronously: its variables, where it stands, the
-// place a `var self` method's `self` goes back to, and how it is leaving
-// (`pend`: a `return`, `break`, `continue` or failure on its way out of the
-// blocks, with its value, error and exit code).
-struct AFrame { scopes: [RtFrame], conts: [Cont], place: Option<Place>, pend: Ctrl, pval: Value, perr: Option<RtError>, pcode: int32 }
+// Where the `self` of a `var self` method goes back to when the call ends;
+// `inside`: into an object there, whose value is of this type.
+struct WriteBack { place: Place, inside: Option<Type> }
+
+// A call being evaluated asynchronously: its variables, where it stands, what
+// a `var self` method's `self` goes back to, and how it is leaving (`pend`: a
+// `return`, `break`, `continue` or failure on its way out of the blocks, with
+// its value, error and exit code).
+struct AFrame { scopes: [RtFrame], conts: [Cont], back: Option<WriteBack>, pend: Ctrl, pval: Value, perr: Option<RtError>, pcode: int32 }
 
 // A task: its calls, innermost last; `state` 0 ready, 1 waiting, 2 done with
 // its result or failure (a runtime error, or an `exit` with `code`), which
@@ -315,7 +319,7 @@ pub struct Interp {
     // and its calls (`frames`; the innermost's variables are `scopes`); the
     // normalizer, the normalized async bodies and what statements suspend, by
     // node id; whether the next call of an async body is deferred to the
-    // async evaluator, the call deferred and its `var self` receiver's place;
+    // async evaluator, the call deferred and where its `self` goes back to;
     // whether the running task waits (`parked`) or lets the others run
     actor_types: [str: bool],
     actors: [Value],
@@ -332,7 +336,7 @@ pub struct Interp {
     suspending: [int32: bool],
     defer: bool,
     deferred: Option<Deferred>,
-    deferred_place: Option<Place>,
+    deferred_back: Option<WriteBack>,
     parked: bool,
     yielding: bool,
     // the call an `await` makes entered an async function or method that ran
@@ -752,7 +756,7 @@ pub fun new_interp(c: Checker, argv: [str]) -> Interp {
         queue: [], qhead: 0, qlen: 0, sched: SCHED_LIFO, rng: 0, cur: -1, frames: [],
         norm: new_norm(2000000000),
         bodies: [:], suspending: [:],
-        defer: false, deferred: None, deferred_place: None,
+        defer: false, deferred: None, deferred_back: None,
         parked: false, yielding: false, entered_async: false,
         failing: false, fail_err: None, fail_code: 0,
         on_failure: (r: RtError) => false, fail_reported: false,
@@ -2023,7 +2027,7 @@ impl Interp {
         self.cur = -1
         self.frames = []
         self.deferred = None
-        self.deferred_place = None
+        self.deferred_back = None
         self.parked = false
         self.yielding = false
         self.entered_async = false
@@ -2135,7 +2139,7 @@ impl Interp {
     fun new_task(var self, scopes: [RtFrame], body: Block) -> int32 {
         var sc = scopes
         sc.push(RtFrame { names: [], vals: [], defers: [], env: -1, caller: -1 })
-        let f = AFrame { scopes: sc, conts: [Cont.KScope, Cont.KStmts(body.stmts, 0)], place: None, pend: Ctrl.CNone, pval: Value.VUnit, perr: None, pcode: 0 }
+        let f = AFrame { scopes: sc, conts: [Cont.KScope, Cont.KStmts(body.stmts, 0)], back: None, pend: Ctrl.CNone, pval: Value.VUnit, perr: None, pcode: 0 }
         self.tasks.push(Task { frames: [f], state: 0, value: Value.VUnit, failed: false, err: None, code: 0, awaited: false, waiters: [], cancelled: false, kids: [], requested: false, fd_wait: -1 })
         let id = self.tasks.len() - 1
         self.ready(id)
@@ -3204,7 +3208,7 @@ impl Interp {
             _ => {},
         }
         self.deferred = None
-        self.deferred_place = None
+        self.deferred_back = None
         self.defer = true
         self.entered_async = false
         let by_value = calls_a_value(op, self.scopes)
@@ -3217,12 +3221,12 @@ impl Interp {
         match self.deferred {
             Some(d) => {
                 self.deferred = None
-                let place = self.deferred_place
-                self.deferred_place = None
+                let back = self.deferred_back
+                self.deferred_back = None
                 let top = self.frames.len() - 1
                 self.frames[top].conts.push(Cont.KLet(name, -1))
                 self.frames[top].scopes = self.scopes
-                self.frames.push(AFrame { scopes: d.scopes, conts: [], place: place, pend: Ctrl.CNone, pval: Value.VUnit, perr: None, pcode: 0 })
+                self.frames.push(AFrame { scopes: d.scopes, conts: [], back: back, pend: Ctrl.CNone, pval: Value.VUnit, perr: None, pcode: 0 })
                 self.scopes = d.scopes
                 self.push_block(d.body)
             },
@@ -3279,7 +3283,7 @@ impl Interp {
     fun finish_frame(var self, ok: bool, v: Value, err: Option<RtError>, code: int32) {
         let done = self.frames.pop()
         var final_self = Value.VUnit
-        match done.place { Some(p) => { final_self = self.lookup_or_unit("self") }, None => {} }
+        match done.back { Some(b) => { final_self = self.lookup_or_unit("self") }, None => {} }
         if self.frames.len() == 0 {
             self.end_task(ok, v, err, code)
             return
@@ -3287,7 +3291,10 @@ impl Interp {
         let top = self.frames.len() - 1
         self.scopes = self.frames[top].scopes
         if ok {
-            match done.place { Some(p) => { self.write_place(p, final_self) }, None => {} }
+            match done.back {
+                Some(b) => { self.write_place(b.place, match b.inside { Some(t) => Value.VObject(t, final_self), None => final_self }) },
+                None => {},
+            }
         }
         let ci = self.frames[top].conts.len() - 1
         match self.frames[top].conts[ci] {
@@ -4530,7 +4537,7 @@ impl Interp {
                 let (r, final_self) = self.call_with_receiver(fi, argv)
                 self.write_place(place, final_self)
                 // an async body deferred: its `self` goes back here when it ends
-                match self.deferred { Some(d) => { self.deferred_place = Some(place) }, None => {} }
+                match self.deferred { Some(d) => { self.deferred_back = Some(WriteBack { place: place, inside: None }) }, None => {} }
                 return r
             }
             self.bind_next(fi, e.id, self.resolved_of(recv.id))
@@ -4632,6 +4639,8 @@ impl Interp {
         self.bind_next(fi, -1, Some(t))
         let (r, now) = self.call_with_receiver(fi, argv)
         self.write_place(at, Value.VObject(t, now))
+        // (as in `eval_method_call`)
+        match self.deferred { Some(d) => { self.deferred_back = Some(WriteBack { place: at, inside: Some(t) }) }, None => {} }
         return r
     }
 

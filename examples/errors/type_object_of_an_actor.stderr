@@ -1,0 +1,6 @@
+type error: 'Memory' can't become an 'any Store' yet: 'Memory' is an actor
+  --> examples/errors/type_object_of_an_actor.my:16:24
+   |
+16 |     let s: any Store = Memory { rows: [:] }
+   |                        ^^^^^^^^^^^^^^^^^^^^
+help: a bound takes one, '<T: Store>'

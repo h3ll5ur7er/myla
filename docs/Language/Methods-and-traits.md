@@ -217,7 +217,7 @@ async fun main() {
 - A plain `fun` in the trait can only be implemented by a plain `fun`.
 - On a value whose type you know, the type's own method counts: `read` of a `Memory` needs no `await`. One is allowed, so the line needs no change when the `Memory` becomes a `Slow`.
 - A function without `self` can be async as well: `async fun open(path: str) -> Self` is called `await T.open(path)`.
-- A trait with an async method can be used in a bound, but not as a type: `any Source` isn't possible yet.
+- `any Source` works as well, for structs and enums whose methods are async too: [[Language/Methods-and-traits#objects-that-wait]].
 - The operators' traits, `Eq`, `Ord`, `Hash`, `Format` and `Iterator` have plain methods only.
 
 ### Actors with traits
@@ -457,8 +457,61 @@ fun main() {
 
 - A copy is cheap: the content is copied only when one of the copies is changed.
 - A `var self` method needs a `var` place, as on any value.
-- To share one store, keep it in one place and pass it on from there, or make it an actor: every copy of an actor's handle reaches the same actor. An actor implements only traits whose methods are async, and `any` of such a trait isn't possible yet, so pass it by a bound ([[#actors-with-traits]]) or by its own type.
+- To share one store, keep it in one place and pass it on from there, or make it an actor: every copy of an actor's handle reaches the same actor. An actor can't become an object yet, so pass it by a bound ([[#actors-with-traits]]) or by its own type.
 - A task that gets an object gets a copy as well.
+
+### Objects that wait
+
+A trait's async methods are awaited on an object as they are on any value. So a list can hold everything that delivers something sooner or later:
+
+```myla
+import std.task as task
+
+trait Source {
+    async fun read(var self) -> str
+}
+
+struct Memory { words: [str] }
+struct Slow { ms: int, reads: int }
+
+impl Source for Memory {
+    async fun read(var self) -> str { return self.words.pop() }
+}
+
+impl Source for Slow {
+    async fun read(var self) -> str {
+        await task.sleep(self.ms)
+        self.reads += 1
+        return f"slow {self.reads}"
+    }
+}
+
+async fun main() {
+    var sources: [any Source] = [Memory { words: ["tea", "milk"] }, Slow { ms: 5, reads: 0 }]
+    let before = sources[1]
+    for i in 0..2 {
+        for j in 0..sources.len() { print(await sources[j].read()) }
+    }
+    var again = before
+    print(await again.read())
+}
+// output:
+// milk
+// slow 1
+// tea
+// slow 2
+// slow 1
+```
+
+- The method runs in the task that calls it. A time limit, a cancel or a group reaches it as it reaches any async function.
+- The object is still a value: a copy made before the call, like `before`, or one that a child task got, doesn't see what the method changes.
+- In an actor's state the method works on a copy, which is written back when it ends, as for every `await` on a part of an actor: [[Language/Concurrency#actors]].
+- The type's method has to be async as the trait's is. A type that implements it with a plain `fun` can be used with a bound, but can't become an object yet, and neither can an actor:
+
+```text
+type error: 'Memory' can't become an 'any Source' yet: the method 'read' of 'Memory' isn't async, as the trait's is
+help: write 'async fun read' in the impl
+```
 
 ### Several traits
 
@@ -502,7 +555,6 @@ A trait can stand after `any` when each of its methods can be called without kno
 | --- | --- | --- |
 | a function without `self`, `fun zero() -> Self` | `'zero' has no 'self', so there is no value to find it by` | a bound, `<T: Zero>` |
 | another `Self` as a parameter, `fun bigger(self, other: Self)` | `'bigger' takes another 'Self', which could be of a different type` | a bound, or `other: any Size` |
-| an `async` method, `async fun read(self) -> int` | `its method 'read' is async, and an object can't call one yet` | a bound, `<S: Source>` |
 | `Self` as a result, `fun scaled(self, k: float) -> Self` | `'scaled' returns 'Self', and the type isn't known here` | `-> any Shape` in the trait, or a bound |
 
 `Eq`, `Ord`, `Hash` and the operators' traits (`Add`, `Mul`, …) can't be objects either: what they do depends on the exact types of the values. `Format`, `Iterator<T>` and std's `Read`, `Write` and `Seek` can.

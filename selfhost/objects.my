@@ -116,6 +116,13 @@ pub fun help_note(msg: str) -> Note {
     return Note { label: "help", msg: msg, line: 0, col: 0, sp: no_span() }
 }
 
+// The error `e` with the end `why` to its message and the help `help`.
+fun because(e: CheckErr, why: str, help: str) -> CheckErr {
+    var out = with_notes(e, [help_note(help)])
+    out.msg = e.msg + why
+    return out
+}
+
 // Whether the type written `t` names `Self`.
 #test(type_expr_of("Option<[Self]>"))[true]
 #test(type_expr_of("(int, str) -> Point"))[false]
@@ -151,9 +158,6 @@ fun disqualified(name: str, ms: [FunData]) -> (str, str) {
     if name == "Hash" { return ("'Hash' needs 'Eq' to be of use, which takes another 'Self'", bound) }
     for m in ms {
         if match m.receiver { Some(r) => false, None => true } { return (format("'{}' has no 'self', so there is no value to find it by", m.name), bound) }
-        // (until MYLA-2490: the method tables and `change_object` know plain
-        // methods only)
-        if m.is_async { return (format("its method '{}' is async, and an object can't call one yet", m.name), bound) }
         for p in m.params {
             match p.ty {
                 Some(te) => { if names_self(te) { return (format("'{}' takes another 'Self', which could be of a different type", m.name), bound) } },
@@ -368,11 +372,37 @@ impl Checker {
             self.object_misfit = Some(ObjectMisfit { want: want, found: t, at: e })
             return Ok(false)
         }
+        self.awaits_behind(e, t, want)?
         let id = self.fresh_id()
         self.resolved[id] = want
         self.object_casts[e.id] = id
         self.fill_decls[self.cur_decl] = true
         return Ok(true)
+    }
+
+    // The error for a value `e` of the type `t` that has the traits of the
+    // object `want`, one of them with async methods that this type meets with
+    // plain ones or as an actor: a method table has no entry for those yet
+    // (MYLA-2491). Of a type parameter only the bounds are known, so any type
+    // with the trait counts.
+    fun awaits_behind(self, e: Expr, t: Type, want: Type) -> Result<(), CheckErr> {
+        let traits = match want { Type.TAny(ts) => ts, _ => [] }
+        for tr in traits {
+            let name = trait_of(tr).0
+            let ms = match self.declared_trait(name) { Some(d) => d.1.filter((m) => m.is_async), None => [] }
+            if ms.len() == 0 || is_object(t) { continue }
+            let own = match self.type_key(t) { Some(k) => k, None => "" }
+            for p in self.trait_impls {
+                if p.trait_name != name || own != "" && p.key != own { continue }
+                let by = unqualified(p.key)
+                let err = terr_at(e.line, e.col, e.sp, format("'{}' can't become an '{}' yet: ", type_name(t), type_name(want)))
+                if self.is_actor(p.key) { return Err(because(err, format("'{}' is an actor", by), format("a bound takes one, '<T: {}>'", name))) }
+                for m in ms {
+                    if self.awaitable.contains(format("{}.{}", p.key, m.name)) { return Err(because(err, format("the method '{}' of '{}' isn't async, as the trait's is", m.name, by), format("write 'async fun {}' in the impl", m.name))) }
+                }
+            }
+        }
+        return Ok(())
     }
 
     // `infer` in a program with an object's type: `e` becomes an object
@@ -432,7 +462,11 @@ impl Checker {
     // `x as T`, the cast `e`, from the type `src` to `target`, one of which
     // holds an object.
     fun cast_object(var self, e: Expr, x: Expr, src: Type, target: Type) -> Result<Type, CheckErr> {
-        if type_eq(src, target) || self.has_traits(src, target)? { return Ok(target) }
+        if type_eq(src, target) { return Ok(target) }
+        if self.has_traits(src, target)? {
+            self.awaits_behind(x, src, target)?
+            return Ok(target)
+        }
         let err = terr_at(e.line, e.col, e.sp, format("cannot cast from '{}' to '{}'", type_name(src), type_name(target)))
         if !holds_object(target) { return Err(with_notes(err, no_way_back(src))) }
         return Err(with_notes(err, self.object_help(ObjectMisfit { want: target, found: src, at: x })))
