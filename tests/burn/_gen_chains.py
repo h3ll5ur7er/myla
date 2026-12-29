@@ -168,7 +168,9 @@ class Case:
         if rng.random() < 0.25:
             out.append(f"if {n} % {rng.randint(2, 3)} == 0 {{\n    {self.end(n, loud, ctx, own)}\n}}")
         elif rng.random() < 0.2:
-            out.append(f"match {self.value('Option<str>', ctx)} {{\n    Some(z) => {{ {self.end(n, loud, ctx + [('z', 'str')], own)} }}\n    None => {{ {self.end(n, loud, ctx, own)} }}\n}}")
+            # (a deferred block that reads what the match took apart)
+            late = f"defer {{ if {loud} {{ print(\"late \" + z) }} }}\n        " if rng.random() < 0.5 else ""
+            out.append(f"match {self.value('Option<str>', ctx)} {{\n    Some(z) => {{ {late}{self.end(n, loud, ctx + [('z', 'str')], own)} }}\n    None => {{ {self.end(n, loud, ctx, own)} }}\n}}")
             return out
         elif rng.random() < 0.2:
             out.append(f"for i in 0..{n} {{\n    async let q = {self.funs[0][0]}(0, false{''.join(', ' + self.value(t, ctx) for t in self.fn_shape)})\n    if i == 1 {{ {self.end(n, loud, ctx, own)} }}\n}}")

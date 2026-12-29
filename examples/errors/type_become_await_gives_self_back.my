@@ -1,5 +1,6 @@
 //~ type error: in a 'var self' method 'become await' can only call another 'var self' method of 'self'
 //~ span: await done(self.n)
+//~ help: the caller gets the changed 'self' back as this method ends: await the call first, then 'return'
 // A struct's `var self` method gives the changed `self` back to its caller as
 // it ends, which another function's frame doesn't have (D946).
 struct Counter { n: int }

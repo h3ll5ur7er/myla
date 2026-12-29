@@ -1,0 +1,10 @@
+type error: 'become' needs a call returning 'str', found 'int32'
+  --> examples/errors/type_become_await_result_type.my:6:12
+  |
+6 |     become await one()
+  |            ^^^^^^^^^^^
+note: the return type is declared here
+  --> examples/errors/type_become_await_result_type.my:5:22
+  |
+5 | async fun start() -> str {
+  |                      ^^^
