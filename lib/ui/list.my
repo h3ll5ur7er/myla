@@ -524,10 +524,10 @@ impl Engine {
         if let Some(t) = spec.tree {
             if let Some(rows) = t.rows {
                 // a tree's row: its level (from 1), open or closed
-                if i < rows.count {
-                    a.level = rows.depth_at(i) + 1
+                if i < rows.keys.len() {
+                    a.level = rows.depths[i] + 1
                 }
-                if i < rows.count && rows.has_kids(i) {
+                if i < rows.keys.len() && rows.has_kids(i) {
                     n.states = n.states | state_bit(AccessState.Expandable)
                     if t.open.contains(key) {
                         n.states = n.states | state_bit(AccessState.Expanded)

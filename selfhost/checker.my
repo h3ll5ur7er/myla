@@ -2844,7 +2844,12 @@ pub struct GrowCall { func: str, own: [str], target: str, tps: [str], targs: [Ty
 // over to a parameter, the first of each, and one that passes a heap-value
 // parameter on to a function value (in declaration `decl`)
 pub struct Handover { func: str, index: int32, by: str, line: int32, col: int32, sp: SrcSpan }
-pub struct PassedOn { func: str, index: int32, name: str, line: int32, col: int32, sp: SrcSpan, decl: int32 }
+pub struct PassedOn { func: str, index: int32, name: str, what: str, line: int32, col: int32, sp: SrcSpan, decl: int32 }
+
+// What a `become` hands over to the method `method` of the trait `tr`, called
+// through a bound, or on an object (`object`): to the method of each impl
+// (`hand_to_impls`).
+struct TraitHandover { tr: str, method: str, object: bool, given: Handover }
 
 // a checked match-arm body value (with its source node for re-inference)
 pub struct MatchVal { ty: Type, node: Option<Expr> }
@@ -3002,6 +3007,11 @@ pub struct Checker {
     handovers: [str: Handover],
     become_words: [BecomeWords],
     passed_on: [PassedOn],
+    // what a `become` hands to a trait's methods, and the parameters of the
+    // impls' methods (as in `handovers`) that a `become` on an object hands
+    // over to: only the method's second entry owns those (D945)
+    trait_handovers: [TraitHandover],
+    object_handovers: [str: Handover],
     // concurrency (D89; types.py: Checker): the actor types; the first
     // construct of concurrency met (`conc_line` 0: none), which the
     // interpreters and backends don't run yet; whether the function or lambda
@@ -3025,6 +3035,7 @@ pub struct Checker {
     lams: [LamAt],
     awaited: [int32: bool],
     call_key: str,
+    call_trait: str,       // the trait of a method called through a bound or on an object, else ""
     call_async: bool,
     suspended: int32,
     task_init: bool,                // checking an `async let`'s initializer, outside its lambdas
@@ -3059,9 +3070,9 @@ fun new_checker(decls: [Decl]) -> Checker {
         resolved: [:], objects: false, object_casts: [:], object_misfit: None, call_defaults: [:], default_types: [:], default_wait: false, default_cycles: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), twins: [:], prelude_from: 2147483647, read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
         skipped_decls: [:], skipped_fns: [:], broken_impls: [:], redefined: [:],
         lost_methods: [:], lost_traits: [:], failed_consts: [:], bodies: false,
-        call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [],
+        call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], passed_on: [], trait_handovers: [], object_handovers: [:],
         actors: [:], conc_line: 0, conc_col: 0, conc_sp: no_span(), conc_node: -1, in_async: false, self_assignable: false, actor_self: "", builtin_as_method: false, cur_key: "",
-        lams: [], awaited: [:], call_key: "", call_async: false, suspended: -1, task_init: false, task_base: 0, task_own: -1, in_guard: false, neg_lit: -1,
+        lams: [], awaited: [:], call_key: "", call_trait: "", call_async: false, suspended: -1, task_init: false, task_base: 0, task_own: -1, in_guard: false, neg_lit: -1,
         task_line: 0, task_col: 0, task_sp: no_span(), task_node: -1, bcodes: builtin_codes(), fill_decls: [:], renames: [:], mutating_calls: [:],
     }
 }
@@ -8850,15 +8861,19 @@ impl Checker {
             match self.ret_at { Some(te) => { notes = [note_at("the return type is declared here", te.line, te.col, te.sp)] }, None => {} }
             return Err(with_notes(terr_at(ve.line, ve.col, ve.sp, format("'become' needs a call returning {}, found {}", quoted_or_nothing(self.cur_ret), quoted_or_nothing(t))), notes))
         }
+        if kind == "value" && self.in_param(callee) { self.note_passed_on(callee, "call") }
         if kind == "value" && !self.in_param(callee) { return Err(terr_at(callee.line, callee.col, callee.sp, "'become' can only call a function value that is (a part of) a parameter")) }
         let target = self.call_target
+        let tr = self.call_trait
         // its frame goes, and the caller's position with it (MYLA-435)
         let tfi = self.func_idx(target)
         if kind != "value" && tfi >= 0 && tracks_caller(self.functions[tfi].decl) { return Err(terr_at(ve.line, ve.col, ve.sp, format("'become' can't call '{}', which reports its caller's position ('#track_caller')", target))) }
         var all: [Expr] = []
+        var method = ""
         match callee.kind {
             ExprKind.GetField(recv, f) => {
                 if kind == "method" {
+                    method = f
                     // the method changes the receiver of the call that `become` ends
                     let on_self = match recv.kind { ExprKind.Name(n) => n == "self", _ => false }
                     if self.call_mutates && !on_self { return Err(terr_at(recv.line, recv.col, recv.sp, format("'become' can call the mutating method '{}' only on 'self'", f))) }
@@ -8884,17 +8899,19 @@ impl Checker {
                             if frame { return Err(terr_at(arg.line, arg.col, arg.sp, format("'become' can only pass a '{}' that is (a part of) a parameter", type_name(at)))) }
                             return Err(terr_at(arg.line, arg.col, arg.sp, format("'become' can only pass a '{}' to a function value when it is (a part of) a parameter", type_name(at))))
                         }
-                        let root = root_name(arg)
-                        self.passed_on.push(PassedOn { func: self.fun_name, index: self.param_index(root), name: root, line: arg.line, col: arg.col, sp: arg.sp, decl: self.cur_decl })
+                        self.note_passed_on(arg, "")
                     } else if is_tfunc_type(at) {
                         // a function or method takes a struct, tuple or enum
                         // by value (D88) and a heap value owned (D87); a
                         // function value it gets by its address
                         if !self.in_param(arg) { return Err(terr_at(arg.line, arg.col, arg.sp, format("'become' can only pass a '{}' that is (a part of) a parameter", type_name(at)))) }
+                        self.note_passed_on(arg, "pass")
                     } else if !(i == 0 && self.call_mutates) {
                         // (a `var self` receiver is its caller's variable)
                         let key = format("{}\t{}", target, i)
-                        if !self.handovers.contains(key) { self.handovers[key] = Handover { func: target, index: i, by: self.fun_name, line: arg.line, col: arg.col, sp: arg.sp } }
+                        let given = Handover { func: target, index: i, by: self.fun_name, line: arg.line, col: arg.col, sp: arg.sp }
+                        if !self.handovers.contains(key) { self.handovers[key] = given }
+                        if tr != "" { self.trait_handovers.push(TraitHandover { tr: tr, method: method, object: is_object(self.passed_type(all[0].id)), given: given }) }
                     }
                 }
             }
@@ -8932,6 +8949,34 @@ impl Checker {
         return Ok(0)
     }
 
+    // The part `e` of a parameter, which this function's `become` passes to a
+    // function value or, a function value itself, passes on or calls (`what`):
+    // it stays its caller's (`check_passed_on`).
+    fun note_passed_on(var self, e: Expr, what: str) {
+        let root = root_name(e)
+        self.passed_on.push(PassedOn { func: self.fun_name, index: self.param_index(root), name: root, what: what, line: e.line, col: e.col, sp: e.sp, decl: self.cur_decl })
+    }
+
+    // What a `become` through a bound or on an object hands over, noted for
+    // the method of each of the trait's impls (D945, MYLA-2476): the method a
+    // bound's instance calls takes it over as one called by its name does; on
+    // an object the method's second entry does.
+    fun hand_to_impls(var self) {
+        for h in self.trait_handovers {
+            for p in self.trait_impls {
+                if p.trait_name != h.tr { continue }
+                let name = p.key + "." + h.method
+                if self.func_idx(name) < 0 { continue }
+                let key = format("{}\t{}", name, h.given.index)
+                var given = h.given
+                given.func = name
+                if h.object {
+                    if !self.object_handovers.contains(key) { self.object_handovers[key] = given }
+                } else if !self.handovers.contains(key) { self.handovers[key] = given }
+            }
+        }
+    }
+
     // The argument words past the registers go where the function's own
     // came, which its caller pops (D119): a `become` can't pass more of them
     // than its function received. A struct, tuple or enum a `become` hands
@@ -8959,15 +9004,30 @@ impl Checker {
                 i = i + 1
             }
             i = 0
+            // the words of the method's second entry, for a `become` on an
+            // object (D945): the object's one, and every argument by value
+            var taken = received
             while i < caller.params.len() {
-                received = received + 1 + self.by_value_words(b.func, i, caller.params[i])
+                let t = caller.params[i]
+                received = received + 1 + self.by_value_words(b.func, i, t)
+                taken = taken + if i > 0 && is_aggregate_type(t) && !is_tfunc_type(t) { max_int(self.value_words(t), 1) } else { 1 }
                 i = i + 1
+            }
+            var notes: [Note] = []
+            if taken < received && passed > taken {
+                match self.object_handovers.get(format("{}\t0", b.func)) {
+                    Some(h) => {
+                        received = taken
+                        notes = [note_at(format("a 'become' in '{}' calls it on an object, which is one word", h.by), h.line, h.col, h.sp)]
+                    },
+                    None => {},
+                }
             }
             if passed > REG_ARG_WORDS && passed > received {
                 var msg = format("'become' passes {} argument words, {} of them on the stack, but '{}' received {} there", passed, passed - REG_ARG_WORDS, b.func, max_int(received - REG_ARG_WORDS, 0))
                 // the defaults the call leaves are passed too (D136, MYLA-293)
                 if b.defaults.len() > 0 { msg = format("{}, counting the defaults of {} the call leaves out", msg, quoted_list(b.defaults)) }
-                self.errs.push(CheckErr { line: b.line, col: b.col, sp: b.sp, msg: msg, decl: b.decl, notes: [] })
+                self.errs.push(CheckErr { line: b.line, col: b.col, sp: b.sp, msg: msg, decl: b.decl, notes: notes })
             }
         }
     }
@@ -9135,14 +9195,16 @@ impl Checker {
     }
 
     // A heap value a `become` passes on to a function value stays its
-    // caller's, so a `become` can't hand one over to that parameter.
+    // caller's, and so does a function value it calls or passes on: a
+    // `become` can't hand over the parameter that holds it.
     fun check_passed_on(var self) {
         for p in self.passed_on {
             let key = format("{}\t{}", p.func, p.index)
-            if !self.handovers.contains(key) { continue }
+            if !self.handovers.contains(key) && !self.object_handovers.contains(key) { continue }
+            let h = if self.handovers.contains(key) { self.handovers[key] } else { self.object_handovers[key] }
             if self.full() { return }
-            let h = self.handovers[key]
-            let msg = format("'become' can't pass '{}' on to a function value: a 'become' in '{}' hands it over to '{}'", p.name, h.by, p.func)
+            let msg = if p.what == "" { format("'become' can't pass '{}' on to a function value: a 'become' in '{}' hands it over to '{}'", p.name, h.by, p.func) }
+                      else { format("'become' can't {} a function value held in '{}': a 'become' in '{}' hands '{}' over to '{}'", p.what, p.name, h.by, p.name, p.func) }
             self.errs.push(CheckErr { line: p.line, col: p.col, sp: p.sp, msg: msg, decl: p.decl, notes: [note_at("it is handed over here", h.line, h.col, h.sp)] })
         }
     }
@@ -9446,6 +9508,7 @@ impl Checker {
         self.call_target = target
         self.call_mutates = mutates
         self.call_key = key
+        self.call_trait = ""
         self.call_async = asy
         if mutates && self.actor_self != "" { self.mutating_calls[e.id] = true }
     }
@@ -12636,6 +12699,7 @@ impl Checker {
             }
             waiting = rest
         }
+        self.hand_to_impls()
         self.check_passed_on()
         self.check_become_words()
         self.check_instance_growth()
@@ -14792,6 +14856,7 @@ impl Checker {
                 i += 1
             }
             self.mark_call(e, "method", "", m.receiver == "var self", "", false)
+            self.call_trait = tr
             return Ok(Some(match m.ret { Some(rt) => Some(subst_self(rt, me, pmap)), None => None }))
         }
         return Ok(None)

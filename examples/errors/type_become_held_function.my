@@ -1,0 +1,20 @@
+//~ type error: 'become' can't call a function value held in 'h': a 'become' in 'run' hands 'h' over to 'run'
+//~ errors: 2
+//~ next: 'become' can't pass a function value held in 'h': a 'become' in 'run' hands 'h' over to 'run'
+//~ span: h.done
+//~ note: it is handed over here
+//~ note span: h
+// `run` hands `h` over to itself, so the function value in it goes with
+// `run`'s frame: nobody would keep it for the call that takes the frame's
+// place. (Native code called one already released.)
+struct Handler { done: (int) -> int, name: str }
+fun apply(f: (int) -> int, n: int) -> int { return f(n) }
+fun run(h: Handler, n: int) -> int {
+    if n == 0 { become h.done(1) }
+    if n == 1 { become apply(h.done, 1) }
+    become run(h, n - 1)
+}
+fun main() {
+    let xs = [1, 2]
+    print(run(Handler { done: (x) => x + xs.len(), name: f"{1}" }, 5))
+}

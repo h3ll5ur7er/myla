@@ -254,7 +254,7 @@ impl CodeGen {
                 self.emit("por %xmm1, %xmm0")
             }
         }
-        else { panic(f"internal error: no instructions for vec {op} {lanes}") }
+        else { panic(self.internal(f"no instructions for vec {op} {lanes}")) }
         self.vec_done(d, X0, target)
     }
 
