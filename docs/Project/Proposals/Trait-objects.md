@@ -520,8 +520,8 @@ Step 8 ([[MYLA-2448]]), 28 December 2026 at `6668566b`. **No code of lib/ui chan
 | `Styles` in [[lib/ui/controls.my]] | 9 functions | each is set by itself (`.toggle_style(f)`) and has one job | no |
 | `DropSpec`, `TargetInfo` in [[lib/ui/dnd.my]] | 3 and 2 functions | the program hands them over as closures | no |
 | `Asks`, `BoardAsks` in `examples/genbeya_lite` | 4 functions each, a literal of one or two lines at each use | each literal would become a struct and an impl | no |
-| `Clock` in [[examples/ui_timer.my]] | 2 functions | both are async | after [[MYLA-2449]] |
-| `Socket` and `Conn` in [[lib/ui/automation.my]] | 89 lines: two enums whose methods `match` on TCP or Unix, with the same body in both arms | the natural use, but `accept`, `read` and `say` are async | after [[MYLA-2449]]: [[MYLA-2483]] |
+| `Clock` in [[examples/ui_timer.my]] | 2 functions | both are async | built with [[MYLA-2498]] |
+| `Socket` and `Conn` in [[lib/ui/automation.my]] | 89 lines: two enums whose methods `match` on TCP or Unix, with the same body in both arms | the natural use, but `accept`, `read` and `say` are async | built with [[MYLA-2483]]: 1,062 lines to 991 |
 
 ## 7. With other features
 

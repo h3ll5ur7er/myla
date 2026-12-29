@@ -31,6 +31,7 @@ import std.image as image
 from std.data.json import Json
 from std.task import Group, Channel, Listener
 from std.window import Window, Event, Waker, Key, no_modifiers
+from std.io import AsyncRead, AsyncWrite, Close
 from std.ioerror import IoError
 from std.platform import SOCKETS
 import .features as features
@@ -116,127 +117,83 @@ fun where_text(v: str) -> str {
 
 // --- the connection --------------------------------------------------------------
 
-// A listening socket.
-enum Socket {
-    TcpL(net.TcpListener)
-    UnixL(net.UnixListener)
+// A client's connection, whatever carries it (a copy is the same
+// connection).
+typealias Conn = any AsyncRead + AsyncWrite + Close
+
+// What the server listens at.
+trait Door {
+    // the next client
+    async fun client(self) -> Result<Conn, IoError>
+    // where it is, as a client finds it
+    fun place(self) -> str
 }
 
-// A client's connection (a copy is the same connection).
-enum Conn {
-    TcpC(net.TcpStream)
-    UnixC(net.UnixStream)
-}
-
-impl Socket {
-    priv async fun accept(self) -> Result<Conn, IoError> {
-        return match self {
-            TcpL(l) => match await l.accept_async() {
-                Ok(s) => Ok(Conn.TcpC(s))
-                Err(e) => Err(e)
-            }
-            UnixL(l) => match await l.accept_async() {
-                Ok(s) => Ok(Conn.UnixC(s))
-                Err(e) => Err(e)
-            }
-        }
+impl Door for net.TcpListener {
+    async fun client(self) -> Result<Conn, IoError> {
+        let c = await self.accept_async()
+        return Ok(c?)
     }
 
-    priv fun close(self) {
-        match self {
-            TcpL(l) => {
-                var x = l
-                let r = x.close()
-            }
-            UnixL(l) => {
-                var x = l
-                let r = x.close()
-            }
+    fun place(self) -> str {
+        return match self.local_addr() {
+            Ok(a) => f"{a}"
+            Err(e) => f"an address it can't tell: {e}"
         }
     }
 }
 
-impl Conn {
-    priv async fun read(self, n: int) -> Result<[uint8], IoError> {
-        match self {
-            TcpC(s) => {
-                var x = s
-                return await x.read_async(n)
-            }
-            UnixC(s) => {
-                var x = s
-                return await x.read_async(n)
-            }
-        }
+impl Door for net.UnixListener {
+    async fun client(self) -> Result<Conn, IoError> {
+        let c = await self.accept_async()
+        return Ok(c?)
     }
 
-    // The line `line` and a "\n" written.
-    priv async fun say(self, line: str) -> Result<(), IoError> {
-        let b = bytes.from_str(line + "\n")
-        match self {
-            TcpC(s) => {
-                var x = s
-                let n = await x.write_async(b)
-                return match n {
-                    Ok(_) => Ok(())
-                    Err(e) => Err(e)
-                }
-            }
-            UnixC(s) => {
-                var x = s
-                let n = await x.write_async(b)
-                return match n {
-                    Ok(_) => Ok(())
-                    Err(e) => Err(e)
-                }
-            }
-        }
-    }
-
-    priv fun close(self) {
-        match self {
-            TcpC(s) => {
-                var x = s
-                let r = x.close()
-            }
-            UnixC(s) => {
-                var x = s
-                let r = x.close()
-            }
-        }
+    fun place(self) -> str {
+        return "unix:" + self.path()
     }
 }
 
-// The lines a connection sends: what was read past the last line given.
-struct Lines {
-    conn: Conn,
-    buf: str,
+// What listens where `at` says, or why nothing does. Without sockets no
+// listener is made an object, so that the compiler leaves its methods out
+// (MYLA-1732).
+fun door_at(at: Where) -> Result<any Door + Close, str> {
+    match at {
+        Off => {}
+        Refused(why) => { return Err(why) }
+        Tcp(a) => match net.listen(a) {
+            Ok(l) => { if SOCKETS { return Ok(l) } }
+            Err(e) => { return Err(f"no listening on {a}: {e}") }
+        }
+        Unix(p) => match net.unix_listen(p) {
+            Ok(l) => { if SOCKETS { return Ok(l) } }
+            Err(e) => { return Err(f"no listening at {p}: {e}") }
+        }
+    }
+    return Err("nowhere to listen")
 }
 
-impl Lines {
-    // The next line without its "\n" (and a "\r" before it); None at the
-    // connection's end; `InvalidData` for a line past `MAX_LINE`.
-    priv async fun next(var self) -> Result<Option<str>, IoError> {
-        while true {
-            if let Some(i) = self.buf.find("\n") {
-                var line = self.buf[:i]
-                self.buf = self.buf[i + 1:]
-                if line.ends_with("\r") {
-                    line = line[:line.len() - 1]
-                }
-                return Ok(Some(line))
-            }
-            if self.buf.len() > MAX_LINE {
-                return Err(IoError.InvalidData)
-            }
-            let chunk = await self.conn.read(65536)
-            let got = chunk?
-            if got.len() == 0 {
-                return Ok(None)
-            }
-            self.buf = self.buf + bytes.to_str(got)
-        }
-        unreachable()
+// The line `line` and a "\n" written.
+async fun say_to(c: Conn, line: str) -> Result<int, IoError> {
+    var out = c
+    return await out.write_async(bytes.from_str(line + "\n"))
+}
+
+// `c` closed, whether it can say so or not.
+fun shut<C: Close>(c: C) {
+    var x = c
+    let end = x.close()
+}
+
+// The next line `lines` gives, trimmed, and `lines` after it. None at the
+// connection's end, for what it sent of a line before it, and for a line
+// past `MAX_LINE`.
+async fun next_line(lines: io.Buffered<Conn>) -> (io.Buffered<Conn>, Option<str>) {
+    var l = lines
+    let r = await l.read_line_async()
+    return match r {
+        Ok(Some(line)) => (l, if l.cut_off() { None } else { Some(line.trim()) })
+        _ => (l, None)
     }
 }
 
@@ -480,7 +437,7 @@ enum After {
 pub struct Server {
     priv on: bool,
     priv incoming: Option<Channel<Incoming>>,
-    priv socket: Option<Socket>,
+    priv door: Option<any Door + Close>,
     priv path: str,
     priv conn: Option<Conn>,
     priv pending: Option<Pending>,
@@ -492,7 +449,7 @@ pub struct Server {
 
 // A server that is off.
 pub fun server_off() -> Server {
-    return Server { on: false, incoming: None, socket: None, path: "", conn: None, pending: None, after: None, ended: false, waker: None }
+    return Server { on: false, incoming: None, door: None, path: "", conn: None, pending: None, after: None, ended: false, waker: None }
 }
 
 // The server MYLA_UI_AUTOMATION asks for, started in the run's group `g`,
@@ -510,25 +467,14 @@ pub async fun start(k: Waker, g: Group<()>) -> Server {
         Some(v) => where_of(v)
         None => Where.Off
     }
-    var socket = match at {
-        Off => { return server_off() }
-        Refused(why) => {
+    if let Off = at {
+        return server_off()
+    }
+    let door = match door_at(at) {
+        Ok(d) => d
+        Err(why) => {
             io.eprintln(f"{ANNOUNCE}not served: {why}")
             return server_off()
-        }
-        Tcp(a) => match net.listen(a) {
-            Ok(l) => Socket.TcpL(l)
-            Err(e) => {
-                io.eprintln(f"{ANNOUNCE}not served: no listening on {a}: {e}")
-                return server_off()
-            }
-        }
-        Unix(p) => match net.unix_listen(p) {
-            Ok(l) => Socket.UnixL(l)
-            Err(e) => {
-                io.eprintln(f"{ANNOUNCE}not served: no listening at {p}: {e}")
-                return server_off()
-            }
         }
     }
     if !SOCKETS {
@@ -536,24 +482,12 @@ pub async fun start(k: Waker, g: Group<()>) -> Server {
         // MYLA-1732)
         return server_off()
     }
-    var path = ""
-    match socket {
-        TcpL(l) => {
-            match l.local_addr() {
-                Ok(a) => io.eprintln(f"{ANNOUNCE}listening on {a}")
-                Err(e) => io.eprintln(f"{ANNOUNCE}listening on an address it can't tell: {e}")
-            }
-        }
-        UnixL(l) => {
-            path = l.path()
-            io.eprintln(f"{ANNOUNCE}listening on unix:{path}")
-        }
-    }
+    io.eprintln(f"{ANNOUNCE}listening on {door.place()}")
+    let path = if let Unix(p) = at { p } else { "" }
     let token = process.env("MYLA_UI_AUTOMATION_TOKEN").unwrap_or("")
     let incoming: Channel<Incoming> = task.unbounded()
-    let s = socket
-    let accepting = await g.spawn(async () => { await accept_client(s, token, incoming, k) })
-    return Server { on: true, incoming: Some(incoming), socket: Some(socket), path: path, conn: None, pending: None, after: None, ended: false,
+    let accepting = await g.spawn(async () => { await accept_client(door, token, incoming, k) })
+    return Server { on: true, incoming: Some(incoming), door: Some(door), path: path, conn: None, pending: None, after: None, ended: false,
                     waker: Some(k) }
 }
 
@@ -561,53 +495,49 @@ pub async fun start(k: Waker, g: Group<()>) -> Server {
 // answered and the connection closed), then each line it sends posted as
 // a request and the window woken; its end is `Close`. One session: its
 // end ends the run.
-async fun accept_client(socket: Socket, token: str, incoming: Channel<Incoming>, k: Waker) {
+async fun accept_client(door: any Door, token: str, incoming: Channel<Incoming>, k: Waker) {
     while true {
-        let Ok(c) = await socket.accept() else {
+        let Ok(c) = await door.client() else {
             return
         }
         // a client that says nothing can't hold the server: its hello has
         // ten seconds
-        let start = Lines { conn: c, buf: "" }
-        let heard = await task.timeout(HELLO_MS, async () => {
-            var l = start
-            let r = await l.next()
-            return (l, r)
-        })
-        let Some((after_hello, first)) = heard else {
-            let said = await c.say(error_line(f"no hello in {HELLO_MS} ms", ""))
-            c.close()
+        var reader = io.buffered_async(c)
+        reader.set_max_line(MAX_LINE)
+        let start = reader
+        let Some((after_hello, first)) = await task.timeout(HELLO_MS, async () => await next_line(start)) else {
+            let said = await say_to(c, error_line(f"no hello in {HELLO_MS} ms", ""))
+            shut(c)
             continue
         }
-        var lines = after_hello
+        reader = after_hello
         let opened = match first {
-            Ok(Some(line)) => match hello_of(line.trim(), token) {
+            Some(line) => match hello_of(line, token) {
                 Ok(_) => true
                 Err(why) => {
-                    let said = await c.say(error_line(why, ""))
+                    let said = await say_to(c, error_line(why, ""))
                     false
                 }
             }
-            _ => false
+            None => false
         }
         if !opened {
-            c.close()
+            shut(c)
             continue
         }
         let sent = await incoming.send(Incoming.Opened(c))
         k.wake()
         while true {
-            let r = match await lines.next() {
-                Ok(Some(line)) => if line.trim().len() == 0 { None } else { Some(request_of(line.trim())) }
-                Ok(None) => Some(Request.Close)
-                Err(e) => Some(Request.Close)
+            let (rest, line) = await next_line(reader)
+            reader = rest
+            if line == Some("") {
+                continue
             }
-            if let Some(req) = r {
-                let s = await incoming.send(Incoming.Line(req))
-                k.wake()
-                if let Close = req {
-                    return
-                }
+            let req = if let Some(l) = line { request_of(l) } else { Request.Close }
+            let s = await incoming.send(Incoming.Line(req))
+            k.wake()
+            if let Close = req {
+                return
             }
         }
     }
@@ -646,23 +576,22 @@ impl Server {
     // The line `line` written to the client.
     priv async fun say(var self, line: str) {
         if let Some(c) = self.conn {
-            match await c.say(line) {
-                Ok(()) => {}
-                Err(_) => { self.conn = None }
+            if let Err(_) = await say_to(c, line) {
+                self.conn = None
             }
         }
     }
 
-    // The connection and the socket closed, a Unix socket's file removed.
+    // The connection and what listens closed, a Unix socket's file removed.
     priv fun stop(var self) {
         if let Some(c) = self.conn {
-            c.close()
+            shut(c)
         }
         self.conn = None
-        if let Some(s) = self.socket {
-            s.close()
+        if let Some(d) = self.door {
+            shut(d)
         }
-        self.socket = None
+        self.door = None
         if self.path.len() > 0 {
             let r = fs.remove_file(self.path)
         }
