@@ -126,9 +126,9 @@ async fun main() {
 // 2000
 ```
 
-- `Counter { count: 0 }` starts the actor. `c` is a handle: copies of it reach the same actor. Actors are the only values in Myla that work this way.
+- `Counter { count: 0 }` starts the actor. `c` is a handle: copies of it reach the same actor. Besides actors, only the library's handles work this way, such as channels, sockets and open files. Every other value is copied.
 - From outside, every call is awaited, and `c` needn't be a `var`.
-- Inside, methods call each other with `self.get()`, without `await`.
+- Inside, methods call each other with `self.get()`, without `await` (an `async` one of its own is awaited).
 - Arguments and results are copied. Keep big data in the actor and send it small changes.
 - An actor takes no `#derive`, and two actors can't be compared.
 
