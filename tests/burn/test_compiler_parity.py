@@ -1510,6 +1510,75 @@ async fun main() {
     print(xs.join(","))
 }
 """,
+    "async_object_plain_methods_with_every_kind_of_word": r"""// MYLA-2491: arguments and results of every size and kind through a plain
+// method and an actor's behind an object
+import std.task as task
+struct Big { a: int, b: float, c: str, d: [int], e: (int8, char), f: Option<str> }
+trait Q {
+    async fun many(var self, a: float, b: float32, c: int8, d: bool, e: char, f: Big, g: str, h: uint64, i: [int]) -> float32
+    async fun big(self, b: Big, n: int8) -> Big
+    async fun call(self, f: (int) -> int, g: async (int) -> int) -> () -> int
+}
+struct S { n: int, t: str }
+impl Q for S {
+    fun many(var self, a: float, b: float32, c: int8, d: bool, e: char, f: Big, g: str, h: uint64, i: [int]) -> float32 {
+        self.n += c as int
+        self.t = self.t + g + f.c + f"{e}{d}{h}{i.len()}{a}"
+        return b + 0.5f32
+    }
+    fun big(self, b: Big, n: int8) -> Big {
+        var c = b
+        c.a += n as int + self.n
+        c.d.push(self.n)
+        c.f = Some(self.t)
+        return c
+    }
+    fun call(self, f: (int) -> int, g: async (int) -> int) -> () -> int { return () => f(self.n) }
+}
+actor A { n: int, t: str }
+impl Q for A {
+    fun many(var self, a: float, b: float32, c: int8, d: bool, e: char, f: Big, g: str, h: uint64, i: [int]) -> float32 {
+        self.n += c as int
+        self.t = self.t + g + f.c + f"{e}{d}{h}{i.len()}{a}"
+        return b + 0.5f32
+    }
+    fun big(self, b: Big, n: int8) -> Big {
+        var c = b
+        c.a += n as int + self.n
+        c.d.push(self.n)
+        c.f = Some(self.t)
+        return c
+    }
+    async fun call(self, f: (int) -> int, g: async (int) -> int) -> () -> int {
+        let n = await g(self.n)
+        return () => f(n)
+    }
+}
+impl Q for float32 {
+    fun many(var self, a: float, b: float32, c: int8, d: bool, e: char, f: Big, g: str, h: uint64, i: [int]) -> float32 {
+        self = self + b
+        return self
+    }
+    fun big(self, b: Big, n: int8) -> Big { return b }
+    fun call(self, f: (int) -> int, g: async (int) -> int) -> () -> int { return () => f(3) }
+}
+async fun go(q: any Q) {
+    var o = q
+    let b = Big { a: 1, b: 2.5, c: "c", d: [1], e: (3i8, 'z'), f: None }
+    for i in 0..3 { print(await o.many(1.25, 0.75f32, -3i8, true, 'é', b, "g", 18446744073709551615u64, b.d)) }
+    let r = await o.big(b, 7i8)
+    print(f"{r.a} {r.b} {r.c} {r.d.len()} {r.e.0} {r.e.1} {r.f.unwrap_or("none")} {b.d.len()}")
+    let k = 10
+    let f = await o.call((x: int) => x + k, async (x: int) => x * k)
+    print(f())
+}
+async fun main() {
+    async let q = task.yield()
+    await q
+    let all: [any Q] = [S { n: 100, t: "s" }, A { n: 100, t: "a" }, 1.5f32]
+    for o in all { await go(o) }
+}
+""",
     # MYLA-2475: a `var self` method of a recursive enum that assigns `self`;
     # `internal error: Tree.put can't be lowered to the IR` natively before
     "var_self_of_a_recursive_enum": r"""// MYLA-2475: a recursive enum's `var self` method assigns `self`: on a
@@ -15178,6 +15247,7 @@ PINNED = {
     "async_object_methods_on_every_receiver": 'm1\n2\n10\n26\n15\n404\nleft with 2\n-1\nm4\nm12\n3\n3\nm991\n',
     "async_object_methods_in_an_actor": 'a\nm:b,c,d,e,+0 | m:a,b,c,d,e other 1 m:a,b,c,d,e | m:a,b,c,d,e | a\n62\n2 b;b\ngate c,d | m:a,b,c,d,e other 1 m:a,b,c,d,e | m:a,b,c,d,e | a,b,b\na o2 a l/a 8\nb o3 b l/a/b 10\ngate c,d | m:c,d,e,+3,+3 other 3 m:c,d,e,+3,+3 | m:c,d,e,+1,+2 | a,b,b\ngate c,d other 5\nc\ngate d\ntrue\ntrue\no10 10\nm:a,b,c,d,e\n',
     "async_object_methods_without_tasks": 'closed with 0\n110\ncounter closed at 11\n30\n7 x1 y2\na+b\n',
+    "async_object_plain_methods_with_every_kind_of_word": '1.25\n1.25\n1.25\n99 2.5 c 2 3 z sgcétrue1844674407370955161511.25gcétrue1844674407370955161511.25gcétrue1844674407370955161511.25 1\n101\n1.25\n1.25\n1.25\n99 2.5 c 2 3 z agcétrue1844674407370955161511.25gcétrue1844674407370955161511.25gcétrue1844674407370955161511.25 1\n920\n2.25\n3\n3.75\n1 2.5 c 1 3 z none 1\n13\n',
     # MYLA-2491: `internal error: B.go$awaited can't be lowered` once
     "async_object_methods_with_unnamed_parameters": '1\n2\n3\nx,y\n',
     # MYLA-2491: new; `'Memory' can't become an 'any Source' yet` before
