@@ -1,0 +1,3 @@
+(trait "Ticker" [(async-fun "next" [] (tref "int" []) nil [] [] "var self" false)] [] false)
+(impl (tref "int" []) [(async-fun "next" [] (tref "int" []) (block [(assign (name "self") (binary "+" (name "self") (int 1 nil false))) (return (name "self"))]) [] [] "var self" false)] [] "Ticker" [])
+(fun "main" [] nil (block []) [] [] nil false)

@@ -1,0 +1,5 @@
+type error: a call to the async method 'read' needs 'await'
+  --> examples/errors/type_async_trait_call_without_await.my:11:18
+   |
+11 |     return r.read(4)
+   |            ^^^^^^^^^

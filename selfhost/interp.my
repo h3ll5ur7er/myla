@@ -3228,13 +3228,37 @@ impl Interp {
             },
             None => {
                 self.define(name, v)
-                // after a synchronous or actor call, not after an async function,
-                // method or function value that ran at once: native code's turns
+                // after an actor's method, not after an async function, method
+                // or function value that ran at once, nor a plain method
+                // awaited for its trait's sake (D942): native code's turns
                 // (MYLA-228)
-                if !self.entered_async && !by_value { self.yielding = true }
+                if !self.entered_async && !by_value && !self.off_actors(op) { self.yielding = true }
                 self.entered_async = false
             },
         }
+    }
+
+    // Whether the awaited `op` calls something with a `.` that is no call into
+    // an actor: a method of another type, a type's function, a field's value,
+    // or a method of the actor's own (`self.m()`), which it is in already.
+    #test(interp_on("[int]"), expr_of("f(1)"))[false]
+    #test(interp_on("[int]"), expr_of("a.m()"))[true]
+    fun off_actors(self, op: Expr) -> bool {
+        match op.kind {
+            ExprKind.Call(c, args, _) => {
+                match c.kind {
+                    ExprKind.GetField(t, m) => {
+                        if self.actor_types.len() == 0 || self.static_calls.contains(op.id) { return true }
+                        match t.kind { ExprKind.Name(n) => { if n == "self" { return true } }, _ => {} }
+                        let key = self.type_key(t)
+                        return !self.is_actor_type(key) || self.func_idx(format("{}.{}", key, m)) < 0
+                    },
+                    _ => {},
+                }
+            },
+            _ => {},
+        }
+        return false
     }
 
     // The ended child task `id`'s result, for `name`; its failure, the

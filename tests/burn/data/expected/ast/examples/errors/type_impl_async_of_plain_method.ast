@@ -1,0 +1,4 @@
+(trait "Named" [(fun "name" [] (tref "str" []) nil [] [] "self" false) (async-fun "size" [] (tref "int" []) nil [] [] "self" false)] [] false)
+(struct "File" [(field "path" (tref "str" []))] [] [] false)
+(impl (tref "File" []) [(async-fun "name" [] (tref "str" []) (block [(return (getfield (name "self") "path"))]) [] [] "self" false) (fun "size" [] (tref "int" []) (block [(return (call (getfield (getfield (name "self") "path") "len") []))]) [] [] "self" false)] [] "Named" [])
+(fun "main" [] nil (block []) [] [] nil false)

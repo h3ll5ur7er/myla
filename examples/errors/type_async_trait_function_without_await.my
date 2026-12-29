@@ -1,0 +1,14 @@
+//~ type error: a call to the async function 'S.open' needs 'await'
+//~ span: S.open("a.txt")
+// A trait's async function without `self` is awaited too (D172, D941).
+trait Source {
+    async fun read(var self, n: int) -> int
+    async fun open(path: str) -> Self
+}
+
+async fun first<S: Source>() -> int {
+    var r = S.open("a.txt")
+    return await r.read(4)
+}
+
+fun main() {}

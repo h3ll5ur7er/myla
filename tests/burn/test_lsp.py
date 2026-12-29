@@ -607,6 +607,25 @@ class ScopeScenarios(LspRequestHelpers):
         items = self.at("textDocument/completion", uri, 2, len("    return T."))["items"]
         self.assertEqual(sorted(i["label"] for i in items), ["one", "zero"])
 
+    def test_a_trait_s_async_methods(self):
+        # MYLA-2488: hover, completion and signature help show `async`, as
+        # the trait declares it, whatever its impls are
+        text = ("trait Source {\n    async fun read(var self, n: int) -> int\n    async fun open(p: str) -> Self\n}\n"   # 0
+                "async fun first<S: Source>(s: S) -> int {\n"   # 4
+                "    var r = s\n"                               # 5
+                "    let t = await S.open(\"a\")\n"             # 6
+                "    return await r.read(4)\n"                  # 7
+                "}\n")
+        uri = self.open(text)
+        self.assertEqual(self.hover(uri, 7, 20), "async fun read(var self, n: int) -> int")
+        self.assertEqual(self.hover(uri, 6, 21), "async fun open(p: str) -> Self")
+        self.assertEqual(self.defn(uri, 7, 20), {"uri": uri, "range": rng(1, 14, 18)})
+        help = self.at("textDocument/signatureHelp", uri, 7, len("    return await r.read("))
+        self.assertEqual(help["signatures"][0]["label"], "async fun read(var self, n: int) -> int")
+        items = self.at("textDocument/completion", uri, 7, len("    return await r."))["items"]
+        self.assertEqual([(i["label"], i["detail"]) for i in items if i["label"] == "read"],
+                         [("read", "async fun read(var self, n: int) -> int")])
+
     def test_unicode_identifiers(self):
         # XID identifiers (MYLA-84); ranges in UTF-16 units, 😀 counting two
         uri = self.open('fun main() {\n    let größe = 1\n    let 日本 = größe\n    print(f"😀{日本}")\n}\n')

@@ -53,7 +53,7 @@ async fun saves_what_it_fetched() {
 ```
 
 - A field that holds a function is called like a method (`d.http.get(url)`, D178), so the use site reads as an object's.
-- It is the only form that covers **async services** and **actors**: a trait can't have async methods yet ([[MYLA-434]], [[MYLA-2449]]) and `impl Saver for Notes` on an actor is `an actor can't implement a trait`.
+- It is the only form that keeps **async services** and **actors** in a field without a type parameter: a trait may have async methods and an actor implement it ([[MYLA-2488]], [[MYLA-2489]]), but by a bound only until [[MYLA-2490]] and [[MYLA-2491]].
 - One `Deps` struct for the program keeps signatures short: one parameter, not five.
 - The cost: a record per service written by hand beside its implementation, an indirect call, and a struct literal that names every field (no defaults, no `..base`), so a test that fakes one service of ten spells ten.
 

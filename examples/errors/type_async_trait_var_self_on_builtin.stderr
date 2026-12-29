@@ -1,0 +1,5 @@
+type error: async 'var self' methods on built-in types are not supported yet
+  --> examples/errors/type_async_trait_var_self_on_builtin.my:9:5
+  |
+9 |     async fun next(var self) -> int {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

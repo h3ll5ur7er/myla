@@ -25,7 +25,8 @@ async fun main() {
 - An `async fun` can pause and let others run meanwhile. `await` marks each place where that can happen.
 - Calling one always needs `await`, and only async code can await. So a function that calls async functions is async too, up to `async fun main()`.
 - The type of an async function is `async (int) -> int`; an async lambda is `async (n: int) => await fetch(n)`.
-- A trait's methods can't be async, and an async function can't be partially applied.
+- A trait may have async methods, for generic functions over everything that can wait: [[Language/Methods-and-traits#async-methods]].
+- An async function can't be partially applied.
 
 `await` alone does one thing after the other. To run things at the same time, start tasks.
 
@@ -128,7 +129,7 @@ async fun main() {
 - From outside, every call is awaited, and `c` needn't be a `var`.
 - Inside, methods call each other with `self.get()`, without `await`.
 - Arguments and results are copied. Keep big data in the actor and send it small changes.
-- An actor can't implement traits or be derived.
+- An actor can implement a trait whose methods are all async: [[Language/Methods-and-traits#actors-with-traits]]. It can't be derived.
 
 ### State can change during an `await`
 
