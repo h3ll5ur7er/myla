@@ -404,6 +404,19 @@ export class PageCanvas extends WindowImports {
     this.canvas.style.cursor = css;
   }
 
+  // The picture as a CSS cursor, `scale` of its pixels a CSS pixel; the arrow
+  // where the browser won't show it (one past 128 pixels, say).
+  showCursorPicture(rgba, width, height, x, y) {
+    const whole = document.createElement("canvas");
+    [whole.width, whole.height] = [width, height];
+    whole.getContext("2d").putImageData(new ImageData(rgba, width, height), 0, 0);
+    const part = document.createElement("canvas");
+    part.width = Math.max(1, Math.round(width / this.scale));
+    part.height = Math.max(1, Math.round(height / this.scale));
+    part.getContext("2d").drawImage(whole, 0, 0, part.width, part.height);
+    this.showCursor(`url(${part.toDataURL()}) ${Math.floor(x / this.scale)} ${Math.floor(y / this.scale)}, default`);
+  }
+
   closed() {
     for (const f of this.cleanups) f();
     this.cleanups = [];

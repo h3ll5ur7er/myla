@@ -24,7 +24,7 @@
 // than one seat, `WAYLAND_SOCKET`.
 
 from ..io import eprint
-from .x11 import XError, text_of, latin1_of
+from .x11 import XError, latin1_of, data_of, PLAIN
 from ..ioerror import IoError, from_cause
 from ..image import Rect, rect
 import ..image as image
@@ -256,11 +256,11 @@ fun copy_pixels(src: int64, stride: int, to: int64, width: int, r: Rect) {
     }
 }
 
-// A program's text on a selection and what others offer there.
+// What a program put on a selection and what others offer there.
 struct Board {
-    // the text this window put there, its source, and whether the compositor
-    // was told
-    own: Option<[uint8]>,
+    // the formats this window put there, their source, and whether the
+    // compositor was told
+    own: Option<[(str, [uint8])]>,
     source: int64,
     told: bool,
     // another program's offer (0: none)
@@ -272,7 +272,7 @@ fun no_board() -> Board {
 }
 
 // The names a text goes by, the best first; the last is Latin-1's.
-fun text_types() -> [str] {
+pub fun text_types() -> [str] {
     return ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"]
 }
 
@@ -385,6 +385,10 @@ pub struct Conn {
     priv wheel: Wheel,
 
     priv shape: int,
+    // the program's own picture in its place, and the scale its
+    // buffer is made for (0: not yet)
+    priv own_cursor: Option<CursorPicture>,
+    priv own_scale: int,
     priv cursor_surface: int64,
     // the pictures made of the theme's, by shape and scale: the buffer and
     // the point
@@ -479,7 +483,7 @@ pub fun open(title: str, w: int, h: int, framed: bool) -> Result<Conn, XError> {
                    toplevel: 0, viewport: 0, decoration: 0, width: w, height: h, floating: (w, h), said: (0, 0, []), to_ack: -1, configured: false,
                    told_size: (0, 0, 0.0), maximized: false, framed: false, can_minimize: true, can_maximize: true, fraction: 0, whole: 0,
                    outputs: [:], on: [], buffers: [], front: -1, frame_out: false, pointer: 0, keyboard: 0, touch: 0, fingers: [], first: -1, shapes: 0, shape_device: 0, keymap: None, mods: 0,
-                   rate: 25, delay: 600, repeat: None, serial: 0, pressed: 0, entered: 0, wheel: no_wheel(), shape: 0, cursor_surface: 0,
+                   rate: 25, delay: 600, repeat: None, serial: 0, pressed: 0, entered: 0, wheel: no_wheel(), shape: 0, own_cursor: None, own_scale: 0, cursor_surface: 0,
                    cursor_pictures: [:], managers: [0, 0], devices_of: [0, 0], boards: [no_board(), no_board()], dragged: 0, offers: [:], sending: [], text_input: 0, text_in: false, text_on: false, place: None,
                    composed: ("", -1, -1), typed: "", composing: "", dropped: "" }
     let r = c.start(title, framed)
@@ -1248,7 +1252,7 @@ impl Conn {
         self.serial = serial
         for i in 0..2 {
             if self.boards[i].own.is_some() && !self.boards[i].told {
-                self.offer_text(i == 1)
+                self.tell_offer(i == 1)
             }
         }
     }
@@ -1408,9 +1412,12 @@ impl Conn {
 
     // --- the pointer's shape
 
-    // The shape of std.window's number `shape` over the window.
-    fun set_cursor(var self, shape: int) {
+    // The shape of std.window's number `shape` over the window, or the
+    // picture `own`.
+    fun set_cursor(var self, shape: int, own: Option<CursorPicture>) {
         self.shape = shape
+        self.own_cursor = own
+        self.own_scale = 0
         if self.entered != 0 {
             self.show_cursor()
             self.flush()
@@ -1423,7 +1430,11 @@ impl Conn {
         if self.entered == 0 || self.pointer == 0 {
             return
         }
-        if self.shapes != 0 {
+        if self.shape == cursors.HIDDEN {
+            self.call(self.pointer, 0, [self.entered, 0, 0, 0])
+            return
+        }
+        if self.shapes != 0 && self.own_cursor.is_none() {
             if self.shape_device == 0 {
                 self.shape_device = self.new_id(Kind.Other)
                 self.call(self.shapes, 1, [self.shape_device, self.pointer])
@@ -1433,9 +1444,13 @@ impl Conn {
         }
         // (a cursor's buffer has a whole number of pixels a point)
         let k = self.scale().ceil() as int
-        let key = (self.shape, k)
-        if !self.cursor_pictures.contains(key) {
-            let p = cursors.theme_cursor(theme_names(self.shape), cursors.cursor_size() * k).unwrap_or(cursors.plain_arrow())
+        // a program's picture has one place, whatever its scale: its buffer
+        // goes when the next is shown
+        let key = (self.shape, if self.own_cursor.is_some() { 0 } else { k })
+        let (last, _, _) = self.cursor_pictures.get(key).unwrap_or((0i64, 0, 0))
+        let fresh = self.own_cursor.is_some() && self.own_scale != k
+        if last == 0 || fresh {
+            let p = if let Some(own) = self.own_cursor { own } else { cursors.theme_cursor(cursors.theme_names(self.shape), cursors.cursor_size(24) * k).unwrap_or(cursors.plain_arrow()) }
             let w = (p.width + k - 1) / k * k
             let h = (p.height + k - 1) / k * k
             let Some((id, addr)) = self.new_buffer(w, h, true, Kind.Other) else {
@@ -1457,6 +1472,12 @@ impl Conn {
         self.call(self.cursor_surface, 2, [0, 0, 2147483647, 2147483647])
         self.call(self.cursor_surface, 6, [])
         self.call(self.pointer, 0, [self.entered, self.cursor_surface, x as int64, y as int64])
+        if fresh {
+            self.own_scale = k
+            if last != 0 {
+                self.call(last, 0, [])                       // wl_buffer.destroy
+            }
+        }
     }
 
     // --- the selections
@@ -1501,7 +1522,8 @@ impl Conn {
             if fd < 0 {
                 return
             }
-            if let Some(data) = self.boards[i].own {
+            let name = if text_types().contains(kind) { PLAIN } else { kind }
+            if let Some(data) = data_of(self.boards[i].own.unwrap_or([]), name) {
                 let r = os.sock_nonblocking(fd, 1)
                 self.sending.push(Sending { fd: fd, data: if kind == "STRING" { latin1_of(bytes_m.to_str(data)) } else { data }, at: 0 })
                 self.send_on()
@@ -1542,8 +1564,8 @@ impl Conn {
         return self.sending.len() > 0
     }
 
-    // The compositor told that this window has a text for the selection.
-    priv fun offer_text(var self, primary: bool) {
+    // The compositor told that this window has something for the selection.
+    priv fun tell_offer(var self, primary: bool) {
         let i = if primary { 1 } else { 0 }
         self.boards[i].told = true
         if self.managers[i] == 0 {
@@ -1551,36 +1573,47 @@ impl Conn {
         }
         let id = self.new_id(Kind.Source(primary))
         self.call(self.managers[i], 0, [id])
-        for t in text_types() {
-            self.call_text(id, 0, [], t)
+        for (name, _) in self.boards[i].own.unwrap_or([]) {
+            for t in if name == PLAIN { text_types() } else { [name] } {
+                self.call_text(id, 0, [], t)
+            }
         }
         self.call(self.devices_of[i], if primary { 0 } else { 1 }, [id, self.serial])
         self.boards[i].source = id
     }
 
-    // The text on a selection from now on; other programs see it once the
+    // What is on a selection from now on; other programs see it once the
     // window has had a key or a button (what the compositor asks for).
-    fun set_text(var self, primary: bool, data: [uint8]) {
+    fun offer(var self, primary: bool, formats: [(str, [uint8])]) {
         let i = if primary { 1 } else { 0 }
-        self.boards[i].own = Some(data)
+        self.boards[i].own = Some(formats)
         self.boards[i].told = false
         if self.serial != 0 {
-            self.offer_text(primary)
+            self.tell_offer(primary)
             self.flush()
         }
     }
 
-    // The text this window itself has on a selection.
-    fun own_text(self, primary: bool) -> Option<[uint8]> {
+    // What this window itself has on a selection.
+    fun offered(self, primary: bool) -> Option<[(str, [uint8])]> {
         return self.boards[if primary { 1 } else { 0 }].own
     }
 
-    // The pipe into which another program writes the text it has on a
-    // selection, and whether that is Latin-1; None when nobody offers one.
-    fun ask_text(var self, primary: bool) -> Option<(int64, bool)> {
+    // The names of what is on the clipboard.
+    fun formats(self) -> [str] {
+        return match self.boards[0].own {
+            Some(own) => [for (name, _) in own { name }]
+            None => self.offers.get(self.boards[0].offer).unwrap_or([])
+        }
+    }
+
+    // The pipe into which another program writes what it has on a selection
+    // in the format `format`, and whether that is a text in Latin-1; None
+    // when nobody offers it.
+    fun ask(var self, primary: bool, format: str) -> Option<(int64, bool)> {
         let offer = self.boards[if primary { 1 } else { 0 }].offer
         let have = self.offers.get(offer)?
-        let kind = text_types().find((t) => have.contains(t))?
+        let kind = (if format == PLAIN { text_types() } else { [format] }).find((t) => have.contains(t))?
         let (end, to) = os.open_pipe()
         if end < 0 {
             return None
@@ -1777,11 +1810,6 @@ pub fun close_pipe(fd: int64) {
     let closed = os.close(fd)
 }
 
-// The text a selection's bytes are.
-pub fun selection_text(b: [uint8], latin1: bool) -> str {
-    return text_of(b, latin1)
-}
-
 fun read_keymap(fd: int64, size: int64) -> Option<Keymap> {
     let p = os.map_shared(fd, size, false)
     if p < 0 {
@@ -1842,13 +1870,4 @@ pub fun toplevel_edge(e: int) -> int {
 #test(11)[8]
 fun shape_number(shape: int) -> int {
     return [1, 9, 4, 26, 27, 29, 28, 13, 15, 6, 5, 8][shape]
-}
-
-// The names a theme may have a shape under: CSS's, then X11's.
-#test(2)[["pointer", "hand2", "hand1"]]
-fun theme_names(shape: int) -> [str] {
-    let all = ["default left_ptr", "text xterm", "pointer hand2 hand1", "ew-resize sb_h_double_arrow", "ns-resize sb_v_double_arrow",
-               "nwse-resize size_fdiag bd_double_arrow", "nesw-resize size_bdiag fd_double_arrow", "move fleur all-scroll",
-               "not-allowed crossed_circle", "wait watch", "progress left_ptr_watch", "crosshair cross"]
-    return all[shape].split(" ")
 }

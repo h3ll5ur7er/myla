@@ -1225,6 +1225,7 @@ const W_WIN_GRAB: int64 = 41
 const W_WIN_CLOSE: int64 = 42
 const W_WIN_ACCESS: int64 = 43
 const W_WIN_TEXT_INPUT: int64 = 44
+const W_WIN_CURSOR_PICTURE: int64 = 45
 
 // How many records a take reads at a time.
 const WIN_TAKE_CAP: int64 = 64
@@ -1357,6 +1358,17 @@ pub fun window_close(w: int64) {
 pub fun window_set_cursor(w: int64, id: int64) -> int64 {
     arg(0, id)
     return call(W_WIN_CURSOR)
+}
+
+// The program's picture as the pointer over the window `w`: `width` by
+// `height` pixels RGBA, which point with (`x`, `y`). 0, or minus the cause.
+pub fun window_set_cursor_picture(w: int64, rgba: [uint8], width: int64, height: int64, x: int64, y: int64) -> int64 {
+    arg(0, __list_addr(rgba) + 16)
+    arg(1, width)
+    arg(2, height)
+    arg(3, x)
+    arg(4, y)
+    return call(W_WIN_CURSOR_PICTURE)
 }
 
 // `text` on the system's clipboard (a page's `navigator.clipboard`, which

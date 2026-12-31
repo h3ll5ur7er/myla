@@ -17,22 +17,22 @@
 //   image byte order.
 //
 // - The selections: `Conn.own` takes `CLIPBOARD` or `PRIMARY`
-//   with a text, `Conn.serve` answers other clients' `SelectionRequest`s
-//   for it (TARGETS, UTF8_STRING, STRING, TEXT, text/plain; INCR for a
-//   text past the largest request) and forgets it on `SelectionClear`;
-//   std.window reads another owner's with `convert_selection` and the
-//   `SelectionNotify` that answers it (`Conn.fetch` of the property,
+//   with formats by MIME name, `Conn.serve` answers other clients'
+//   `SelectionRequest`s for it (TARGETS, TIMESTAMP, MULTIPLE, a text's
+//   UTF8_STRING, STRING, TEXT and text/plain; INCR for what is larger than
+//   a piece) and forgets it on `SelectionClear`; `Conn.close` hands it to
+//   the clipboard manager. std.window reads another owner's with `Conn.ask`
+//   and the `SelectionNotify` that answers it (`Conn.fetch` of the property,
 //   INCR's pieces too).
-// - The pointer's shape from the core cursor font (MYLA-1043,
-//   `Conn.set_cursor`), the frame's theme variant (`_GTK_THEME_VARIANT`,
-//   MYLA-1432).
+// - The pointer's shape from the desktop's theme (std.window.cursor) or a
+//   picture of the program's, by the RENDER extension, else from the core
+//   cursor font (`Conn.set_cursor`); the frame's theme variant
+//   (`_GTK_THEME_VARIANT`, MYLA-1432).
 //
 // - Pictures: PutImage through the socket, or ShmPutImage from memory the
 //   server reads too (MIT-SHM 1.2's AttachFd, MYLA-1041).
 //
 // - What a key symbol types, dead keys and the compose key: std.window.keys.
-//
-// Not here (its own task): Xcursor's themes.
 
 from ..pixels import converted, convert_to, Order
 from ..platform.memory import raw
@@ -47,8 +47,11 @@ import ..str as str_m // find, split, trim, starts_with
 import ..option as option_m // unwrap_or
 import ..num as num
 import ..task as task
-import ..list as list_m // remove_at
+import ..int as int_m // min
+import ..list as list_m // remove_at, find, filter
 import ..map as map_m // get_or
+import .cursor as cursors
+from .cursor import CursorPicture
 
 // Why talking to the X server failed: std.window turns it into a
 // `WindowError`.
@@ -497,9 +500,15 @@ pub fun create_window(wid: int64, parent: int64, w: int, h: int, back: int64, ev
     return o.done()
 }
 
-// MapWindow (8) and DestroyWindow (4).
+// MapWindow (8), UnmapWindow (10) and DestroyWindow (4).
 pub fun map_window(wid: int64) -> [uint8] {
     var o = request(8, 0)
+    o.u32(wid)
+    return o.done()
+}
+
+pub fun unmap_window(wid: int64) -> [uint8] {
+    var o = request(10, 0)
     o.u32(wid)
     return o.done()
 }
@@ -524,10 +533,11 @@ pub fun intern_atom(name: str) -> [uint8] {
     return o.done()
 }
 
-// ChangeProperty (18), mode Replace: `property` of `wid` set to `data`,
-// of the type `type_atom` and the format `format` (8, 16 or 32 bits an item).
-pub fun change_property(wid: int64, property: int64, type_atom: int64, format: int, data: [uint8]) -> [uint8] {
-    var o = request(18, 0)
+// ChangeProperty (18): `property` of `wid` set to `data`, or with `append`
+// made longer by it, of the type `type_atom` and the format `format` (8, 16
+// or 32 bits an item).
+pub fun change_property(wid: int64, property: int64, type_atom: int64, format: int, data: [uint8], append: bool = false) -> [uint8] {
+    var o = request(18, if append { 2 } else { 0 })
     o.u32(wid)
     o.u32(property)
     o.u32(type_atom)
@@ -716,17 +726,18 @@ pub fun change_window_attributes(wid: int64, mask: int64, values: [int64]) -> [u
     return o.done()
 }
 
-// SetSelectionOwner (22) at CurrentTime, and GetSelectionOwner (23).
-#test(5i64, 1i64)["16000400050000000100000000000000"]
-fun set_selection_owner_hex(owner: int64, selection: int64) -> str {
-    return hex(set_selection_owner(owner, selection))
+// SetSelectionOwner (22) at the server's time `time`, and GetSelectionOwner
+// (23).
+#test(5i64, 1i64, 258i64)["16000400050000000100000002010000"]
+fun set_selection_owner_hex(owner: int64, selection: int64, time: int64) -> str {
+    return hex(set_selection_owner(owner, selection, time))
 }
 
-pub fun set_selection_owner(owner: int64, selection: int64) -> [uint8] {
+pub fun set_selection_owner(owner: int64, selection: int64, time: int64) -> [uint8] {
     var o = request(22, 0)
     o.u32(owner)
     o.u32(selection)
-    o.u32(0)
+    o.u32(time)
     return o.done()
 }
 
@@ -736,20 +747,20 @@ pub fun get_selection_owner(selection: int64) -> [uint8] {
     return o.done()
 }
 
-// ConvertSelection (24) at CurrentTime: `selection` asked of its owner as
-// `target`, into the property `property` of `requestor`.
-#test(5i64, 1i64, 2i64, 3i64)["180006000500000001000000020000000300000000000000"]
-fun convert_selection_hex(requestor: int64, selection: int64, target: int64, property: int64) -> str {
-    return hex(convert_selection(requestor, selection, target, property))
+// ConvertSelection (24) at the server's time `time`: `selection` asked of
+// its owner as `target`, into the property `property` of `requestor`.
+#test(5i64, 1i64, 2i64, 3i64, 258i64)["180006000500000001000000020000000300000002010000"]
+fun convert_selection_hex(requestor: int64, selection: int64, target: int64, property: int64, time: int64) -> str {
+    return hex(convert_selection(requestor, selection, target, property, time))
 }
 
-pub fun convert_selection(requestor: int64, selection: int64, target: int64, property: int64) -> [uint8] {
+pub fun convert_selection(requestor: int64, selection: int64, target: int64, property: int64, time: int64) -> [uint8] {
     var o = request(24, 0)
     o.u32(requestor)
     o.u32(selection)
     o.u32(target)
     o.u32(property)
-    o.u32(0)
+    o.u32(time)
     return o.done()
 }
 
@@ -798,6 +809,85 @@ pub fun create_glyph_cursor(cid: int64, fid: int64, glyph: int) -> [uint8] {
     o.u16(65535)
     o.u16(65535)
     return o.done()
+}
+
+// CreatePixmap (53): `pid`, `w` by `h` pixels of the depth `depth`, on the
+// screen of `drawable`.
+#test(7i64, 1i64, 24, 32)["3520040007000000010000001800" + "2000"]
+fun create_pixmap_hex(pid: int64, drawable: int64, w: int, h: int) -> str {
+    return hex(create_pixmap(pid, drawable, w, h, 32))
+}
+
+fun create_pixmap(pid: int64, drawable: int64, w: int, h: int, depth: int) -> [uint8] {
+    var o = request(53, depth)
+    o.u32(pid)
+    o.u32(drawable)
+    o.u16(w as int64)
+    o.u16(h as int64)
+    return o.done()
+}
+
+// FreePixmap (54), FreeGC (60), FreeCursor (95).
+fun free(opcode: int, id: int64) -> [uint8] {
+    var o = request(opcode, 0)
+    o.u32(id)
+    return o.done()
+}
+
+// RENDER's QueryVersion (0) for 0.11, CreatePicture (4) without values, and
+// CreateCursor (27), whose point is (`x`, `y`); `major` is the extension's
+// opcode.
+fun render_query_version(major: int) -> [uint8] {
+    var o = request(major, 0)
+    o.u32(0)
+    o.u32(11)
+    return o.done()
+}
+
+fun render_create_picture(major: int, picture: int64, drawable: int64, format: int64) -> [uint8] {
+    var o = request(major, 4)
+    o.u32(picture)
+    o.u32(drawable)
+    o.u32(format)
+    o.u32(0)
+    return o.done()
+}
+
+#test(139, 9i64, 8i64)["8b1b040009000000080000000300" + "0400"]
+fun render_create_cursor_hex(major: int, cid: int64, picture: int64) -> str {
+    return hex(render_create_cursor(major, cid, picture, 3, 4))
+}
+
+fun render_create_cursor(major: int, cid: int64, picture: int64, x: int, y: int) -> [uint8] {
+    var o = request(major, 27)
+    o.u32(cid)
+    o.u32(picture)
+    o.u16(x as int64)
+    o.u16(y as int64)
+    return o.done()
+}
+
+// The picture format of 32-bit words 0xAARRGGBB in QueryPictFormats' reply:
+// of the depth 32, each part's place and mask (red, green, blue, alpha)
+// where that has them; 0 for none.
+fun argb_format(b: [uint8]) -> int64 {
+    var at = 32
+    for i in 0..u32_at(b, 8) as int {
+        if at + 28 > b.len() {
+            break
+        }
+        if b[at + 4] == 1u8 && b[at + 5] == 32u8 && b[at + 8:at + 24] == [16u8, 0, 255, 0, 8, 0, 255, 0, 0, 0, 255, 0, 24, 0, 255, 0] {
+            return u32_at(b, at)
+        }
+        at += 28
+    }
+    return 0
+}
+
+// Words of 32 bits, each turned to the other order of bytes.
+#test([1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8])[[4u8, 3u8, 2u8, 1u8, 8u8, 7u8, 6u8, 5u8]]
+fun turned(b: [uint8]) -> [uint8] {
+    return [for i in 0..b.len() { b[i / 4 * 4 + 3 - i % 4] }]
 }
 
 // The SelectionNotify event (31) that answers a SelectionRequest: the
@@ -900,6 +990,11 @@ pub fun cursor_glyph(shape: int) -> int {
 }
 
 // --- pixels ----------------------------------------------------------------------
+
+// How long a closing window waits for a silent clipboard manager, in
+// milliseconds, and for one that goes on asking.
+const MANAGER_WAIT_MS: int = 1000
+const MANAGER_LONGEST_NS: int64 = 10000000000
 
 // How many bytes of a picture are converted and written at a time.
 const PIECE: int = 262144
@@ -1072,18 +1167,18 @@ fun stream_read(s: Stream) -> Result<[uint8], IoError> {
     }
 }
 
-// What is there to read now, without waiting: `[]` when nothing is;
-// `Err(BrokenPipe)` at the stream's end.
-fun stream_poll(s: Stream) -> Result<[uint8], IoError> {
+// What is there to read now, or comes within `ms` milliseconds: `[]` when
+// nothing does; `Err(BrokenPipe)` at the stream's end.
+fun stream_poll(s: Stream, ms: int = 0) -> Result<[uint8], IoError> {
     let r = match s {
         Unix(u) => {
             var c = u
-            c.set_read_timeout(0)
+            c.set_read_timeout(ms)
             c.read(65536)
         }
         Tcp(t) => {
             var c = t
-            c.set_read_timeout(0)
+            c.set_read_timeout(ms)
             c.read(65536)
         }
     }
@@ -1276,15 +1371,21 @@ pub struct Conn {
     priv wm_protocols: int64,
     priv net_wm_name: int64,
     priv utf8_string: int64,
-    // the selections: their atoms once interned, the texts this client owns,
-    // the transfers by INCR under way
+    // the selections: their atoms once interned, what this client offers on
+    // them, the transfers by INCR under way
     priv atoms: Option<SelectionAtoms>,
-    priv clipboard: Option<[uint8]>,
-    priv primary: Option<[uint8]>,
+    priv clipboard: Option<Offer>,
+    priv primary: Option<Offer>,
     priv sending: [Sending],
-    // the cursor font (0 until opened) and the cursors made of it, by glyph
+    // the cursor font (0 until opened), the cursors made, by shape, and that
+    // of the program's last picture (0: none)
     priv cursor_font: int64,
     priv cursors: [int: int64],
+    priv own_cursor: int64,
+    // RENDER's opcode (0 before it is asked for, -1 for none) and its format
+    // of pictures with an alpha
+    priv render: int,
+    priv argb: int64,
     // errors the server reported for requests nobody waited for
     priv errors: int,
     // the memory pictures go to the server in
@@ -1295,13 +1396,86 @@ pub struct Conn {
 // PRIMARY (1), ATOM (4), STRING (31) are predefined.
 pub struct SelectionAtoms {
     priv clipboard: int64,
+    priv utf8: int64,
     priv targets: int64,
     priv incr: int64,
     priv text: int64,
     priv plain_utf8: int64,
     priv plain: int64,
-    // the property of this window a selection is converted into
+    priv timestamp: int64,
+    priv multiple: int64,
+    // the properties of this window a selection is converted into, and whose
+    // change tells the time
     priv landing: int64,
+    priv clock: int64,
+}
+
+impl SelectionAtoms {
+    // The targets a text is converted into: UTF8_STRING, STRING (Latin-1), …
+    fun texts(self) -> [int64] {
+        return [self.utf8, 31, self.text, self.plain_utf8, self.plain]
+    }
+}
+
+// The name of a text among the formats of a selection.
+pub const PLAIN: str = "text/plain"
+
+// The bytes of the format `name` among `formats`.
+#test([("image/png", [1u8]), ("text/html", [2u8, 3u8])], "text/html")[Some([2u8, 3u8])]
+#test([("image/png", [1u8])], "text/html")[None]
+pub fun data_of(formats: [(str, [uint8])], name: str) -> Option<[uint8]> {
+    let (_, data) = formats.find((f) => f.0 == name)?
+    return Some(data)
+}
+
+// What this client offers on a selection: the formats by their MIME names
+// (a text is UTF-8), the atoms of those names, and the server's time from
+// which on it does.
+pub struct Offer {
+    priv formats: [(str, [uint8])],
+    priv kinds: [int64],
+    priv since: int64,
+}
+
+impl Offer {
+    // What it offers as the format `name`.
+    fun data(self, name: str) -> Option<[uint8]> {
+        return data_of(self.formats, name)
+    }
+
+    // The targets it can be converted into.
+    priv fun targets(self, a: SelectionAtoms) -> [int64] {
+        var out: [int64] = []
+        for k in self.kinds {
+            out.extend(if k == a.plain { a.texts() } else { [k] })
+        }
+        return out
+    }
+
+    // It as `target`: the type and the bytes; None for one it isn't
+    // offered as.
+    priv fun converted(self, a: SelectionAtoms, target: int64) -> Option<(int64, [uint8])> {
+        if a.texts().contains(target) {
+            let text = self.data(PLAIN)?
+            if target == 31 {
+                return Some((31, latin1_of(bytes_m.to_str(text))))
+            }
+            return Some((if target == a.text { a.utf8 } else { target }, text))
+        }
+        let i = self.kinds.index_of(target)?
+        return Some((target, self.formats[i].1))
+    }
+}
+
+// Whether the server's time `a` is before `b`: it counts milliseconds and
+// starts again at 0 after 49 days.
+#test(5i64, 6i64)[true]
+#test(6i64, 6i64)[false]
+#test(7i64, 6i64)[false]
+#test(4294967290i64, 6i64)[true]
+#test(6i64, 4294967290i64)[false]
+fun before(a: int64, b: int64) -> bool {
+    return ((a - b) & 4294967295) >= 2147483648
 }
 
 // A selection sent by INCR: to `requestor`'s `property`, as `kind`, the
@@ -1354,7 +1528,7 @@ pub fun connect(display: str) -> Result<Conn, XError> {
                    root_height: 0, white: 0, red_mask: 0, green_mask: 0, blue_mask: 0, bits_per_pixel: 0 },
                    buf: [], pos: 0, held: [], seq: 0, next_id: 0, max_units: 0, big: false, keysyms: [], per: 0,
                    window: 0, gc: 0, wm_delete: 0, wm_protocols: 0, net_wm_name: 0, utf8_string: 0, atoms: None,
-                   clipboard: None, primary: None, sending: [], cursor_font: 0, cursors: [:], errors: 0,
+                   clipboard: None, primary: None, sending: [], cursor_font: 0, cursors: [:], own_cursor: 0, render: 0, argb: 0, errors: 0,
                    shared: nothing_shared() }
     match c.handshake(name, data) {
         Ok(()) => {}
@@ -1491,8 +1665,10 @@ impl Conn {
             self.buf = self.buf[self.pos:]
             self.pos = 0
         }
-        for x in b {
-            self.buf.push(x)
+        if self.buf.len() == 0 {
+            self.buf = b
+        } else {
+            self.buf.extend(b)
         }
     }
 
@@ -1831,15 +2007,21 @@ impl Conn {
     // The display's scale from the resource manager's `Xft.dpi` (96 is 1),
     // else 1.
     fun scale(var self) -> float {
+        return scale_of_resources(self.resources())
+    }
+
+    // The desktop's settings as the resource manager has them, a
+    // `name:	value` a line.
+    priv fun resources(var self) -> str {
         let r = match self.reply(get_property(self.setup.root, 23, 16384)) {   // RESOURCE_MANAGER
             Ok(r) => r
-            Err(_) => { return 1.0 }
+            Err(_) => { return "" }
         }
         let n = u32_at(r, 16) as int
         if r[1] != 8u8 || r.len() < 32 + n {
-            return 1.0
+            return ""
         }
-        return scale_of_resources(bytes_m.to_str(r[32:32 + n]))
+        return bytes_m.to_str(r[32:32 + n])
     }
 
     // The selections' atoms, interned at the first call.
@@ -1847,43 +2029,88 @@ impl Conn {
         if let Some(a) = self.atoms {
             return Ok(a)
         }
-        let a = SelectionAtoms { clipboard: self.atom("CLIPBOARD")?, targets: self.atom("TARGETS")?, incr: self.atom("INCR")?,
-                                 text: self.atom("TEXT")?, plain_utf8: self.atom("text/plain;charset=utf-8")?,
-                                 plain: self.atom("text/plain")?, landing: self.atom("MYLA_SELECTION")? }
+        let a = SelectionAtoms { clipboard: self.atom("CLIPBOARD")?, utf8: self.utf8_string, targets: self.atom("TARGETS")?,
+                                 incr: self.atom("INCR")?, text: self.atom("TEXT")?, plain_utf8: self.atom("text/plain;charset=utf-8")?,
+                                 plain: self.atom(PLAIN)?, timestamp: self.atom("TIMESTAMP")?, multiple: self.atom("MULTIPLE")?,
+                                 landing: self.atom("MYLA_SELECTION")?, clock: self.atom("MYLA_TIME")? }
         self.atoms = Some(a)
         return Ok(a)
     }
 
-    // The text this client owns of the selection, if it does.
-    priv fun owned(self, primary: bool) -> Option<[uint8]> {
+    // What this client offers on the selection, if it owns it.
+    priv fun owned(self, primary: bool) -> Option<Offer> {
         return if primary { self.primary } else { self.clipboard }
     }
 
-    // The selection (`PRIMARY` or `CLIPBOARD`) taken with the text `data`,
-    // which `serve` gives whoever asks until another client takes it: the
-    // server asked who owns it after, `Refused` if not this window.
-    fun own(var self, primary: bool, data: [uint8]) -> Result<(), XError> {
+    // The server's time: that of a change of this window's property which
+    // adds nothing to it. A round trip. (The time of the last key or button
+    // would do for a copy the user asked for, but the server ignores a
+    // selection taken with a time before its last owner's, and an owner
+    // refuses a question from before it was one.)
+    priv fun server_time(var self) -> Result<int64, XError> {
+        let a = self.selection_atoms()?
+        let s = self.send(change_property(self.window, a.clock, 19, 32, [], append: true))?      // INTEGER
+        self.sync()?
+        for i in 0..self.held.len() {
+            let p = self.held[i]
+            if decode_event(p) == XEvent.PropertyNotify(self.window, a.clock, 0) {
+                self.held.remove_at(i)
+                return Ok(u32_at(p, 12))
+            }
+        }
+        return Err(XError.Protocol("no PropertyNotify for a property changed"))
+    }
+
+    // The selection (`PRIMARY` or `CLIPBOARD`) taken with the formats
+    // `formats`, which `serve` gives whoever asks until another client
+    // takes it: the server asked who owns it after, `Refused` if not this
+    // window.
+    fun own(var self, primary: bool, formats: [(str, [uint8])]) -> Result<(), XError> {
         let atoms = self.selection_atoms()?               // `serve` needs them
         let sel = if primary { 1i64 } else { atoms.clipboard }
-        let s = self.send(set_selection_owner(self.window, sel))?
+        var kinds: [int64] = []
+        for (name, _) in formats {
+            kinds.push(self.atom(name)?)
+        }
+        let since = self.server_time()?
+        let s = self.send(set_selection_owner(self.window, sel, since))?
         let r = self.reply(get_selection_owner(sel))?
         if u32_at(r, 8) != self.window {
             return Err(XError.Refused("another client kept the selection"))
         }
+        // a loss told before that is of what this client owned earlier
+        self.held = self.held.filter((p) => decode_event(p) != XEvent.SelectionClear(sel))
+        let offer = Some(Offer { formats: formats, kinds: kinds, since: since })
         if primary {
-            self.primary = Some(data)
+            self.primary = offer
         } else {
-            self.clipboard = Some(data)
+            self.clipboard = offer
         }
         return Ok(())
     }
 
+    // The selection `sel` asked of its owner as `target`, into this
+    // window's `landing`.
+    priv fun ask(var self, sel: int64, target: int64) -> Result<(), XError> {
+        let a = self.selection_atoms()?
+        let now = self.server_time()?
+        let s = self.send(convert_selection(self.window, sel, target, a.landing, now))?
+        return Ok(())
+    }
+
     // The largest piece of a property sent at once: past it a selection
-    // goes by INCR (the core protocol's largest request, less its head;
-    // BIG-REQUESTS' size isn't one every requestor reads whole).
+    // goes by INCR. Each piece tells who waits for it that there is more to
+    // come, so a slow program's should be small.
     priv fun piece(self) -> int {
-        let n = (self.setup.max_request as int) * 4 - 64
-        return if n < 4096 { 4096 } else { n }
+        return ((self.setup.max_request as int) * 4 - 64).min(65536)
+    }
+
+    // The atom's name.
+    priv fun atom_name(var self, a: int64) -> Result<str, XError> {
+        var o = request(17, 0)      // GetAtomName
+        o.u32(a)
+        let r = self.reply(o.done())?
+        return Ok(bytes_m.to_str(r[32:32 + u16_at(r, 8)]))
     }
 
     // The selections' events answered: a client's SelectionRequest for a
@@ -1901,11 +2128,9 @@ impl Conn {
                 return true
             }
             SelectionRequest(time, requestor, sel, target, property) => {
-                let answered = self.answer(requestor, sel, target, property)
-                var prop: int64 = 0
-                if answered {
-                    prop = if property == 0 { target } else { property }
-                }
+                // (a requestor of the old ICCCM names no property)
+                let into = if property == 0 { target } else { property }
+                let prop = if self.answer(time, requestor, sel, target, into) { into } else { 0i64 }
                 let n = self.send(send_event(requestor, 0, selection_notify(time, requestor, sel, target, prop)))
                 return true
             }
@@ -1917,11 +2142,8 @@ impl Conn {
                 while i < self.sending.len() {
                     var t = self.sending[i]
                     if t.requestor == wid && t.property == property {
-                        var end = t.at + self.piece()
-                        if end > t.data.len() {
-                            end = t.data.len()
-                        }
-                        let r = self.send(change_property(wid, property, t.kind, 8, t.data[t.at:end]))
+                        let end = (t.at + self.piece()).min(t.data.len())
+                        let r = self.send_property(wid, property, t.kind, 8, t.data[t.at:end])
                         if end == t.at {
                             let sent = self.sending.remove_at(i)
                         } else {
@@ -1938,31 +2160,30 @@ impl Conn {
         }
     }
 
-    // The property `property` (or `target`, for a requestor of the old
-    // ICCCM) of `requestor` set to the selection as `target`: whether it
-    // was (a selection not owned, a target not known: no).
-    priv fun answer(var self, requestor: int64, sel: int64, target: int64, property: int64) -> bool {
+    // The property `prop` of `requestor` set to the selection as `target`:
+    // whether it was (a selection not owned, or not yet at `time`, a target
+    // not known: no).
+    priv fun answer(var self, time: int64, requestor: int64, sel: int64, target: int64, prop: int64) -> bool {
         let Some(a) = self.atoms else {
             return false
         }
         let owned = if sel == 1 { self.primary } else if sel == a.clipboard { self.clipboard } else { None }
-        let Some(data) = owned else {
+        let Some(offer) = owned else {
             return false
         }
-        let prop = if property == 0 { target } else { property }
-        if target == a.targets {
-            let r = self.send(change_property(requestor, prop, 4, 32,
-                                              words([a.targets, self.utf8_string, 31, a.text, a.plain_utf8, a.plain])))
-            return r.is_ok()
+        if time != 0 && before(time, offer.since) {
+            return false
         }
-        var body = data
-        var kind = self.utf8_string
-        if target == 31 {
-            body = latin1_of(bytes_m.to_str(data))
-            kind = 31
-        } else if target == a.plain_utf8 || target == a.plain {
-            kind = target
-        } else if target != self.utf8_string && target != a.text {
+        if target == a.targets {
+            return self.send_property(requestor, prop, 4, 32, words([a.targets, a.timestamp, a.multiple].concat(offer.targets(a)))).is_ok()
+        }
+        if target == a.timestamp {
+            return self.send_property(requestor, prop, 19, 32, words([offer.since])).is_ok()      // INTEGER
+        }
+        if target == a.multiple {
+            return self.answer_each(time, requestor, sel, prop)
+        }
+        let Some((kind, body)) = offer.converted(a, target) else {
             return false
         }
         if body.len() > self.piece() {
@@ -1970,12 +2191,97 @@ impl Conn {
             // deletes the property, which it is asked to say
             // (PropertyChangeMask on its window)
             let w = self.send(change_window_attributes(requestor, 2048, [4194304]))
-            let r = self.send(change_property(requestor, prop, a.incr, 32, words([body.len() as int64])))
+            let r = self.send_property(requestor, prop, a.incr, 32, words([body.len() as int64]))
             self.sending.push(Sending { requestor: requestor, property: prop, kind: kind, data: body, at: 0 })
             return r.is_ok()
         }
-        let r = self.send(change_property(requestor, prop, kind, 8, body))
-        return r.is_ok()
+        return self.send_property(requestor, prop, kind, 8, body).is_ok()
+    }
+
+    // MULTIPLE: `prop` of `requestor` holds pairs of a target and a property
+    // to answer each of; the property of one that can't be becomes 0.
+    priv fun answer_each(var self, time: int64, requestor: int64, sel: int64, prop: int64) -> bool {
+        let Ok(r) = self.reply(get_property(requestor, prop, 1024)) else {
+            return false
+        }
+        let n = u32_at(r, 16) as int
+        if r[1] != 32u8 || r.len() < 32 + n * 4 {
+            return false
+        }
+        var pairs = [for i in 0..n / 2 * 2 { u32_at(r, 32 + i * 4) }]
+        for i in 0..n / 2 {
+            let (target, into) = (pairs[2 * i], pairs[2 * i + 1])
+            if self.atoms.map((a) => a.multiple) == Some(target) || !self.answer(time, requestor, sel, target, into) {
+                pairs[2 * i + 1] = 0
+            }
+        }
+        return self.send_property(requestor, prop, u32_at(r, 8), 32, words(pairs)).is_ok()
+    }
+
+    // ChangeProperty of a selection's bytes, sent as they are: `Out` would
+    // take them one by one.
+    priv fun send_property(var self, wid: int64, property: int64, kind: int64, format: int, data: [uint8]) -> Result<(), XError> {
+        var head = change_property(wid, property, kind, format, [])
+        let padded = (data.len() + 3) / 4
+        for (at, v) in [(2, 6 + padded), (20, data.len() / (format / 8))] {
+            head[at] = (v & 255) as uint8
+            head[at + 1] = ((v >> 8) & 255) as uint8
+        }
+        head[22] = (data.len() / (format / 8) >> 16) as uint8
+        self.write(head)?
+        self.write(data)?
+        self.write([0u8, 0u8, 0u8][:padded * 4 - data.len()])?
+        self.seq = (self.seq + 1) & 65535
+        return Ok(())
+    }
+
+    // What this window offers on the clipboard handed to the desktop's
+    // clipboard manager, if one runs, since it goes with the window (ICCCM's
+    // SAVE_TARGETS): the manager asks for the formats and says when it has
+    // them. One that is silent for `MANAGER_WAIT_MS` is given up.
+    priv fun hand_over(var self) -> Result<(), XError> {
+        if self.clipboard.is_none() {
+            return Ok(())
+        }
+        let a = self.selection_atoms()?
+        let manager = self.atom("CLIPBOARD_MANAGER")?
+        if u32_at(self.reply(get_selection_owner(manager))?, 8) == 0 {
+            return Ok(())
+        }
+        // the user sees no window that waits
+        let u = self.send(unmap_window(self.window))?
+        let save = self.atom("SAVE_TARGETS")?
+        let now = self.server_time()?
+        let end = __clock_ns() + MANAGER_LONGEST_NS
+        var asked = false
+        while __clock_ns() < end {
+            while let Some(p) = self.next_packet() {
+                let e = decode_event(p)
+                match e {
+                    SelectionNotify(_, sel, _, _) if sel == manager => { return Ok(()) }
+                    _ => { let served = self.serve(e) }
+                }
+            }
+            // (another program may have taken the clipboard by now)
+            let Some(offer) = self.clipboard else {
+                return Ok(())
+            }
+            if !asked {
+                asked = true
+                self.send_property(self.window, a.landing, 4, 32, words(offer.targets(a)))?
+                let c = self.send(convert_selection(self.window, manager, save, a.landing, now))?
+            }
+            match stream_poll(self.stream, MANAGER_WAIT_MS) {
+                Ok(b) => {
+                    if b.len() == 0 {
+                        return Ok(())
+                    }
+                    self.took(b)
+                }
+                Err(e) => { return Err(XError.Io(e)) }
+            }
+        }
+        return Ok(())
     }
 
     // The property `property` of this window read whole and deleted (the
@@ -1994,8 +2300,11 @@ impl Conn {
             if r.len() < 32 + n {
                 return Err(XError.Protocol("GetProperty gave fewer bytes than it said"))
             }
-            for x in r[32:32 + n] {
-                data.push(x)
+            let part = r[32:32 + n]
+            if offset == 0 {
+                data = part
+            } else {
+                data.extend(part)
             }
             if after == 0 || n == 0 {
                 break
@@ -2005,21 +2314,81 @@ impl Conn {
         return Ok(Fetched { kind: kind, format: format, data: data })
     }
 
-    // The pointer's shape over the window: the glyph `glyph` of the core
-    // cursor font (opened, and each cursor made, at its first use).
-    fun set_cursor(var self, glyph: int) -> Result<(), XError> {
+    // The pointer over the window: std.window's shape `shape`, from the
+    // desktop's theme, else from the core cursor font; or the picture
+    // `own`. Each shape's cursor is made at its first use; a picture's goes
+    // when the next one comes.
+    fun set_cursor(var self, shape: int, own: Option<CursorPicture>) -> Result<(), XError> {
+        var cid: int64 = 0
+        if let Some(p) = own {
+            cid = self.picture_cursor(p)?
+        }
+        let made = cid
+        if cid == 0 {
+            cid = self.cursors.get_or(shape, 0)
+        }
+        if cid == 0 {
+            cid = self.shape_cursor(shape)?
+            self.cursors[shape] = cid
+        }
+        let s = self.send(change_window_attributes(self.window, 16384, [cid]))?
+        if self.own_cursor != 0 {
+            let f = self.send(free(95, self.own_cursor))?     // FreeCursor
+        }
+        self.own_cursor = made
+        return Ok(())
+    }
+
+    priv fun shape_cursor(var self, shape: int) -> Result<int64, XError> {
+        let text = self.resources()
+        let theme = resource_of(text, "Xcursor.theme").unwrap_or("")
+        let size = num.parse_int(resource_of(text, "Xcursor.size").unwrap_or("")).unwrap_or(0) as int
+        let normal = if size > 0 { size } else { (24.0 * scale_of_resources(text)) as int }
+        if let Some(p) = cursors.theme_cursor(cursors.theme_names(shape), cursors.cursor_size(normal), theme) {
+            let cid = self.picture_cursor(p)?
+            if cid != 0 {
+                return Ok(cid)
+            }
+        }
         if self.cursor_font == 0 {
             self.cursor_font = self.new_id()
             let f = self.send(open_font(self.cursor_font, "cursor"))?
         }
-        var cid = self.cursors.get_or(glyph, 0)
-        if cid == 0 {
-            cid = self.new_id()
-            let c = self.send(create_glyph_cursor(cid, self.cursor_font, glyph))?
-            self.cursors[glyph] = cid
+        let cid = self.new_id()
+        let c = self.send(create_glyph_cursor(cid, self.cursor_font, cursor_glyph(shape)))?
+        return Ok(cid)
+    }
+
+    // A cursor of the picture `p`, by the RENDER extension: 0 where the
+    // server has none, or for a picture past the largest request.
+    priv fun picture_cursor(var self, p: CursorPicture) -> Result<int64, XError> {
+        if self.render == 0 {
+            self.render = -1
+            let q = self.reply(query_extension("RENDER"))?
+            if q[8] == 1u8 {
+                let v = self.reply(render_query_version(q[9] as int))?
+                var formats = request(q[9] as int, 1)         // QueryPictFormats
+                self.argb = argb_format(self.reply(formats.done())?)
+                self.render = if self.argb == 0 { -1 } else { q[9] as int }
+            }
         }
-        let s = self.send(change_window_attributes(self.window, 16384, [cid]))?
-        return Ok(())
+        if self.render < 0 || (p.data.len() / 4) as int64 + 7 > self.max_units {
+            return Ok(0)
+        }
+        let (pixmap, gc, picture, cid) = (self.new_id(), self.new_id(), self.new_id(), self.new_id())
+        let a = self.send(create_pixmap(pixmap, self.setup.root, p.width, p.height, 32))?
+        let g = self.send(create_gc(gc, pixmap))?
+        self.write(put_image(pixmap, gc, p.width, p.height, 0, 0, 32, self.big))?
+        let i = self.send(if self.setup.image_lsb { p.data } else { turned(p.data) })?
+        let r = self.send(render_create_picture(self.render, picture, pixmap, self.argb))?
+        let c = self.send(render_create_cursor(self.render, cid, picture, p.x, p.y))?
+        for (opcode, id) in [(60, gc), (54, pixmap)] {        // FreeGC, FreePixmap
+            let f = self.send(free(opcode, id))?
+        }
+        var o = request(self.render, 7)                       // FreePicture
+        o.u32(picture)
+        let f = self.send(o.done())?
+        return Ok(cid)
     }
 
     // The frame's theme variant: `_GTK_THEME_VARIANT` "dark" or "light",
@@ -2044,6 +2413,7 @@ impl Conn {
     // meanwhile would go to an owner that never answers.
     fun close(var self) {
         if self.window != 0 {
+            let h = self.hand_over()
             let d = self.send(destroy_window(self.window))
             let r = self.sync()
         }
@@ -2058,14 +2428,14 @@ impl Conn {
 #test("*background: grey")[1.0]
 #test("Xft.dpi: lots")[1.0]
 pub fun scale_of_resources(text: str) -> float {
-    for line in text.split("\n") {
-        if line.starts_with("Xft.dpi:") {
-            if let Some(dpi) = num.parse_float(line[8:].trim()) {
-                if dpi > 0.0 {
-                    return dpi / 96.0
-                }
-            }
-        }
-    }
-    return 1.0
+    let dpi = num.parse_float(resource_of(text, "Xft.dpi").unwrap_or("")).unwrap_or(0.0)
+    return if dpi > 0.0 { dpi / 96.0 } else { 1.0 }
+}
+
+// The resource `name`'s value.
+#test("Xft.dpi:\t96\nXcursor.theme:\tDMZ White\n", "Xcursor.theme")[Some("DMZ White")]
+#test("Xcursor.theme_core: 1", "Xcursor.theme")[None]
+fun resource_of(text: str, name: str) -> Option<str> {
+    let line = text.split("\n").find((l) => l.starts_with(name + ":"))?
+    return Some(line[name.len() + 1:].trim())
 }

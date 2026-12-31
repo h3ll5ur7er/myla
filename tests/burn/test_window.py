@@ -348,7 +348,8 @@ async fun main() {
 # clipboard `Closed`.
 CLIPBOARD_HEADLESS = """import std.window as window
 import std.image as image
-from std.window import Window, Cursor, FrameColors
+import std.bytes as bytes
+from std.window import Window, Cursor, CursorImage, FrameColors
 
 fun said(r: Result<str, window.WindowError>) -> str {
     return match r {
@@ -375,10 +376,20 @@ async fun main() {
     let sel = await a.set_selection("picked")
     print(f"{said(await b.selection())} {said(await b.clipboard())}")
 
+    // several formats at once: a text is one of them
+    let put_more = await a.set_clipboard_data([("image/png", [137u8, 80u8]), ("text/plain", bytes.from_str("a picture"))])
+    print(f"{said(await b.clipboard())} {(await b.clipboard_data("image/png")).unwrap_or(None) == Some([137u8, 80u8])}")
+    print((await b.clipboard_formats()).unwrap_or([]).join(" "))
+    let put_text = await b.set_clipboard("text")
+    print(f"{(await a.clipboard_formats()).unwrap_or([]).join(" ")} {(await a.clipboard_data("image/png")).is_err()} {(await a.clipboard_data("image/png")).unwrap_or(None) == None}")
+
     print(a.cursor() == Cursor.Arrow)
     a.set_cursor(Cursor.Text)
     a.set_cursor(Cursor.ResizeTopLeft)
     print(a.cursor() == Cursor.ResizeTopLeft)
+    let brush = Cursor.Picture(CursorImage { image: image.new<uint8>(8, 8, image.Layout.Rgba, 9u8), x: 3, y: 4 })
+    a.set_cursor(brush)
+    print(f"{a.cursor() == brush} {a.cursor() == Cursor.Hidden}")
     print(a.frame_colors() == window.no_frame_colors())
     let ink = image.rgb(32u8, 33u8, 36u8)
     a.set_frame_colors(true, caption: Some(ink))
@@ -387,6 +398,7 @@ async fun main() {
 
     a.close()
     print(said(await a.clipboard()))
+    print((await a.clipboard_formats()).is_err())
     match await a.set_clipboard("late") {
         Ok(()) => print("set when closed")
         Err(e) => print(f"{e}")
@@ -401,11 +413,16 @@ CLIPBOARD_HEADLESS_OUT = """''
 lines'
 ''
 'picked' ''
+'a picture' true
+image/png text/plain
+text/plain false true
 true
 true
+true false
 true
 true true true true
 error: the window is closed
+true
 the window is closed
 """
 
@@ -1164,7 +1181,7 @@ class X11(unittest.TestCase):
                         self.assertEqual(got.stdout, big)
                         got = subprocess.run(["xclip", "-o", "-selection", "clipboard", "-t", "TARGETS"], capture_output=True,
                                              text=True, timeout=30, env=env)
-                        self.assertEqual(got.stdout.split(), ["TARGETS", "UTF8_STRING", "STRING", "TEXT",
+                        self.assertEqual(got.stdout.split(), ["TARGETS", "TIMESTAMP", "MULTIPLE", "UTF8_STRING", "STRING", "TEXT",
                                                               "text/plain;charset=utf-8", "text/plain"])
                         got = subprocess.run(["xclip", "-o", "-selection", "primary", "-t", "STRING"], capture_output=True,
                                              timeout=30, env=env)

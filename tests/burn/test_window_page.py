@@ -180,7 +180,8 @@ class Imports(unittest.TestCase):
         got = self.imports(PROGRAM)
         self.assertEqual([i for i in got if not i.startswith("wasi_snapshot_preview1.")],
                          ["myla_window." + n for n in ("open", "size", "present", "take", "title", "frame", "cursor",
-                                                       "clipboard_set", "clipboard_get", "grab", "close", "access", "text_input")])
+                                                       "clipboard_set", "clipboard_get", "grab", "close", "access", "text_input",
+                                                       "cursor_picture")])
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -264,6 +265,41 @@ class Canvas(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("MYLA_WINDOW", "MYLA_CANVAS"))}
         p = subprocess.run([*NODE, under_the_runner(wasm)], capture_output=True, text=True, timeout=120, cwd=_REPO, env=env)
         self.assertEqual((p.stdout, p.stderr, p.returncode), (MISFITS_OUT, "", 0))
+
+    def test_no_pointer_and_one_of_the_programs_own(self):
+        source = """import std.window as window
+import std.image as image
+from std.image import Layout
+from std.window import Cursor, CursorImage
+
+#main
+async fun main() {
+    var w = window.open("pointer", 40, 30).expect("no window")
+    PUT
+    w.close()
+}
+"""
+        own = """var img = image.new<uint8>(2, 1, Layout.Rgba, 9u8)
+    img.data[4] = 200u8
+    w.set_cursor(Cursor.Picture(CursorImage { image: img, x: 1, y: 7 }))"""
+        clear = """let none = image.new<uint8>(0, 0, Layout.Gray, 0u8)
+    w.set_cursor(Cursor.Picture(CursorImage { image: none, x: 1, y: 7 }))"""
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("MYLA_WINDOW", "MYLA_CANVAS"))}
+        for name, put, want in [("hidden", "w.set_cursor(Cursor.Hidden)", ("none", None)),
+                                ("own", own, ("picture 2x1 1,0", [9, 9, 9, 9, 200, 9, 9, 9])),
+                                ("clear", clear, ("picture 1x1 0,0", [0, 0, 0, 0]))]:
+            with self.subTest(name), tempfile.TemporaryDirectory(dir=self.tmp.name) as tmp:
+                src = os.path.join(tmp, "pointer.my")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source.replace("PUT", put))
+                wasm = os.path.join(tmp, "pointer.wasm")
+                build_wasm(src, wasm)
+                p = subprocess.run([*NODE, under_the_runner(wasm)], capture_output=True, text=True, timeout=120, cwd=_REPO,
+                                   env={**env, "MYLA_CANVAS_FRAMES": tmp})
+                self.assertEqual((p.stdout, p.stderr, p.returncode), ("", "", 0))
+                with open(os.path.join(tmp, "page.json"), encoding="utf-8") as fh:
+                    host = json.load(fh)
+                self.assertEqual((host["cursor"], host["cursorPicture"]), want)
 
     def test_the_close_ends_it(self):
         events = [([4, 8, 8, 0], "move 1 1"), ([8, 0, 0, 0], "close")]
