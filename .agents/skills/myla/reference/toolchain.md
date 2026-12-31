@@ -59,7 +59,7 @@ type error: cannot assign value of type 'str' to binding of type 'int32'
   |     ^^^^^^^^^^^^^^^^
 ```
 
-Kinds: `lex error`, `parse error`, `module error` (`cannot read module 'missing.my'`), `type error`, `runtime error`, `manifest error` / `lock file error` (with the `myla.toml` position), `warning[primitive]`, `warning[reentrancy]` (followed by `note:` and `help:` lines; silenced by `#allow(name)` on a function, method or `impl`). Several errors of one stage print a blank line apart, then `error: aborting due to N previous errors`. CLI-level problems are `myla: <message>`. A program without an entry point: `myla run`/`interp`/`build` fail with `no entry point: define '#main' or a function named 'main'`, `myla check` accepts it. Warnings print on `check`, `run`, `interp` and `build` alike (`run` prints a cached program's again).
+Kinds: `lex error`, `parse error`, `module error` (`cannot read module 'missing.my'`), `type error`, `runtime error`, `manifest error` / `lock file error` (with the `myla.toml` position), `warning[primitive]`, `warning[reentrancy]`, `warning[unused_result]`, `warning[early_defer]` (followed by `note:` and `help:` lines; silenced by `#allow(name)` on a function, method or `impl`). Several errors of one stage print a blank line apart, then `error: aborting due to N previous errors`. CLI-level problems are `myla: <message>`. A program without an entry point: `myla run`/`interp`/`build` fail with `no entry point: define '#main' or a function named 'main'`, `myla check` accepts it. Warnings print on `check`, `run`, `interp` and `build` alike (`run` prints a cached program's again).
 
 ## Testing
 

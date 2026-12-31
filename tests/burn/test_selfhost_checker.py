@@ -453,6 +453,82 @@ TRAIT_ACTOR_WARNINGS: dict[str, tuple[str, list[str]]] = {
         ["warn 28 30 28:16-28:32 " + _W.format(f="items")]),
 }
 
+# MYLA-2544: a way that leaves (a branch that ends in `return`, `become`,
+# `break`, …) takes its `await`s with it, and each branch starts from what was
+# known at the head. `{body}` runs after a check of `self.n`; the change it is
+# about is marked `/*!*/`, with the `await` the warning points at, `/*w*/`, or
+# there is no mark and no warning.
+_LEAVES = ("actor Other {{\n    n: int,\n}}\nimpl Other {{\n    fun ask(self) -> int {{ return self.n }}\n}}\n"
+           "actor Desk {{\n    n: int,\n    items: [int],\n    mode: Option<int>,\n}}\nimpl Desk {{\n"
+           "    async fun other(var self, p: Other) -> int {{ return await p.ask() }}\n"
+           "    async fun go(var self, p: Other, k: int) -> int {{\n        if self.n > 10 {{ return 0 }}\n{body}        return 0\n    }}\n}}\n")
+LEAVING_BRANCHES: dict[str, str] = {
+    "return": "        if k > 1 { return await self.other(p) }\n        self.n += 1\n",
+    "become": "        if k > 1 { become await self.other(p) }\n        self.n += 1\n",
+    "panic": "        if k > 1 {\n            let m = await p.ask()\n            panic(\"no\")\n        }\n        self.n += 1\n",
+    "both_branches_inside": "        if k > 1 {\n            let m = await p.ask()\n            if m > 1 { return 1 } else { return 2 }\n        }\n        self.n += 1\n",
+    "an_arm": "        match self.mode {\n            Some(m) => { return await self.other(p) },\n            None => {},\n        }\n        self.n += 1\n",
+    "a_let_else": "        let Some(m) = self.mode else { return await self.other(p) }\n        self.n += 1\n",
+    "break_in_the_loop": "        while k > 0 {\n            if k > 1 {\n                let m = await p.ask()\n                break\n            }\n            self.n += 1\n        }\n",
+    "continue_in_the_loop": "        for i in 0..k {\n            if i > 1 {\n                let m = await p.ask()\n                continue\n            }\n            self.n += 1\n        }\n",
+    # the other branch never waited
+    "else": "        if k > 1 { let m = await p.ask() } else { self.n += 1 }\n",
+    "another_arm": "        match k {\n            0 => { let m = await p.ask() },\n            _ => { self.n += 1 },\n        }\n",
+    # what still warns: the branch goes on; the loop is left after a wait
+    "warns_when_it_goes_on": "        if k > 1 { let m = /*w*/await p.ask() }\n        self.n /*!*/+= 1\n",
+    "warns_when_one_branch_goes_on": "        if k > 1 {\n            let m = /*w*/await p.ask()\n            if m > 1 { return 1 }\n        }\n        self.n /*!*/+= 1\n",
+    "warns_after_a_break": "        while k > 0 {\n            if k > 1 {\n                let m = /*w*/await p.ask()\n                break\n            }\n        }\n        self.n /*!*/+= 1\n",
+    "warns_after_a_continue": "        for i in 0..k {\n            let m = /*w*/await p.ask()\n            continue\n        }\n        self.n /*!*/+= 1\n",
+    "warns_when_only_one_way_checks_again": "        let m = /*w*/await p.ask()\n        if k > 1 { if self.n > 11 { return 1 } }\n        self.n /*!*/+= 1\n",
+    # a deferred block runs after the wait of the way that leaves
+    "warns_in_a_defer_of_that_way": "        defer { self.n /*!*/+= 1 }\n        if k > 1 { return /*w*/await self.other(p) }\n",
+    # ... but before the call of a `become await` starts
+    "defer_before_a_become": "        defer { self.n += 1 }\n        if k > 1 { become await self.other(p) }\n",
+}
+
+# MYLA-2552: an awaited `var self` call on a field of the state works on a
+# copy, written back at its end. `/*!*/` before the call that warns.
+_COPIES = ("struct Tin {{\n    left: [int],\n}}\nimpl Tin {{\n    async fun take(var self) -> int {{ return self.left.pop() }}\n"
+           "    async fun size(self) -> int {{ return self.left.len() }}\n    fun put(var self, n: int) {{ self.left.push(n) }}\n}}\n"
+           "struct Wire {{\n    fd: int,\n    seen: int,\n}}\nimpl Wire {{\n    async fun ask(var self, n: int) -> int {{ return self.send(n) + self.look() }}\n"
+           "    fun send(var self, n: int) -> int {{ return self.fd + n }}\n    fun look(self) -> int {{ return self.fd }}\n"
+           "    async fun count(var self, n: int) -> int {{\n        self.turn()\n        return n\n    }}\n    fun turn(var self) {{ self.seen += 1 }}\n}}\n"
+           "actor Log {{\n    n: int,\n}}\nimpl Log {{\n    async fun add(var self) {{ self.n += 1 }}\n}}\n"
+           "actor Desk {{\n    tin: Tin,\n    tins: [Tin],\n    wire: Wire,\n    log: Log,\n    busy: bool,\n}}\nimpl Desk {{\n{methods}}}\n")
+_SERVE = "    async fun serve(var self) -> int {\n%s    }\n"
+_FLAG = ("        if self.busy { return -1 }\n        self.busy = true\n        let n = await %sself.tin.take()\n"
+         "        self.busy = false\n        return n\n")
+COPIED_FIELDS: dict[str, str] = {
+    "warns": _SERVE % "        return await /*!*/self.tin.take()\n",
+    "warns_for_an_element": _SERVE % "        return await /*!*/self.tins[0].take()\n",
+    "a_method_that_reads": _SERVE % "        return await self.tin.size()\n",
+    "an_actor_in_a_field": _SERVE % "        await self.log.add()\n        return 1\n",
+    "a_local": _SERVE % "        var t = self.tin\n        return await t.take()\n",
+    "without_async": _SERVE % "        self.tin.put(1)\n        return await self.tin.size()\n",
+    "allowed": "    #allow(reentrancy)\n" + _SERVE % "        return await self.tin.take()\n",
+    # what is written back is what was there: `ask` and what it calls leave the
+    # wire as it is, as a socket's methods do, and nothing else sets the field
+    "a_handle": _SERVE % "        return await self.wire.ask(1)\n",
+    "a_handle_used_elsewhere": _SERVE % "        return await self.wire.ask(1)\n" + "    async fun tell(var self) -> int { return await self.wire.ask(self.wire.look()) }\n",
+    "warns_for_a_handle_set_elsewhere": _SERVE % "        return await /*!*/self.wire.ask(1)\n" + "    fun plug(var self, w: Wire) { self.wire = w }\n",
+    "warns_for_a_handle_changed_elsewhere": _SERVE % "        return await /*!*/self.wire.ask(1)\n" + "    fun plug(var self) { self.wire.turn() }\n",
+    "warns_for_a_change_two_calls_deep": _SERVE % "        return await /*!*/self.wire.count(1)\n",
+    # one task at a time: a flag that turns the others away, tested and set
+    # without an `await` in between
+    "behind_a_flag": _SERVE % (_FLAG % ""),
+    "behind_a_flag_with_a_defer": _SERVE % "        if self.busy { return -1 }\n        self.busy = true\n        defer { self.busy = false }\n        return await self.tin.take()\n",
+    "behind_a_flag_in_a_branch": _SERVE % "        if !self.busy {\n            self.busy = true\n            let n = await self.tin.take()\n            self.busy = false\n            return n\n        }\n        return -1\n",
+    "behind_a_flag_waited_for": _SERVE % "        while self.busy { await self.log.add() }\n        self.busy = true\n        let n = await self.tin.take()\n        self.busy = false\n        return n\n",
+    # ... and what isn't one
+    "warns_with_a_wait_before_the_flag_is_set": _SERVE % "        if self.busy { return -1 }\n        await self.log.add()\n        self/*!*/.busy = true\n        let n = await /*!*/self.tin.take()\n        self.busy = false\n        return n\n",
+    "warns_with_a_flag_not_tested": _SERVE % "        self.busy = true\n        let n = await /*!*/self.tin.take()\n        self.busy = false\n        return n\n",
+    "warns_after_the_flag_is_cleared": _SERVE % "        if self.busy { return -1 }\n        self.busy = true\n        self.busy = false\n        return await /*!*/self.tin.take()\n",
+    "warns_when_the_flag_is_cleared_in_a_loop": _SERVE % "        if self.busy { return -1 }\n        self.busy = true\n        while self.tin.left.len() > 0 {\n            let n = await /*!*/self.tin.take()\n            self.busy = false\n        }\n        return 1\n",
+    "warns_when_another_method_changes_the_field": _SERVE % (_FLAG % "/*!*/") + "    fun add(var self, n: int) { self.tin.put(n) }\n",
+    "warns_when_another_method_clears_the_flag": _SERVE % (_FLAG % "/*!*/") + "    fun reset(var self) { self.busy = false }\n",
+    "warns_when_this_method_changes_it_first": _SERVE % ("        self.tin.put(1)\n" + _FLAG % "/*!*/"),
+}
+
 # Verdicts a later decision changed from the retired Python checker's
 # recording, pinned here.
 SUPERSEDED: dict[str, str] = {
@@ -685,6 +761,48 @@ class SelfHostedCheckerParity(unittest.TestCase):
                     lines = self._myla_check(path).split("\n")
                     self.assertEqual([l for l in lines if l.startswith("warn ")], warns)
                     self.assertEqual(lines[-1], "ok")
+
+    def _marked(self, source: str, mark: str) -> list[tuple[int, int]]:
+        """The places of `mark` in `source`, as the text without marks has them."""
+        out = []
+        for n, line in enumerate(source.split("\n"), 1):
+            if mark in line:
+                before = line[:line.index(mark)]
+                out.append((n, len(before.replace("/*!*/", "").replace("/*w*/", "")) + 1))
+        return out
+
+    def _warnings_at(self, name: str, source: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]], str]:
+        """Where `source` without its marks is warned about, where the notes
+        point, and the messages."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, name + ".my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(source.replace("/*!*/", "").replace("/*w*/", ""))
+            lines = self._myla_check(path).split("\n")
+        self.assertEqual(lines[-1], "ok", lines)
+        at = [(int(l.split()[1]), int(l.split()[2])) for l in lines if l.startswith("warn ")]
+        notes = [(int(l.split()[1]), int(l.split()[2])) for l in lines if l.startswith("note ")]
+        return at, notes, "\n".join(lines)
+
+    def test_a_branch_that_leaves_takes_its_awaits_with_it(self) -> None:
+        for name, body in LEAVING_BRANCHES.items():
+            with self.subTest(case=name):
+                source = _LEAVES.format(body=body)
+                at, notes, text = self._warnings_at(name, source)
+                self.assertEqual([l for l, _ in at], [l for l, _ in self._marked(source, "/*!*/")], text)
+                self.assertEqual(notes, self._marked(source, "/*w*/"), text)
+                self.assertEqual(len(at), 1 if name.startswith("warns") else 0, text)
+
+    def test_an_awaited_change_of_a_field_works_on_a_copy(self) -> None:
+        for name, methods in COPIED_FIELDS.items():
+            with self.subTest(case=name):
+                source = _COPIES.format(methods=methods)
+                at, _, text = self._warnings_at(name, source)
+                self.assertEqual(at, self._marked(source, "/*!*/"), text)
+                self.assertEqual(at != [], name.startswith("warns"), text)
+                if at:
+                    self.assertIn("waits with a copy of 'self.", text)
+                    self.assertIn("help - - -: let one task make these calls", text)
 
     def test_warnings_where_actors_implement_traits(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

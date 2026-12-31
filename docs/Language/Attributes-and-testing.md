@@ -254,7 +254,8 @@ A warning doesn't stop anything; it points at code that is probably wrong.
 | Name | Warns about |
 | --- | --- |
 | `unused_result` | a `Result` that nobody looks at |
-| `reentrancy` | an actor's field changed after an `await`, based on what was read before it ([[Language/Concurrency#state-can-change-during-an-await]]) |
+| `reentrancy` | an actor's field changed after an `await`, based on what was read before it ([[Language/Concurrency#state-can-change-during-an-await]]), or by an awaited method that works on a copy ([[Language/Concurrency#awaiting-a-method-of-a-field]]) |
+| `early_defer` | a `become` that hands on what a `defer` block uses before the call starts ([[Language/Statements#a-defer-before-a-become]]) |
 | `primitive` | calls of the library's internal functions, whose names start with `__` |
 
 `#allow(unused_result)` above a function, method or `impl` silences one there. Errors can't be allowed.
