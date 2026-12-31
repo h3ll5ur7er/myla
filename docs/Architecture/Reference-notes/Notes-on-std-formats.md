@@ -422,8 +422,12 @@ Myla's constants hold scalars and strings, so every table is a `str` constant of
 
 A lookup is six byte reads and no search; a case mapping beyond ASCII is two binary searches over a few hundred entries. Measured on x86-64 Linux (December 2026): `myla check` of a program that calls `unicode.to_upper` takes 10 ms, of one that uses every part 13 ms, where hello world takes 6; the module adds 53 KB to a binary that calls `to_upper`, 69 KB to one that uses every part. A case mapping alone still carries the property trie, which Final_Sigma and title case read. The same trie as functions that return list literals checked in 39 ms against 15 (both from `lib/`), made a binary of 219 KB against 65 and ran 900 times slower, interpreted 45 times slower, because a list literal is built again at every call.
 
-The tables are generated: `python3 scripts/gen_std_unicode.py --fetch DIR` downloads the nine UCD files the script names into `DIR` and rewrites the part of `lib/std/unicode.my` between `// --- BEGIN GENERATED TABLES` and `// --- END GENERATED TABLES`; `--ucd DIR` uses files already there, `--check` fails if the module isn't what they give. The UCD files aren't in the repository.
+The tables are generated: `python3 scripts/gen_std_unicode.py --fetch DIR` downloads the UCD files the script names into `DIR` and rewrites the part of `lib/std/unicode.my` and `lib/std/normalize.my` between `// --- BEGIN GENERATED TABLES` and `// --- END GENERATED TABLES`; `--ucd DIR` uses files already there, `--check` fails if a module isn't what they give. The UCD files aren't in the repository.
+
+### Normalisation
+
+`std.normalize` ([[MYLA-1071]]) is a module of its own, so that std.unicode's users don't parse its tables; what the two share (reading a character at a byte offset, the tables' digits) is the internal `std.codepoints`. It keeps the whole decomposition of each character, canonical ones (2,061 in 231 runs of neighbours) apart from the compatibility ones that differ (3,812 in 194 runs), a rank for each combining class (388 runs) and std.unicode's composites; Hangul is arithmetic. 35,124 bytes of tables, of which a program that calls only `nfc` or `nfd` carries 16,635. Measured on x86-64 Linux: `nfc` makes a binary 37 KB larger, all four forms 55 KB. Text before U+0300 passes `nfc` at 2 ns a byte, Vietnamese and Chinese take 0.3 to 0.5 µs a character. There are no quick-check tables: `is_nfc` compares. `NormalizationTest.txt` is vendored beside the other conformance files; a form is right for all of it natively, and for part 0 and every 20th case interpreted.
 
 ### Not here yet
 
-Normalisation (NFC, NFD, NFKC, NFKD), word and sentence boundaries (the rest of UAX #29), the bidirectional algorithm, collation, scripts and a language's tailorings. [[MYLA-983]] keeps normalisation as an open box.
+Word and sentence boundaries (the rest of UAX #29), the bidirectional algorithm, collation, scripts and a language's tailorings.

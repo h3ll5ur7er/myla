@@ -1,0 +1,600 @@
+// std.normalize: Unicode's normalisation forms (UAX #15). The same text can be
+// written in several ways, `é` as one character or as `e` and an accent;
+// its forms are equal strings.
+//
+// The tables are the Unicode Character Database's 15.1.0, by
+// scripts/gen_std_unicode.py, the composites std.unicode's. A program that
+// doesn't ask for NFKC or NFKD doesn't carry their decompositions.
+//
+// A text is taken apart into characters without a decomposition (Hangul by
+// arithmetic), the marks after each letter are put in the order of their
+// combining classes, and for NFC and NFKC each letter is joined with the marks
+// it takes. A byte that doesn't start a well-formed character is copied, and
+// joins with nothing.
+
+import std.list as list_m // `sorted_by`
+import std.unicode as unicode
+from .codepoints import decode, prev_start, digit, pair, triple
+
+// `s` in its composed form, NFC: a letter and its accents as one character
+// where there is one. The form to store and to compare.
+#test("")[""]
+#test("cafe\u{301}")["café"]
+#test("Vie\u{323}\u{302}t")["Việt"]
+#test("Vie\u{302}\u{323}t")["Việt"] // the marks in another order
+#test("e\u{301}\u{302}")["é\u{302}"] // two marks above: their order counts
+#test("x\u{301}y")["x\u{301}y"]
+#test("\u{212B}")["Å"] // the Ångström sign
+#test("\u{1112}\u{1161}\u{11AB}")["한"]
+#test("\u{301}a")["\u{301}a"]
+#test("ﬁ")["ﬁ"]
+pub fun nfc(s: str) -> str {
+    return normal(s, true)
+}
+
+// `s` taken apart, NFD: each letter followed by its accents, in a fixed
+// order.
+#test("café")["cafe\u{301}"]
+#test("Việt")["Vie\u{323}\u{302}t"]
+#test("한")["\u{1112}\u{1161}\u{11AB}"]
+#test("ﬁ")["ﬁ"]
+pub fun nfd(s: str) -> str {
+    return normal(s, false)
+}
+
+// `s` composed, NFKC, and with plain characters in place of variants made
+// for their look: `fi` for the ligature `ﬁ`, `2` for `²`. For searching; it
+// loses what the variants say.
+#test("ﬁ cafe\u{301}")["fi café"]
+#test("x²")["x2"]
+#test("Ａ㎏")["Akg"]
+#test("ẛ\u{323}")["ṩ"]
+pub fun nfkc(s: str) -> str {
+    return normal(s, true, COMPAT_RUNS, COMPAT, COMPAT_TEXT)
+}
+
+// `s` taken apart, NFKD, with plain characters in place of variants, as in
+// `nfkc`.
+#test("ﬁ café")["fi cafe\u{301}"]
+#test("½")["1⁄2"]
+#test("ẛ\u{323}")["s\u{323}\u{307}"]
+pub fun nfkd(s: str) -> str {
+    return normal(s, false, COMPAT_RUNS, COMPAT, COMPAT_TEXT)
+}
+
+// Whether `s` is in its composed form already.
+#test("café")[true]
+#test("cafe\u{301}")[false]
+#test("한국 中文")[true]
+pub fun is_nfc(s: str) -> bool {
+    return nfc(s) == s
+}
+
+// A form under way: what is written, and the characters since the last one
+// that nothing after it can change, each `rank << 21 | cp`.
+struct Form {
+    joins: bool,
+    out: StringBuilder,
+    held: [int],
+}
+
+impl Form {
+    // The next character `cp`, one without a decomposition.
+    fun put(var self, cp: int) {
+        let r = rank(cp)
+        if r > 0 {
+            self.held.push(r << 21 | cp)
+            return
+        }
+        self.settle()
+        if self.joins && self.held.len() == 1 && self.held[0] >> 21 == 0 {
+            // two that aren't marks: Hangul, and some vowels of India
+            if let Some(c) = unicode.compose(self.held[0] as char, cp as char) {
+                self.held[0] = c as int
+                return
+            }
+        }
+        self.write()
+        self.held.push(cp)
+    }
+
+    // The marks held put in order, and joined with the letter before them:
+    // each that no mark of its own class between them blocks.
+    fun settle(var self) {
+        let n = self.held.len()
+        for i in 1..n {
+            if self.held[i - 1] >> 21 > self.held[i] >> 21 {
+                self.held = self.held.sorted_by((a, b) => a >> 21 < b >> 21)
+                break
+            }
+        }
+        if !self.joins || n < 2 || self.held[0] >> 21 > 0 {
+            return
+        }
+        var kept = [self.held[0]]
+        for m in self.held[1:] {
+            if kept.len() == 1 || kept[^1] >> 21 < m >> 21 {
+                if let Some(c) = unicode.compose(kept[0] as char, (m & 0x1FFFFF) as char) {
+                    kept[0] = c as int
+                    continue
+                }
+            }
+            kept.push(m)
+        }
+        self.held = kept
+    }
+
+    fun write(var self) {
+        for h in self.held {
+            self.out.append_char((h & 0x1FFFFF) as char)
+        }
+        self.held = []
+    }
+}
+
+// The form of `s`, composed again when `joins`: by the canonical
+// decompositions and, before them, those of the tables `runs`, `entries` and
+// `text` (the compatibility ones, which the forms that need them name).
+fun normal(s: str, joins: bool, runs: str = "", entries: str = "", text: str = "") -> str {
+    let n = s.len()
+    let compat = runs.len() > 0
+    // characters below this byte's are their own form, and join with none
+    // before them: those before U+0300, or ASCII
+    let plain = if joins && !compat { 0xCCu8 } else { 0x80u8 }
+    var f = Form { joins: joins, out: StringBuilder(n), held: [] }
+    var i = 0
+    while i < n {
+        var j = i
+        while j < n && s[j] < plain {
+            j += 1
+        }
+        if j == n && i == 0 {
+            return s
+        }
+        if j > i {
+            // the last one may take a mark that follows
+            let last = if j < n { prev_start(s, j) } else { n }
+            if last > i {
+                f.settle()
+                f.write()
+                f.out.append(s, i, last)
+                i = last
+                if i == n {
+                    break
+                }
+            }
+        }
+        let d = decode(s, i)
+        let len = d >> 21
+        let cp = d & 0x1FFFFF
+        if cp == 0xFFFD && len == 1 {
+            f.settle()
+            f.write()
+            f.out.append(s, i, i + 1)
+        } else if cp >= 0xAC00 && cp <= 0xD7A3 {
+            let k = cp - 0xAC00
+            f.put(0x1100 + k / 588)
+            f.put(0x1161 + k % 588 / 28)
+            if k % 28 > 0 {
+                f.put(0x11A7 + k % 28)
+            }
+        } else {
+            let wide = if compat { parts(runs, entries, cp) } else { -1 }
+            let p = if wide >= 0 { wide } else { parts(CANON_RUNS, CANON, cp) }
+            if p < 0 {
+                f.put(cp)
+            } else {
+                let into = if wide >= 0 { text } else { CANON_TEXT }
+                var at = p >> 8
+                let end = at + (p & 255)
+                while at < end {
+                    let e = decode(into, at)
+                    f.put(e & 0x1FFFFF)
+                    at += e >> 21
+                }
+            }
+        }
+        i += len
+    }
+    f.settle()
+    f.write()
+    return f.out.build()
+}
+
+// The last of the runs in `table`, `width` digits each, that starts at or
+// before `cp`: where its digits are, negative for none.
+#test(CLASSES, 5, 0x300)[0]
+#test(CLASSES, 5, 0x2FF)[-5]
+fun run_at(table: str, width: int, cp: int) -> int {
+    var lo = 0
+    var hi = table.len() / width
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if triple(table, mid * width) <= cp {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return (lo - 1) * width
+}
+
+// The rank of the character's combining class among all of them: 0 for a
+// character that isn't a mark or doesn't move.
+#test(0x41)[0]
+#test(0x34F)[0]
+#test(0x5D0)[0]
+#test(0x301)[rank(0x300)]
+#test(0x323)[rank(0x316)]
+fun rank(cp: int) -> int {
+    if cp < 0x300 {
+        return 0
+    }
+    let at = run_at(CLASSES, 5, cp)
+    return if cp - triple(CLASSES, at) <= digit(CLASSES, at + 3) { digit(CLASSES, at + 4) } else { 0 }
+}
+
+// Where the whole decomposition of `cp` is in the text of `table`, whose runs
+// are `runs`, as `start << 8 | len`; -1 for none.
+#test(CANON_RUNS, CANON, 0x41)[-1]
+#test(CANON_RUNS, CANON, 0xBF)[-1]
+#test(CANON_RUNS, CANON, 0xC6)[-1]
+#test(COMPAT_RUNS, COMPAT, 0x10FFFF)[-1]
+fun parts(runs: str, table: str, cp: int) -> int {
+    if cp < 0xA0 {
+        return -1
+    }
+    let at = run_at(runs, 7, cp)
+    if at < 0 {
+        return -1
+    }
+    let k = cp - triple(runs, at)
+    if k >= pair(runs, at + 3) {
+        return -1
+    }
+    let e = (pair(runs, at + 5) + k) * 3
+    return pair(table, e) << 8 | digit(table, e + 2)
+}
+
+// --- BEGIN GENERATED TABLES
+// Generated by scripts/gen_std_unicode.py from the Unicode Character Database
+// 15.1.0: don't edit, run the script. 35124 bytes of tables.
+
+// 231 runs of characters with a canonical decomposition (1617 bytes)
+const CANON_RUNS: str = " \"\" &   \") ) & \"3 & / \"; % 5 \"B & : \"I ) @ \"S & I \"[ % O \"a 1 T \"t 4 e #+ ) y #7 $!# #< &!' #F &!- #" +
+    "O &!3 #W 2!9 #k 7!K $D \"!b $S \"!d $q 0!f %# &!v %+ +!| %9 \"\"( %= D\"* %c \"\"N %k .\"P (h \"\"^ (k \"\"` )= " +
+    "!\"b )G !\"c )N &\"d )U !\"j )W #\"k )s '\"n *4 %\"u *= \"\"z *j \"\"| *m !\"~ *q !#  *v ##! +$ !#$ +D !#% +[ \"#" +
+    "& +^ !#( +b !#) +g ##* ,\" \"#- ,m \"#/ ,| $#1 -# \"#5 -' &#7 -/ &#= -7 ,#C -E \"#O 0R %#Q 22 !#V 24 !#W " +
+    "2E !#X 8a !#Y 8i !#Z 8l !#[ 91 (#\\ :E \"#d :V \"#f :Y !#h ;N !#i ;Q !#j ;t ##k ;y !#n >F !#o >I \"#p >Z" +
+    " \"#r ?3 !#t ?i ##u A) !#x BB !#y BI \"#z BL \"#| Cm ##~ E? !$\" EA #$# I, !$& I6 !$' I; !$( I@ !$) IE !" +
+    "$* IR !$+ I\\ !$, I^ \"$- Ia !$/ Ij !$0 I| !$1 J' !$2 J, !$3 J1 !$4 J6 !$5 JC !$6 KQ !$7 hn !$8 hp !$9" +
+    " hr !$: ht !$; hv !$< hz !$= iD !$> iF !$? iI \"$@ iL !$B pp![$C rM !%~ rR z&  sS 6&z sk &'1 ss F'7 t" +
+    "< &'] tD ('c tM !'k tO !'l tQ !'m tS ?'n tt U(. uK '(c uS !(j uV $(k u[ .(o uk &(} ur 3)$ v( #)7 v, " +
+    "(): v6 \")B y? !)D yC \")E zT \")G zh !)I {( #)J {_ !)M {d !)N {g !)O |  !)P |\" !)Q |= !)R |@ !)S |C !)" +
+    "T |E !)U |\\ !)V |^ !)W |i %)X |p \")] |t \")_ || \")a }! \")c }% \")e }I $)g }} $)k ~( $)o ~g \")s!4O !)u!" +
+    "C. !)v!C0 !)w!C2 !)x!C4 !)y!C6 !)z!C8 !){!C: !)|!C< !)}!C> !)~!C@ !* !CB !*!!CD !*\"!CG !*#!CI !*$!CK" +
+    " !*%!CR \"*&!CU \"*(!CX \"**!C[ \"*,!C^ \"*.!Cv !*0!D! !*1!D/ !*2!D1 !*3!D3 !*4!D5 !*5!D7 !*6!D9 !*7!D; !" +
+    "*8!D= !*9!D? !*:!DA !*;!DC !*<!DE !*=!DH !*>!DJ !*?!DL !*@!DS \"*A!DV \"*C!DY \"*E!D\\ \"*G!D_ \"*I!Dw !*K" +
+    "!Dz $*L!E\" !*P'%~\"p*Q'(q !-B'(s !-C'(v *-D')\" !-N')$ !-O')' \"-P'), d-R')r!+.7'+a !/B'+c !/C'+n -/D'+" +
+    "| %/Q',# !/V',% \"/W',( \"/Y',+ )/['eX !/d'eZ !/e'ei !/f'g. \"/g'lp \"/i'pd \"/k'pg !/m'sF \"/n'|m !/p-3$ " +
+    "'/q-4\" &/x5U %c/~"
+
+// 2061 canonical decompositions (6183 bytes)
+const CANON: str = "ED#EG#1e#EJ#23#28#2G#F*#F-#2L#F9#F~#G\"#G%#2t#Gy#H/#H2#2~#33#3Q#I$#I'#I*#48#Ir#J=#J@#4e#JC#53#58#5G#K" +
+    "##K&#5L#K2#Kz#K}#L!#5t#Lu#M+#M.#5~#63#6Q#N##N&#N)#78#Nt#O$#EM#JF#1y#4y#E_#JX#Ek#Jd#En#Jg#Eq#Jj#Et#Jm" +
+    "#Ez#Js#2`#5`#F3#K,#F6#K/#FH#KA#F?#K8#FW#KP#F]#KV#F`#KY#Ff#K_#Fi#Kb#G(#L$#G+#L'#G.#L*#GC#L<#G1#GI#LB#" +
+    "GU#LQ#G[#LW#Ga#L]#G^#LZ#Gv#Lr#H&#M\"#H #L{#3B#6B#H5#M1#H;#M7#HM#MI#H\\#MX#HS#MO#3~#6~#Hb#M^#Hk#Mg#4$#7" +
+    "$#Hz#My#Hq#Mp#4.#7.#43#73#I-#N,#I3#N2#I6#N5#IH#NG#I]#N\\#Iu#Nw#J\"#J+#O0#J1#O6#J4#O9#3V#6V#4L#7L#ES#JL" +
+    "#G7#L0#H>#M:#I9#N8#4B%7B%4=%7=%4G%7G%48%78%23%53%2.%5.%:H$:T$Fc#K\\#GO#LK#3t#6t#3t%6t%:`$:d$LE#FT#KM#" +
+    "Gs#Lo#28%58%:D$:P$:L$:X$EV#JO#EY#JR#FB#K;#FE#K>#G:#L3#G=#L6#HA#M=#HD#M@#HV#MR#HY#MU#I<#N;#I?#N>#Hh#M" +
+    "d#Hw#Mv#Fr#Kk#2.#5.#2o#5o#3Q%6Q%38%68%3L#6L#3L%6L%I{#N}#!C\"!K\"!A\"'{$hS\"hU!:<$:l$hQ\";!$;)$;5$;I$;U$;i" +
+    "$'y&;A$;a$'%$<\"$'[$<.$(h&'s$(b$<B$<R$)?$<f$<j$<~$='$<z$<n$=G$=7$=S$=?$>8$=w$> $=s$>d$>@$>0$>L$>h$>l$" +
+    "=+$>$$<r$=k$<v$=o$=#$={$>p$>t$=/$>($=3$>,$=;$>4$=C$><$=K$>D$>x$>|$=g$>`$=O$>H$=W$>P$=[$>T$=_$>X$=c$>" +
+    "\\$@>$@B$@J$@F$@N$@Z$@R$@V$*(&*:&*@&)c&)i&)o&)u&){&*\"&*.&*4&*X&*^&*F&*L&*R&*|&+#&*d&*j&*p&*v&+;&+5&+A" +
+    "&+)&+/&+G&+M&+Y&+S&+_&+e&+k&+q&!-&!-)+w&,$&+}&,*&!6&!6),0&,<&,B&,H&,N&,T&,6&,Z&,`&-1&-7&,f&,r&,x&,~&" +
+    "-%&-+&,l&-=&-C&-I&-O&-U&-[&-a&-g&-m&-s&-y&. &E\\#JU#Eb#J[#Ee#J^#Eh#Ja#2G%5G%Ew#Jp#E}#Jv#F'#K #F!#Jy#F" +
+    "$#J|#2`%5`%2e%5e%FK#KD#FN#KG#2o%5o%FQ#KJ#FZ#KS#Fl#Ke#Fu#Kn#Fo#Kh#Fx#Kq#F{#Kt#GF#L?#2t%5t%GL#LH#GR#LN" +
+    "#GX#LT#2y#5y#2y%5y%Gg#Lc#Gd#L`#Gj#Lf#Gm#Li#Gp#Ll#G|#Lx#H##L~#H,#M(#H)#M%#33%63%3=%6=%3B%6B%3G%6G%HG#" +
+    "MC#HJ#MF#HP#ML#3y#6y#3y%6y%H_#M[#He#Ma#4)#7)#3~%6~%4$%7$%4)%7)%Hn#Mj#Ht#Ms#I!#N #H}#M|#IE#ND#IN#NM#I" +
+    "K#NJ#4.%7.%43%73%IQ#NP#IT#NS#IW#NV#IZ#NY#Ic#Nb#I`#N_#If#Nh#Ii#Nk#Il#Nn#I~#O!#J.#O3#J7#O<#J:#O?#Kw#Mm" +
+    "#Ne#O*#:\\$2=#5=#EP#JI#1j%4j%1e%4e%1t%4t%1o%4o%2=%5=%1~%4~%1y%4y%2)%5)%2$%5$%2B%5B%2j#5j#F<#K5#F0#K)#" +
+    "2Q%5Q%2L%5L%2[%5[%2V%5V%2j%5j%G4#L-#G@#L9#3o#6o#H8#M4#3$%6$%2~%5~%3.%6.%3)%6)%3o%6o%3[%6[%3V%6V%3e%6" +
+    "e%3`%6`%3j%6j%IB#NA#I0#N/#4Q%7Q%4L%7L%4[%7[%4V%7V%4`%7`%Io#Nq#J(#O-#J%#O'#Ix#Nz#\"p$#)$\"p&#)&\"x&#1&#!" +
+    "&#9&!?$!W$!?&!W&!G&!_&!O&!g&'=$'I$'=&'I&'C&'O&%_$%k$%_&%k&%e&%q&#A$#Y$#A&#Y&#I&#a&#Q&#i&!o$\"($!o&\"(&" +
+    "!w&\"0&\" &\"8&(&$(8$(&&(8&(,&(>&(2&(D&&$$&6$&$&&6&&*&&<&&0&&B&(J$(V$(J&(V&(P&(\\&&H$&T$&H&&T&&N&&Z&(t$)" +
+    "'$(t&)'&(z&)-&)!&)3&&`$&`&&f&&l&#q$$*$#q&$*&#y&$2&$\"&$:&\"@$\"X$\"@&\"X&\"H&\"`&\"P&\"h&&~$'%$;}$<\"$'U$'[$<*" +
+    "$<.$<>$<B$<N$<R$)9$)?$'+&'1&\"p(#)(\"x(#1(#!(#9(%S&%Y&!?(!W(!G(!_(!O(!g('a&'g&#A(#Y(#I(#a(#Q(#i(%w&%}&" +
+    "!o(\"((!w(\"0(\" (\"8()E&)K&#q($*(#y($2($\"($:(&r&&x&\"@(\"X(\"H(\"`(\"P(\"h(;u$;q$&~&;y$'%&'7$'7&:t$:p$:h$:l$:" +
+    "x$'s\":@$'U&<&$'[&'m$'m&:|$;!$;%$;)$;-$7e%7j%7o%<6$<2$'s&'y&<:$( &;=$;9$;1$;5$7t%7y%7~%<Z$<V$(b&(h&<F" +
+    "$<J$<^$(n&;]$;Y$;Q$;U$;M$:8$:<$hV!)9&<b$)?&)Q$)Q&;E$;I$;e$;i$;m$hO\"OB#OE#\"@\"GL!28#8$%8)%8.%83%8=%88%" +
+    "8B%8G%8L%8Q%8V%8[%8`%8e%8j%E>#8t%8o%E;#EA#8y%8~%9$%9)%9.%93%98%9=%9L%9Q%9V%9[%9j%9o%9t%9y%9B%9G%9`%9" +
+    "e%9~%:$%:)%:.%OH#OK#:3%.,&.2&.8&.>&.D&.J&.P&.V&.\\&.b&.h&.n&.t&.z&/!&/'&/-&/3&/9&/?&/E&/K&/Q&/W&/]&.&" +
+    "&/c&/o&/u&/{&0\"&0(&0.&04&0:&0@&0F&0L&0R&0X&0^&0d&0j&0p&0v&0|&1#&1)&1/&15&1;&1A&/i&1G&1M&1S&1Y&1_&do#" +
+    "ZV#e:#d~#\\j#Q_#T;#hL#hL#V%#f,#Tt#V\"#Y\"#^{#aE#cA#ch#d-#ed#[E#\\+#]D#^3#bv#e|#g]#Qn#T)#[T#]\\#c>#g~#W)#]" +
+    " #c2#d9#Y:#ax#cq#W_#Z_#\\=#]z#ej#R'#S\"#Sd#Z##[N#]Y#_%#aT#c8#cG#e4#g'#gi#g{#_F#_s#`}#ba#fA#h\"#dT#Ui#Wq" +
+    "#`P#af#]k#_L#d{#g!#Uf#Vp#[H#\\L#\\p#`t#a0#fY#Sa#ai#S+#S(#`)#a!#bs#f_#di#Y=#[E#d]#Qe#VX#X<#^'#^i#Sv#_R#" +
+    "R3#X*#QY#[~#Z/#`q#T2#UZ#_+#by#dH#[l#eR#[x#YI#bC#Y[#^f#Qt#R`#S%#[-#`e#b+#dQ#f)#Sj#TP#V.#Wk#Z5#]##_U#f" +
+    "P#gc#h%#h.#SR#ZS#[`#eL#WM#Xo#Y%#Y|#\\v#]J#^N#`##a'#a`#e@#c #eX#fD#S:#SU#T_#]A#c}#dH#W\\#X6#YU#[i#`M#^!" +
+    "#Q}#U9#VX#W8#X?#^0#^E#aK#aZ#f/#f}#g*#g<#R*#` #f##fq#XQ#Qq#RE#V[#Vj#Z2#[E#]S#^x#c)#ea#hF#ZG#fV#SO#Zt#" +
+    "Z}#\\7#\\^#^9#^c#_C#`n#gE#Rc#Y.#fb#R9#W##\\O#eC#X$#XW#[$#^'#fh#S=#TG#Vv#Z>#Zh#[6#\\%#^6#^l#a?#d!#d*#f&#f" +
+    "w#Sy#\\a#TJ#]V#^Q#c5#fk#go#h(#Zz#\\I#a{#`;#`A#`V#]w#];#df#Qw#bO#S@#S7#WP#Y@#`_#VO#\\.#ZP#eI#ct#f\\#d?#We" +
+    "#RK#U$#UW#ZD#S.#]}#^~#_X#_m#_p#_|#g-#`Y#aN#c;#dZ#e[#es#gK#gN#gQ#gx#em#fn#R-#RH#RQ#S^#Sg#T #Tz#U-#U3#" +
+    "UT#U]#Vs#Vy#XH#Xf#Xl#X~#Z&#Z8#ZJ#[0#\\@#\\U#\\s#]M#]b#^<#_I#_[#_a#_^#_d#_g#_j#_v#_y#`,#`5#`D#a'#a-#a3#a" +
+    "<#aW#a~#b.#b.#b|#d3#dB#d`#dc#e\"#e%#eU#e[#fz#g6#gB#XB#BL$b(#Q\\#R~#R]#R$#RN#Ri#S[#Sm#Tz#Tk#Tw#U*#UW#Uc" +
+    "#U~#V(#V=#VI#Wb#Wh#W}#X-#XN#X`#XT#Xl#Xc#X~#Y1#Ya#Yj#Yp#Z)#ZD#Z_#Zb#Zn#[c#[l#\\7#\\m#\\g#\\s#])#]M#_=#]e#" +
+    "]t#]}#^H#^W#^]#^r#^u#^~#_\"#_(#_7#_4#_O#`8#`D#`S#`w#a'#a9#aW#bR#bp#cb#d6#d<#dB#dK#dZ#dN#d`#d]#dW#dc#d" +
+    "l#e%#eF#e^#f #f5#fe#fz#g-#g0#g6#g9#gB#gf#hL#AW$AS$A{$P.#PL#PO#C%$CI$DJ$hC#hI#?Q$@:$@.$@2$)W&)]&?!$?%" +
+    "$?)$?-$?5$?9$?=$?E$?I$?M$?U$?Y$?]$?e$?i$?m$?q$?u$?y$@\"$@&$@*$)W$@6$?A$?1$?a$?}$$B($J($R($Z($b($j($r(" +
+    "%#($z(%+(%3(%;(%C(%K(  (  , ,, 8, D, P, \\( t( \\, t, h,!!,Qh#Qb#Qk#@^$R!#R-#R0#R6#R<#R?#RH#RB#ON#@n$R" +
+    "Q#RT#RW#Rf#@b$OQ#RZ#Rl#@j$Ru#Rx#Qz#R{#R~#Dj$S1#S4#OW#SC#SF#SI#SL#OZ#S[#S^#Sg#Sm#Sp#Ss#Sv#S|#T #T##T&" +
+    "#T,#T/#T/#T/#@z$]2#T5#T8#@~$T>#TA#TD#TY#TM#TS#TV#T\\#Tb#Te#Th#Tn#Tq#Tq#Tw#T}#U!#U'#U<#U-#U?#U0#U6#S7#" +
+    "Ul#UE#UH#UK#UB#UQ#UN#U`#A#$Uo#Ur#Uu#Ux#U{#V+#A'$A+$V4#V7#V:#V1#V@#O]#O`#VF#VL#VL#A/$VR#VU#VX#V^#A3$V" +
+    "a#Vd#Ww#Vg#Oc#Vm#Vy#W #V|#A;$W&#A?$W/#W,#W2#W;#W>#Of#WA#WD#WG#WJ#Oi#AC$Ol#WS#WV#WY#W_#E3$Wn#AK$AK$b\"" +
+    "#Wt#Wt#Oo#Ag$CQ$Wz#X!#Or#X'#X0#X3#X9#XE#Ox#Ou#XH#AO$XK#XZ#X]#X`#X]#Xi#Xl#Xx#Xr#Xu#X{#X~#Y\"#Y(#Y+#Y4#" +
+    "Y7#YC#YO#A[$YL#YF#YR#YX#Yg#A_$Ym#Yd#Y^#O{#Ys#Yy#Z #Yv#O~#Z&#Z,#Ac$Z;#ZY#ZA#P(#ZJ#P%#P\"#Ro#Rr#Z\\#ZM#a" +
+    "l#Ps#Z_#Zb#Ze#Zq#Zk#Aw$P+#[!#Zw#[*#[0#B $[3#['#[9#P.#[<#[?#[B#[K#B$$[Q#P1#[W#B($[Z#P4#[]#[f#[l#[o#B," +
+    "$A7$B0$[r#B4$[{#\\\"#[u#\\(#\\4#\\@#\\7#\\:#\\C#\\F#B8$\\1#\\X#\\[#P7#\\g#\\d#B<$\\R#\\y#B@$BD$\\|#],#])#]&#P:#]/#]8#" +
+    "]5#]>#@f$]G#BH$]P#BP$]_#]e#]h#BT$]n#]q#BX$B\\$^$#^*#P=#^-#P@#P@#^?#^B#^H#^K#^T#PC#^Z#B`$^`#Bd$^i#AG$^" +
+    "o#Bh$Bl$Bp$PF#PI#_(#Bx$Bt$B|$C!$_.#_1#_1#_7#PO#_:#PR#PU#C)$_@#_F#_O#PX#C-$_g#C1$C5$_|#`&#P[#`,#`/#`2" +
+    "#C9$C=$C=$`>#P^#CA$`G#`J#Pa#CE$`\\#Pd#`h#`b#`k#CM$`z#Pg#a$#a*#a6#Pj#CU$CY$Pm#C]$aB#Ca$aH#aQ#aW#Ce$Ci$" +
+    "a]#Cm$ac#Ak$Pp#ao#ar#Pv#au#VC#Cq$Cu$Ao$As$b\"#b%#eO#Py#b4#b1#b7#SX#b:#b=#b@#bF#Cy$bC#bI#bX#b[#bL#b^#b" +
+    "m#b|#bU#bd#bg#bj#C}$D&$D\"$P|#c##c&#c,#D6$c/#D*$Q #Q##D.$D2$Q&#cD#cG#cJ#cM#cS#cP#cY#cV#cb#c\\#c_#ce#Q)" +
+    "#ck#cn#Q,#cw#cz#D:$d$#d'#Q/#d0#OT#D>$DB$Q2#Q5#dE#dW#dl#dr#DF$du#dx#e(#e+#DN$@r$e1#e.#e7#@v$e=#eF#DR$" +
+    "DV$eg#ep#ev#DZ$ey#f2#f;#f>#f8#fG#fJ#D^$fM#Q8#fS#Db$Q;#ft#W5#g$#Df$Dn$Q>#QA#g3#Dr$QD#Dv$g9#g9#g?#Dz$g" +
+    "H#QG#gT#gW#gZ#g`#QJ#D~$gf#gl#gr#QM#QP#gu#E#$QS#E'$E+$E/$h+#QV#h1#h4#h7#h:#h=#h@#E7$"
+
+const CANON_TEXT: str = "\u{1d158}\u{1d165}\u{1d16e}\u{1d158}\u{1d165}\u{1d16f}\u{1d158}\u{1d165}\u{1d170}\u{1d158}\u{1d165}\u{1d171}\u{1d158}\u{1d165}\u{1d172}\u{1d1b9}\u{1d165}\u{1d16e}\u{1d1b9}\u{1d165}\u{1d16f}\u{1d1ba}\u{1d165}\u{1d16e}\u{1d1ba}\u{1d165}\u{1d16f}\u{cc6}\u{cc2}\u{cd5}\u{dd9}\u{dcf}\u{dca}\u{391}\u{313}\u{300}\u{345}\u{391}\u{313}\u{301}\u{345}\u{391}\u{313}\u{342}\u{345}\u{391}\u{314}\u{300}\u{345}\u{391}\u{314}\u{301}\u{345}\u{391}\u{314}\u{342}\u{345}\u{397}\u{313}\u{300}" +
+    "\u{345}\u{397}\u{313}\u{301}\u{345}\u{397}\u{313}\u{342}\u{345}\u{397}\u{314}\u{300}\u{345}\u{397}\u{314}\u{301}\u{345}\u{397}\u{314}\u{342}\u{345}\u{3a9}\u{313}\u{300}\u{345}\u{3a9}\u{313}\u{301}\u{345}\u{3a9}\u{313}\u{342}\u{345}\u{3a9}\u{314}\u{300}\u{345}\u{3a9}\u{314}\u{301}\u{345}\u{3a9}\u{314}\u{342}\u{345}\u{3b1}\u{313}\u{300}\u{345}\u{3b1}\u{313}\u{301}\u{345}\u{3b1}\u{313}\u{342}\u{345}\u{3b1}\u{314}\u{300}" +
+    "\u{345}\u{3b1}\u{314}\u{301}\u{345}\u{3b1}\u{314}\u{342}\u{345}\u{3b7}\u{313}\u{300}\u{345}\u{3b7}\u{313}\u{301}\u{345}\u{3b7}\u{313}\u{342}\u{345}\u{3b7}\u{314}\u{300}\u{345}\u{3b7}\u{314}\u{301}\u{345}\u{3b7}\u{314}\u{342}\u{345}\u{3c9}\u{313}\u{300}\u{345}\u{3c9}\u{313}\u{301}\u{345}\u{3c9}\u{313}\u{342}\u{345}\u{3c9}\u{314}\u{300}\u{345}\u{3c9}\u{314}\u{301}\u{345}\u{3c9}\u{314}\u{342}\u{345}\u{11099}\u{110ba}\u{1109b}" +
+    "\u{110ba}\u{110a5}\u{110ba}\u{11131}\u{11127}\u{11132}\u{11127}\u{11347}\u{1133e}\u{11347}\u{11357}\u{114b9}\u{114b0}\u{114b9}\u{114ba}\u{114b9}\u{114bd}\u{115b8}\u{115af}\u{115b9}\u{115af}\u{11935}\u{11930}\u{1d157}\u{1d165}\u{391}\u{313}\u{345}\u{391}\u{314}\u{345}\u{395}\u{313}\u{300}\u{395}\u{313}\u{301}\u{395}\u{314}\u{300}\u{395}\u{314}\u{301}\u{397}\u{313}\u{345}\u{397}\u{314}\u{345}\u{399}\u{313}\u{300}\u{399}\u{313}\u{301}\u{399}\u{313}\u{342}\u{399}\u{314}" +
+    "\u{300}\u{399}\u{314}\u{301}\u{399}\u{314}\u{342}\u{39f}\u{313}\u{300}\u{39f}\u{313}\u{301}\u{39f}\u{314}\u{300}\u{39f}\u{314}\u{301}\u{3a5}\u{314}\u{300}\u{3a5}\u{314}\u{301}\u{3a5}\u{314}\u{342}\u{3a9}\u{313}\u{345}\u{3a9}\u{314}\u{345}\u{3b1}\u{300}\u{345}\u{3b1}\u{301}\u{345}\u{3b1}\u{313}\u{345}\u{3b1}\u{314}\u{345}\u{3b1}\u{342}\u{345}\u{3b5}\u{313}\u{300}\u{3b5}\u{313}\u{301}\u{3b5}\u{314}\u{300}\u{3b5}\u{314}" +
+    "\u{301}\u{3b7}\u{300}\u{345}\u{3b7}\u{301}\u{345}\u{3b7}\u{313}\u{345}\u{3b7}\u{314}\u{345}\u{3b7}\u{342}\u{345}\u{3b9}\u{308}\u{300}\u{3b9}\u{308}\u{301}\u{3b9}\u{308}\u{342}\u{3b9}\u{313}\u{300}\u{3b9}\u{313}\u{301}\u{3b9}\u{313}\u{342}\u{3b9}\u{314}\u{300}\u{3b9}\u{314}\u{301}\u{3b9}\u{314}\u{342}\u{3bf}\u{313}\u{300}\u{3bf}\u{313}\u{301}\u{3bf}\u{314}\u{300}\u{3bf}\u{314}\u{301}\u{3c5}\u{308}\u{300}\u{3c5}\u{308}" +
+    "\u{301}\u{3c5}\u{308}\u{342}\u{3c5}\u{313}\u{300}\u{3c5}\u{313}\u{301}\u{3c5}\u{313}\u{342}\u{3c5}\u{314}\u{300}\u{3c5}\u{314}\u{301}\u{3c5}\u{314}\u{342}\u{3c9}\u{300}\u{345}\u{3c9}\u{301}\u{345}\u{3c9}\u{313}\u{345}\u{3c9}\u{314}\u{345}\u{3c9}\u{342}\u{345}\u{5e9}\u{5bc}\u{5c1}\u{5e9}\u{5bc}\u{5c2}\u{915}\u{93c}\u{916}\u{93c}\u{917}\u{93c}\u{91c}\u{93c}\u{921}\u{93c}\u{922}\u{93c}\u{928}\u{93c}\u{92b}\u{93c}\u{92f}" +
+    "\u{93c}\u{930}\u{93c}\u{933}\u{93c}\u{9a1}\u{9bc}\u{9a2}\u{9bc}\u{9af}\u{9bc}\u{9c7}\u{9be}\u{9c7}\u{9d7}\u{a16}\u{a3c}\u{a17}\u{a3c}\u{a1c}\u{a3c}\u{a2b}\u{a3c}\u{a32}\u{a3c}\u{a38}\u{a3c}\u{b21}\u{b3c}\u{b22}\u{b3c}\u{b47}\u{b3e}\u{b47}\u{b56}\u{b47}\u{b57}\u{b92}\u{bd7}\u{bc6}\u{bbe}\u{bc6}\u{bd7}\u{bc7}\u{bbe}\u{c46}\u{c56}\u{cbf}\u{cd5}\u{cc6}\u{cd5}\u{cc6}\u{cd6}\u{d46}\u{d3e}\u{d46}\u{d57}\u{d47}\u{d3e}\u{dd9}" +
+    "\u{dca}\u{dd9}\u{ddf}\u{f40}\u{fb5}\u{f42}\u{fb7}\u{f4c}\u{fb7}\u{f51}\u{fb7}\u{f56}\u{fb7}\u{f5b}\u{fb7}\u{f71}\u{f72}\u{f71}\u{f74}\u{f71}\u{f80}\u{f90}\u{fb5}\u{f92}\u{fb7}\u{f9c}\u{fb7}\u{fa1}\u{fb7}\u{fa6}\u{fb7}\u{fab}\u{fb7}\u{fb2}\u{f80}\u{fb3}\u{f80}\u{1025}\u{102e}\u{1b05}\u{1b35}\u{1b07}\u{1b35}\u{1b09}\u{1b35}\u{1b0b}\u{1b35}\u{1b0d}\u{1b35}\u{1b11}\u{1b35}\u{1b3a}\u{1b35}\u{1b3c}\u{1b35}\u{1b3e}\u{1b35}\u{1b3f}\u{1b35}\u{1b42}" +
+    "\u{1b35}\u{3046}\u{3099}\u{304b}\u{3099}\u{304d}\u{3099}\u{304f}\u{3099}\u{3051}\u{3099}\u{3053}\u{3099}\u{3055}\u{3099}\u{3057}\u{3099}\u{3059}\u{3099}\u{305b}\u{3099}\u{305d}\u{3099}\u{305f}\u{3099}\u{3061}\u{3099}\u{3064}\u{3099}\u{3066}\u{3099}\u{3068}\u{3099}\u{306f}\u{3099}\u{306f}\u{309a}\u{3072}\u{3099}\u{3072}\u{309a}\u{3075}\u{3099}\u{3075}\u{309a}\u{3078}\u{3099}\u{3078}\u{309a}\u{307b}\u{3099}\u{307b}\u{309a}\u{309d}\u{3099}\u{30a6}\u{3099}\u{30ab}\u{3099}\u{30ad}" +
+    "\u{3099}\u{30af}\u{3099}\u{30b1}\u{3099}\u{30b3}\u{3099}\u{30b5}\u{3099}\u{30b7}\u{3099}\u{30b9}\u{3099}\u{30bb}\u{3099}\u{30bd}\u{3099}\u{30bf}\u{3099}\u{30c1}\u{3099}\u{30c4}\u{3099}\u{30c6}\u{3099}\u{30c8}\u{3099}\u{30cf}\u{3099}\u{30cf}\u{309a}\u{30d2}\u{3099}\u{30d2}\u{309a}\u{30d5}\u{3099}\u{30d5}\u{309a}\u{30d8}\u{3099}\u{30d8}\u{309a}\u{30db}\u{3099}\u{30db}\u{309a}\u{30ef}\u{3099}\u{30f0}\u{3099}\u{30f1}\u{3099}\u{30f2}\u{3099}\u{30fd}\u{3099}A\u{302}\u{300}" +
+    "A\u{302}\u{301}A\u{302}\u{303}A\u{302}\u{309}A\u{306}\u{300}A\u{306}\u{301}A\u{306}\u{303}A\u{306}\u{309}A\u{307}\u{304}A\u{308}\u{304}A\u{30a}\u{301}A\u{323}\u{302}A\u{323}\u{306}C\u{327}\u{301}E\u{302}\u{300}E\u{302}\u{301}E\u{302}\u{303}E\u{302}\u{309}E\u{304}\u{300}E\u{304}\u{301}E\u{323}\u{302}" +
+    "E\u{327}\u{306}I\u{308}\u{301}L\u{323}\u{304}O\u{302}\u{300}O\u{302}\u{301}O\u{302}\u{303}O\u{302}\u{309}O\u{303}\u{301}O\u{303}\u{304}O\u{303}\u{308}O\u{304}\u{300}O\u{304}\u{301}O\u{307}\u{304}O\u{308}\u{304}O\u{31b}\u{300}O\u{31b}\u{301}O\u{31b}\u{303}O\u{31b}\u{309}O\u{31b}\u{323}O\u{323}\u{302}" +
+    "O\u{328}\u{304}R\u{323}\u{304}S\u{301}\u{307}S\u{30c}\u{307}S\u{323}\u{307}U\u{303}\u{301}U\u{304}\u{308}U\u{308}\u{300}U\u{308}\u{301}U\u{308}\u{304}U\u{308}\u{30c}U\u{31b}\u{300}U\u{31b}\u{301}U\u{31b}\u{303}U\u{31b}\u{309}U\u{31b}\u{323}a\u{302}\u{300}a\u{302}\u{301}a\u{302}\u{303}a\u{302}\u{309}" +
+    "a\u{306}\u{300}a\u{306}\u{301}a\u{306}\u{303}a\u{306}\u{309}a\u{307}\u{304}a\u{308}\u{304}a\u{30a}\u{301}a\u{323}\u{302}a\u{323}\u{306}c\u{327}\u{301}e\u{302}\u{300}e\u{302}\u{301}e\u{302}\u{303}e\u{302}\u{309}e\u{304}\u{300}e\u{304}\u{301}e\u{323}\u{302}e\u{327}\u{306}i\u{308}\u{301}l\u{323}\u{304}" +
+    "o\u{302}\u{300}o\u{302}\u{301}o\u{302}\u{303}o\u{302}\u{309}o\u{303}\u{301}o\u{303}\u{304}o\u{303}\u{308}o\u{304}\u{300}o\u{304}\u{301}o\u{307}\u{304}o\u{308}\u{304}o\u{31b}\u{300}o\u{31b}\u{301}o\u{31b}\u{303}o\u{31b}\u{309}o\u{31b}\u{323}o\u{323}\u{302}o\u{328}\u{304}r\u{323}\u{304}s\u{301}\u{307}" +
+    "s\u{30c}\u{307}s\u{323}\u{307}u\u{303}\u{301}u\u{304}\u{308}u\u{308}\u{300}u\u{308}\u{301}u\u{308}\u{304}u\u{308}\u{30c}u\u{31b}\u{300}u\u{31b}\u{301}u\u{31b}\u{303}u\u{31b}\u{309}u\u{31b}\u{323}\u{1fbf}\u{300}\u{1fbf}\u{301}\u{1fbf}\u{342}\u{1ffe}\u{300}\u{1ffe}\u{301}\u{1ffe}\u{342}\u{2190}\u{338}\u{2192}\u{338}\u{2194}\u{338}\u{21d0}\u{338}\u{21d2}" +
+    "\u{338}\u{21d4}\u{338}\u{2203}\u{338}\u{2208}\u{338}\u{220b}\u{338}\u{2223}\u{338}\u{2225}\u{338}\u{223c}\u{338}\u{2243}\u{338}\u{2245}\u{338}\u{2248}\u{338}\u{224d}\u{338}\u{2261}\u{338}\u{2264}\u{338}\u{2265}\u{338}\u{2272}\u{338}\u{2273}\u{338}\u{2276}\u{338}\u{2277}\u{338}\u{227a}\u{338}\u{227b}\u{338}\u{227c}\u{338}\u{227d}\u{338}\u{2282}\u{338}\u{2283}\u{338}\u{2286}\u{338}\u{2287}\u{338}\u{2291}\u{338}\u{2292}\u{338}\u{22a2}\u{338}\u{22a8}" +
+    "\u{338}\u{22a9}\u{338}\u{22ab}\u{338}\u{22b2}\u{338}\u{22b3}\u{338}\u{22b4}\u{338}\u{22b5}\u{338}\u{2add}\u{338}\u{a8}\u{300}\u{a8}\u{301}\u{a8}\u{342}\u{c6}\u{301}\u{c6}\u{304}\u{d8}\u{301}\u{e6}\u{301}\u{e6}\u{304}\u{f8}\u{301}\u{17f}\u{307}\u{1b7}\u{30c}\u{292}\u{30c}\u{391}\u{300}\u{391}\u{301}\u{391}\u{304}\u{391}\u{306}\u{391}\u{345}\u{395}\u{300}\u{395}\u{301}\u{397}\u{300}\u{397}\u{301}\u{397}\u{345}\u{399}" +
+    "\u{300}\u{399}\u{301}\u{399}\u{304}\u{399}\u{306}\u{399}\u{308}\u{39f}\u{300}\u{39f}\u{301}\u{3a1}\u{314}\u{3a5}\u{300}\u{3a5}\u{301}\u{3a5}\u{304}\u{3a5}\u{306}\u{3a5}\u{308}\u{3a9}\u{300}\u{3a9}\u{301}\u{3a9}\u{345}\u{3b1}\u{304}\u{3b1}\u{306}\u{3b1}\u{345}\u{3b5}\u{300}\u{3b5}\u{301}\u{3b7}\u{345}\u{3b9}\u{300}\u{3b9}\u{301}\u{3b9}\u{304}\u{3b9}\u{306}\u{3b9}\u{342}\u{3bf}\u{300}\u{3bf}\u{301}\u{3c1}\u{313}\u{3c1}" +
+    "\u{314}\u{3c5}\u{300}\u{3c5}\u{301}\u{3c5}\u{304}\u{3c5}\u{306}\u{3c5}\u{342}\u{3c9}\u{345}\u{3d2}\u{301}\u{3d2}\u{308}\u{406}\u{308}\u{410}\u{306}\u{410}\u{308}\u{413}\u{301}\u{415}\u{300}\u{415}\u{306}\u{415}\u{308}\u{416}\u{306}\u{416}\u{308}\u{417}\u{308}\u{418}\u{300}\u{418}\u{304}\u{418}\u{306}\u{418}\u{308}\u{41a}\u{301}\u{41e}\u{308}\u{423}\u{304}\u{423}\u{306}\u{423}\u{308}\u{423}\u{30b}\u{427}\u{308}\u{42b}" +
+    "\u{308}\u{42d}\u{308}\u{430}\u{306}\u{430}\u{308}\u{433}\u{301}\u{435}\u{300}\u{435}\u{306}\u{435}\u{308}\u{436}\u{306}\u{436}\u{308}\u{437}\u{308}\u{438}\u{300}\u{438}\u{304}\u{438}\u{306}\u{438}\u{308}\u{43a}\u{301}\u{43e}\u{308}\u{443}\u{304}\u{443}\u{306}\u{443}\u{308}\u{443}\u{30b}\u{447}\u{308}\u{44b}\u{308}\u{44d}\u{308}\u{456}\u{308}\u{474}\u{30f}\u{475}\u{30f}\u{4d8}\u{308}\u{4d9}\u{308}\u{4e8}\u{308}\u{4e9}" +
+    "\u{308}\u{5d0}\u{5b7}\u{5d0}\u{5b8}\u{5d0}\u{5bc}\u{5d1}\u{5bc}\u{5d1}\u{5bf}\u{5d2}\u{5bc}\u{5d3}\u{5bc}\u{5d4}\u{5bc}\u{5d5}\u{5b9}\u{5d5}\u{5bc}\u{5d6}\u{5bc}\u{5d8}\u{5bc}\u{5d9}\u{5b4}\u{5d9}\u{5bc}\u{5da}\u{5bc}\u{5db}\u{5bc}\u{5db}\u{5bf}\u{5dc}\u{5bc}\u{5de}\u{5bc}\u{5e0}\u{5bc}\u{5e1}\u{5bc}\u{5e3}\u{5bc}\u{5e4}\u{5bc}\u{5e4}\u{5bf}\u{5e6}\u{5bc}\u{5e7}\u{5bc}\u{5e8}\u{5bc}\u{5e9}\u{5c1}\u{5e9}\u{5c2}\u{5ea}" +
+    "\u{5bc}\u{5f2}\u{5b7}\u{627}\u{653}\u{627}\u{654}\u{627}\u{655}\u{648}\u{654}\u{64a}\u{654}\u{6c1}\u{654}\u{6d2}\u{654}\u{6d5}\u{654}\u{20122}\u{2051c}\u{20525}\u{2054b}\u{2063a}\u{20804}\u{208de}\u{20a2c}\u{20b63}\u{214e4}\u{216a8}\u{216ea}\u{219c8}\u{21b18}\u{21d0b}\u{21de4}\u{21de6}\u{22183}\u{2219f}\u{22331}\u{226d4}\u{22844}\u{2284a}\u{22b0c}\u{22bf1}\u{2300a}\u{232b8}\u{2335f}\u{23393}\u{2339c}\u{233c3}\u{233d5}\u{2346d}\u{236a3}\u{238a7}\u{23a8d}\u{23afa}\u{23cbc}\u{23d1e}\u{23ed1}\u{23f5e}" +
+    "\u{23f8e}\u{24263}\u{242ee}\u{243ab}\u{24608}\u{24735}\u{24814}\u{24c36}\u{24c92}\u{24fa1}\u{24fb8}\u{25044}\u{250f2}\u{250f3}\u{25119}\u{25133}\u{25249}\u{2541d}\u{25626}\u{2569a}\u{256c5}\u{2597c}\u{25aa7}\u{25bab}\u{25c80}\u{25cd0}\u{25f86}\u{261da}\u{26228}\u{26247}\u{262d9}\u{2633e}\u{264da}\u{26523}\u{265a8}\u{267a7}\u{267b5}\u{26b3c}\u{26c36}\u{26cd5}\u{26d6b}\u{26f2c}\u{26fb1}\u{270d2}\u{273ca}\u{27667}\u{278ae}\u{27966}\u{27ca8}\u{27ed3}\u{27f2f}\u{285d2}\u{285ed}\u{2872e}\u{28bfa}\u{28d77}\u{29145}\u{291df}\u{2921a}\u{2940a}" +
+    "\u{29496}\u{295b6}\u{29b30}\u{2a0ce}\u{2a105}\u{2a20e}\u{2a291}\u{2a392}\u{2a600}<\u{338}=\u{338}>\u{338}A\u{300}A\u{301}A\u{303}A\u{304}A\u{309}A\u{30c}A\u{30f}A\u{311}A\u{325}A\u{328}B\u{307}B\u{323}B\u{331}C\u{301}C\u{302}C\u{307}C\u{30c}D\u{307}D\u{30c}D\u{323}D\u{327}D\u{32d}D" +
+    "\u{331}E\u{300}E\u{301}E\u{303}E\u{306}E\u{307}E\u{308}E\u{309}E\u{30c}E\u{30f}E\u{311}E\u{328}E\u{32d}E\u{330}F\u{307}G\u{301}G\u{302}G\u{304}G\u{306}G\u{307}G\u{30c}G\u{327}H\u{302}H\u{307}H\u{308}H\u{30c}H\u{323}H\u{327}H\u{32e}I\u{300}I" +
+    "\u{301}I\u{302}I\u{303}I\u{304}I\u{306}I\u{307}I\u{309}I\u{30c}I\u{30f}I\u{311}I\u{323}I\u{328}I\u{330}J\u{302}K\u{301}K\u{30c}K\u{323}K\u{327}K\u{331}L\u{301}L\u{30c}L\u{327}L\u{32d}L\u{331}M\u{301}M\u{307}M\u{323}N\u{300}N\u{301}N\u{303}N" +
+    "\u{307}N\u{30c}N\u{323}N\u{327}N\u{32d}N\u{331}O\u{300}O\u{301}O\u{306}O\u{309}O\u{30b}O\u{30c}O\u{30f}O\u{311}P\u{301}P\u{307}R\u{301}R\u{307}R\u{30c}R\u{30f}R\u{311}R\u{327}R\u{331}S\u{302}S\u{307}S\u{326}S\u{327}T\u{307}T\u{30c}T\u{323}T" +
+    "\u{326}T\u{327}T\u{32d}T\u{331}U\u{300}U\u{301}U\u{302}U\u{306}U\u{309}U\u{30a}U\u{30b}U\u{30c}U\u{30f}U\u{311}U\u{323}U\u{324}U\u{328}U\u{32d}U\u{330}V\u{303}V\u{323}W\u{300}W\u{301}W\u{302}W\u{307}W\u{308}W\u{323}X\u{307}X\u{308}Y\u{300}Y" +
+    "\u{301}Y\u{302}Y\u{303}Y\u{304}Y\u{307}Y\u{308}Y\u{309}Y\u{323}Z\u{301}Z\u{302}Z\u{307}Z\u{30c}Z\u{323}Z\u{331}a\u{300}a\u{301}a\u{303}a\u{304}a\u{309}a\u{30c}a\u{30f}a\u{311}a\u{325}a\u{328}b\u{307}b\u{323}b\u{331}c\u{301}c\u{302}c\u{307}c" +
+    "\u{30c}d\u{307}d\u{30c}d\u{323}d\u{327}d\u{32d}d\u{331}e\u{300}e\u{301}e\u{303}e\u{306}e\u{307}e\u{308}e\u{309}e\u{30c}e\u{30f}e\u{311}e\u{328}e\u{32d}e\u{330}f\u{307}g\u{301}g\u{302}g\u{304}g\u{306}g\u{307}g\u{30c}g\u{327}h\u{302}h\u{307}h" +
+    "\u{308}h\u{30c}h\u{323}h\u{327}h\u{32e}h\u{331}i\u{300}i\u{301}i\u{302}i\u{303}i\u{304}i\u{306}i\u{309}i\u{30c}i\u{30f}i\u{311}i\u{323}i\u{328}i\u{330}j\u{302}j\u{30c}k\u{301}k\u{30c}k\u{323}k\u{327}k\u{331}l\u{301}l\u{30c}l\u{327}l\u{32d}l" +
+    "\u{331}m\u{301}m\u{307}m\u{323}n\u{300}n\u{301}n\u{303}n\u{307}n\u{30c}n\u{323}n\u{327}n\u{32d}n\u{331}o\u{300}o\u{301}o\u{306}o\u{309}o\u{30b}o\u{30c}o\u{30f}o\u{311}p\u{301}p\u{307}r\u{301}r\u{307}r\u{30c}r\u{30f}r\u{311}r\u{327}r\u{331}s" +
+    "\u{302}s\u{307}s\u{326}s\u{327}t\u{307}t\u{308}t\u{30c}t\u{323}t\u{326}t\u{327}t\u{32d}t\u{331}u\u{300}u\u{301}u\u{302}u\u{306}u\u{309}u\u{30a}u\u{30b}u\u{30c}u\u{30f}u\u{311}u\u{323}u\u{324}u\u{328}u\u{32d}u\u{330}v\u{303}v\u{323}w\u{300}w" +
+    "\u{301}w\u{302}w\u{307}w\u{308}w\u{30a}w\u{323}x\u{307}x\u{308}y\u{300}y\u{301}y\u{302}y\u{303}y\u{304}y\u{307}y\u{308}y\u{309}y\u{30a}y\u{323}z\u{301}z\u{302}z\u{307}z\u{30c}z\u{323}z\u{331}\u{2002}\u{2003}\u{3008}\u{3009}\u{349e}\u{34b9}\u{34bb}\u{34df}\u{3515}\u{36ee}\u{36fc}\u{3781}\u{382f}" +
+    "\u{3862}\u{387c}\u{38c7}\u{38e3}\u{391c}\u{393a}\u{3a2e}\u{3a6c}\u{3ae4}\u{3b08}\u{3b19}\u{3b49}\u{3b9d}\u{3c18}\u{3c4e}\u{3d33}\u{3d96}\u{3eac}\u{3eb8}\u{3f1b}\u{3ffc}\u{4008}\u{4018}\u{4039}\u{4046}\u{4096}\u{40e3}\u{412f}\u{4202}\u{4227}\u{42a0}\u{4301}\u{4334}\u{4359}\u{43d5}\u{43d9}\u{440b}\u{446b}\u{452b}\u{455d}\u{4561}\u{456b}\u{45d7}\u{45f9}\u{4635}\u{46be}\u{46c7}\u{4995}\u{49e6}\u{4a6e}\u{4a76}\u{4ab2}\u{4b33}\u{4bce}\u{4cce}\u{4ced}\u{4cf8}\u{4d56}\u{4e0d}\u{4e26}" +
+    "\u{4e32}\u{4e38}\u{4e39}\u{4e3d}\u{4e41}\u{4e82}\u{4e86}\u{4eae}\u{4ec0}\u{4ecc}\u{4ee4}\u{4f60}\u{4f80}\u{4f86}\u{4f8b}\u{4fae}\u{4fbb}\u{4fbf}\u{5002}\u{502b}\u{507a}\u{5099}\u{50cf}\u{50da}\u{50e7}\u{5140}\u{5145}\u{514d}\u{5154}\u{5164}\u{5167}\u{5168}\u{5169}\u{516d}\u{5177}\u{5180}\u{518d}\u{5192}\u{5195}\u{5197}\u{51a4}\u{51ac}\u{51b5}\u{51b7}\u{51c9}\u{51cc}\u{51dc}\u{51de}\u{51f5}\u{5203}\u{5207}\u{5217}\u{5229}\u{523a}\u{523b}\u{5246}\u{5272}\u{5277}\u{5289}\u{529b}" +
+    "\u{52a3}\u{52b3}\u{52c7}\u{52c9}\u{52d2}\u{52de}\u{52e4}\u{52f5}\u{52fa}\u{5305}\u{5306}\u{5317}\u{533f}\u{5349}\u{5351}\u{535a}\u{5373}\u{5375}\u{537d}\u{537f}\u{53c3}\u{53ca}\u{53df}\u{53e5}\u{53eb}\u{53f1}\u{5406}\u{540f}\u{541d}\u{5438}\u{5442}\u{5448}\u{5468}\u{549e}\u{54a2}\u{54bd}\u{54f6}\u{5510}\u{5553}\u{5555}\u{5563}\u{5584}\u{5587}\u{5599}\u{559d}\u{55ab}\u{55b3}\u{55c0}\u{55c2}\u{55e2}\u{5606}\u{5651}\u{5668}\u{5674}\u{56f9}\u{5716}\u{5717}\u{578b}\u{57ce}\u{57f4}" +
+    "\u{580d}\u{5831}\u{5832}\u{5840}\u{585a}\u{585e}\u{58a8}\u{58ac}\u{58b3}\u{58d8}\u{58df}\u{58ee}\u{58f2}\u{58f7}\u{5906}\u{591a}\u{5922}\u{5944}\u{5948}\u{5951}\u{5954}\u{5962}\u{5973}\u{59d8}\u{59ec}\u{5a1b}\u{5a27}\u{5a62}\u{5a66}\u{5ab5}\u{5b08}\u{5b28}\u{5b3e}\u{5b85}\u{5bc3}\u{5bd8}\u{5be7}\u{5bee}\u{5bf3}\u{5bff}\u{5c06}\u{5c22}\u{5c3f}\u{5c60}\u{5c62}\u{5c64}\u{5c65}\u{5c6e}\u{5c8d}\u{5cc0}\u{5d19}\u{5d43}\u{5d50}\u{5d6b}\u{5d6e}\u{5d7c}\u{5db2}\u{5dba}\u{5de1}\u{5de2}" +
+    "\u{5dfd}\u{5e28}\u{5e3d}\u{5e69}\u{5e74}\u{5ea6}\u{5eb0}\u{5eb3}\u{5eb6}\u{5ec9}\u{5eca}\u{5ed2}\u{5ed3}\u{5ed9}\u{5eec}\u{5efe}\u{5f04}\u{5f22}\u{5f53}\u{5f62}\u{5f69}\u{5f6b}\u{5f8b}\u{5f9a}\u{5fa9}\u{5fad}\u{5fcd}\u{5fd7}\u{5ff5}\u{5ff9}\u{6012}\u{601c}\u{6075}\u{6081}\u{6094}\u{60c7}\u{60d8}\u{60e1}\u{6108}\u{6144}\u{6148}\u{614c}\u{614e}\u{6160}\u{6168}\u{617a}\u{618e}\u{6190}\u{61a4}\u{61af}\u{61b2}\u{61de}\u{61f2}\u{61f6}\u{6200}\u{6210}\u{621b}\u{622e}\u{6234}\u{625d}" +
+    "\u{62b1}\u{62c9}\u{62cf}\u{62d3}\u{62d4}\u{62fc}\u{62fe}\u{633d}\u{6350}\u{6368}\u{637b}\u{6383}\u{63a0}\u{63a9}\u{63c4}\u{63c5}\u{63e4}\u{641c}\u{6422}\u{6452}\u{6469}\u{6477}\u{647e}\u{649a}\u{649d}\u{64c4}\u{654f}\u{6556}\u{656c}\u{6578}\u{6599}\u{65c5}\u{65e2}\u{65e3}\u{6613}\u{6649}\u{6674}\u{6688}\u{6691}\u{669c}\u{66b4}\u{66c6}\u{66f4}\u{66f8}\u{6700}\u{6717}\u{671b}\u{6721}\u{674e}\u{6753}\u{6756}\u{675e}\u{677b}\u{6785}\u{6797}\u{67f3}\u{67fa}\u{6817}\u{681f}\u{6852}" +
+    "\u{6881}\u{6885}\u{688e}\u{68a8}\u{6914}\u{6942}\u{69a3}\u{69ea}\u{6a02}\u{6a13}\u{6aa8}\u{6ad3}\u{6adb}\u{6b04}\u{6b21}\u{6b54}\u{6b72}\u{6b77}\u{6b79}\u{6b9f}\u{6bae}\u{6bba}\u{6bbb}\u{6c4e}\u{6c67}\u{6c88}\u{6cbf}\u{6ccc}\u{6ccd}\u{6ce5}\u{6d16}\u{6d1b}\u{6d1e}\u{6d34}\u{6d3e}\u{6d41}\u{6d69}\u{6d6a}\u{6d77}\u{6d78}\u{6d85}\u{6dcb}\u{6dda}\u{6dea}\u{6df9}\u{6e1a}\u{6e2f}\u{6e6e}\u{6e9c}\u{6eba}\u{6ec7}\u{6ecb}\u{6ed1}\u{6edb}\u{6f0f}\u{6f22}\u{6f23}\u{6f6e}\u{6fc6}\u{6feb}" +
+    "\u{6ffe}\u{701b}\u{701e}\u{7039}\u{704a}\u{7070}\u{7077}\u{707d}\u{7099}\u{70ad}\u{70c8}\u{70d9}\u{7145}\u{7149}\u{716e}\u{719c}\u{71ce}\u{71d0}\u{7210}\u{721b}\u{7228}\u{722b}\u{7235}\u{7250}\u{7262}\u{7280}\u{7295}\u{72af}\u{72c0}\u{72fc}\u{732a}\u{7375}\u{737a}\u{7387}\u{738b}\u{73a5}\u{73b2}\u{73de}\u{7406}\u{7409}\u{7422}\u{7447}\u{745c}\u{7469}\u{7471}\u{7485}\u{7489}\u{7498}\u{74ca}\u{7506}\u{7524}\u{753b}\u{753e}\u{7559}\u{7565}\u{7570}\u{75e2}\u{7610}\u{761d}\u{761f}" +
+    "\u{7642}\u{7669}\u{76ca}\u{76db}\u{76e7}\u{76f4}\u{7701}\u{771e}\u{771f}\u{7740}\u{774a}\u{778b}\u{77a7}\u{784e}\u{786b}\u{788c}\u{7891}\u{78ca}\u{78cc}\u{78fb}\u{792a}\u{793c}\u{793e}\u{7948}\u{7949}\u{7950}\u{7956}\u{795d}\u{795e}\u{7965}\u{797f}\u{798d}\u{798e}\u{798f}\u{79ae}\u{79ca}\u{79eb}\u{7a1c}\u{7a40}\u{7a4a}\u{7a4f}\u{7a81}\u{7ab1}\u{7acb}\u{7aee}\u{7b20}\u{7bc0}\u{7bc6}\u{7bc9}\u{7c3e}\u{7c60}\u{7c7b}\u{7c92}\u{7cbe}\u{7cd2}\u{7cd6}\u{7ce3}\u{7ce7}\u{7ce8}\u{7d00}" +
+    "\u{7d10}\u{7d22}\u{7d2f}\u{7d5b}\u{7d63}\u{7da0}\u{7dbe}\u{7dc7}\u{7df4}\u{7e02}\u{7e09}\u{7e37}\u{7e41}\u{7e45}\u{7f3e}\u{7f72}\u{7f79}\u{7f7a}\u{7f85}\u{7f95}\u{7f9a}\u{7fbd}\u{7ffa}\u{8001}\u{8005}\u{8046}\u{8060}\u{806f}\u{8070}\u{807e}\u{808b}\u{80ad}\u{80b2}\u{8103}\u{813e}\u{81d8}\u{81e8}\u{81ed}\u{8201}\u{8204}\u{8218}\u{826f}\u{8279}\u{828b}\u{8291}\u{829d}\u{82b1}\u{82b3}\u{82bd}\u{82e5}\u{82e6}\u{831d}\u{8323}\u{8336}\u{8352}\u{8353}\u{8363}\u{83ad}\u{83bd}\u{83c9}" +
+    "\u{83ca}\u{83cc}\u{83dc}\u{83e7}\u{83ef}\u{83f1}\u{843d}\u{8449}\u{8457}\u{84ee}\u{84f1}\u{84f3}\u{84fc}\u{8516}\u{8564}\u{85cd}\u{85fa}\u{8606}\u{8612}\u{862d}\u{863f}\u{8650}\u{865c}\u{8667}\u{8669}\u{8688}\u{86a9}\u{86e2}\u{870e}\u{8728}\u{876b}\u{8779}\u{8786}\u{87ba}\u{87e1}\u{8801}\u{881f}\u{884c}\u{8860}\u{8863}\u{88c2}\u{88cf}\u{88d7}\u{88de}\u{88e1}\u{88f8}\u{88fa}\u{8910}\u{8941}\u{8964}\u{8986}\u{898b}\u{8996}\u{8aa0}\u{8aaa}\u{8abf}\u{8acb}\u{8ad2}\u{8ad6}\u{8aed}" +
+    "\u{8af8}\u{8afe}\u{8b01}\u{8b39}\u{8b58}\u{8b80}\u{8b8a}\u{8c48}\u{8c55}\u{8cab}\u{8cc1}\u{8cc2}\u{8cc8}\u{8cd3}\u{8d08}\u{8d1b}\u{8d77}\u{8dbc}\u{8dcb}\u{8def}\u{8df0}\u{8eca}\u{8ed4}\u{8f26}\u{8f2a}\u{8f38}\u{8f3b}\u{8f62}\u{8f9e}\u{8fb0}\u{8fb6}\u{9023}\u{9038}\u{9072}\u{907c}\u{908f}\u{9094}\u{90ce}\u{90de}\u{90f1}\u{90fd}\u{9111}\u{911b}\u{916a}\u{9199}\u{91b4}\u{91cc}\u{91cf}\u{91d1}\u{9234}\u{9238}\u{9276}\u{927c}\u{92d7}\u{92d8}\u{9304}\u{934a}\u{93f9}\u{9415}\u{958b}" +
+    "\u{95ad}\u{95b7}\u{962e}\u{964b}\u{964d}\u{9675}\u{9678}\u{967c}\u{9686}\u{96a3}\u{96b7}\u{96b8}\u{96c3}\u{96e2}\u{96e3}\u{96f6}\u{96f7}\u{9723}\u{9732}\u{9748}\u{9756}\u{97db}\u{97e0}\u{97ff}\u{980b}\u{9818}\u{9829}\u{983b}\u{985e}\u{98e2}\u{98ef}\u{98fc}\u{9928}\u{9929}\u{99a7}\u{99c2}\u{99f1}\u{99fe}\u{9a6a}\u{9b12}\u{9b6f}\u{9c40}\u{9c57}\u{9cfd}\u{9d67}\u{9db4}\u{9dfa}\u{9e1e}\u{9e7f}\u{9e97}\u{9e9f}\u{9ebb}\u{9ece}\u{9ef9}\u{9efe}\u{9f05}\u{9f0f}\u{9f16}\u{9f3b}\u{9f43}" +
+    "\u{9f8d}\u{9f8e}\u{9f9c}\u{b4}\u{b7}\u{2b9};`"
+
+// 194 runs of characters with a compatibility decomposition (1358 bytes)
+const COMPAT_RUNS: str = " !a !   !i ! ! !k ! \" !p ! # !s $ $ !y # ( !} # + #5 \" . #B \" 0 #L ! 2 $# ! 3 $h ) 4 %6 # = '7 ) @ '" +
+    "_ & I 'g % O )C ! T )M \" U *: ' W *Z # ^ *^ \" a *c ! c .u ! d 1F $ e F9 ! i GZ ! j H$ \" k HT ! m I` " +
+    "! n Ib ! o Mi ! p nZ # q n^ + t nj 2!  n} <!2 oG !!N oj E!O rL \"!t uR !!v uT #!w ub #!z ur #!} v# \"\"" +
+    "! v3 \"\"# v6 +\"% vG !\"0 vM !\"1 vZ #\"2 ve !\"5 vi \"\"6 vl \"\"8 vr !\": vt !\"; v} #\"< w. !\"? w6 !\"@ wG \"\"A " +
+    "wK ;\"C wg -\"^ x  !\"k xx $\"l x} #\"p y\" +\"s y. \"\"~ y2 %#! y9 ##& y= !#) yA !#* yE \"#+ yH ##- yL '#0 yT" +
+    " &#7 y^ %#= yi P#B zC !#r |( \"#s |+ \"#u!#\"!L#w!2= !%D!3F #%E!8s \"%H!;I !%J!>\\ !%K!?Q !%L!?^\"8%M!BA !" +
+    "'e!Bw !'f!By #'g!C} \"'j!D\" !'l!E# !'m!EU ~'n!FW .(m!Gf ?({!H' H);!HW O)c!I($$*3$d| \".7$g3 !.9$hV #.:" +
+    "$h\\ \".=$qi $.?$qv !.C'+D '.D'+W %.K'+d *.P',4!$.Z'-Y#n/^'1Z `3M'2= V4.'3< -4d'3\\ *4q'3| 54{'44 ,51'4" +
+    "A 35='4U $5P'4] #5T'4a !5W'4c!H5X'60\" 7!'83 &9!'8; &9''8C &9-'8K #93'8Q '96'8Y '9='M' %9D'M- J9I'MX " +
+    ")9s-:- u9|-;$ g:r-;l \";Z-;p !;\\-;s \";]-;w $;_-;| ,;c-<* !;o-<, ';p-<4 a;w-<v $<Y-<| (<]-=& '<e-=. <<" +
+    "l-=K $=)-=P %=--=V !=2-=Z '=3-=b#W=:-A<#'@q-DE RCx-Z} ^DK.!3 $E*.!8 ;E..!T \"EI.!W !EK.!Z !EL.!\\ *EM." +
+    "!g $EW.!l !E[.!n !E\\.!u !E].!z !E^.!| !E_.!~ !E`.\"! #Ea.\"% \"Ed.\"( !Ef.\"+ !Eg.\"- !Eh.\"/ !Ei.\"1 !Ej.\"3" +
+    " !Ek.\"5 \"El.\"8 !En.\"; $Eo.\"@ 'Es.\"H $Ez.\"M $E~.\"R !F#.\"T *F$.\"_ 1F..\"u #F?.\"y %FB.#  1FG.); +FX.)K ?" +
+    "Fc.)k @G#.*F #GC.*l !GF.+} #GG.,. LGJ.,^ )Gv.,n \"H .Fh *H\""
+
+// 3812 compatibility decompositions (11436 bytes)
+const COMPAT: str = " &!70#.!!CG#.'!:\\!CA#G]\"CY#.W!ED!;{%;q%=:%U;\"V$\"FA#G?#GZ#.&!>X$>\\$>h$UI\"UK\"V6\"UY\"U[\"VP\">X\">\\\">h\"E/!W" +
+    "]\"E5!. !X$\"X(\"X0\"E\\!Eb!CM#CP#CS#C\\#CD#CV#WW\">o!.&!E_!XN\"Ce#CA#75%YE\"YQ\">x\">x$>|$Yk\"Y_\"YU\"Ya\"Yc\"Y%\"YK" +
+    "\"Y9\"?!$?A$Bd$B|$Bx$6#&65&6)&6/&Gu#)-))6)Gx#=]!Vr\"D.!>X!D7!W%\"D=!D@!>a!DF!DI!DL!DO!DR!DU!W1\"DX!D^!Dd!" +
+    "Dg!Dm!.!!W5\"W7\"J?#D|!.\"!E&!WG\"WI\"WK\".b!.a!.c!W!\"ED!W=\"JB#JE#>p!ES!EV!JK#Wo\">t!JN#YE\"YG\"YI\"Yk\"Ym\">u!." +
+    " !EV!>t!YE\"YG\"Ya\"Yk\"Ym\"Z0\"W9\">m!W?\"Vv\"WK\"E)!WO\"WS\"W[\"Wa\"Wc\"We\"JQ#XX\"Wk\"JT#XZ\"Ws\"Wq\"Wu\"Ww\"Wy\"W{\"X\"\"X2" +
+    "\"X4\"W)\"X:\"X<\"JH#X>\"X@\">]!XH\"XJ\"XL\"YQ\"Fe#GN#7?#7?#Cb#7:%7?%7D%7I%7N%7S%7X%70%75%CA#7N# &! &! &! &! &!" +
+    " &! &! &! &! &! &!JZ#C_#>e!Eg\"Eg# &!%Y&%Y))?&)?)TL\"CJ#U'\"U%\"TN\"%Y, &!.\\!>u!;6!;@!;J!;T!;^!;h![j!J{#F" +
+    ".!\"[!\"k!EA!.\\!.W!.'!:\\!;6!;@!;J!;T!;^!;h![j!J{#F.!\"[!\"k!.!!E&!ED!E_!WG\"E/!.a!>o!.c!EA!>p!.&!ES!Ua\"F_" +
+    "#Fb#.]!GT#Fk#Fn#W'\"GW#.b!D@!D@!D@!E/!V|\">a!>a!DL!>o!DR!U]\"DX!D[!D^!D^!D^!Ue\"FV#Uk\">Y!>Y!D.!.]!E&!D7!" +
+    "D:!DO!ED!?9\"Zh\"Zj\"Zl\">u!F5#Y_\"YG\"Xz\"Y5\"Jx#>X!.\"!E&!>u!E5!<+%<5%.W&;v%=&%<!%=+%=?%=I%<&%=N%<0%=D%=S%=" +
+    "X%.W$>a!>a\">a#U?\"=b!>`\">`#>`$UA\"Dp!F\\\"F\\#DL!.]!>X!DO!>u!>u\">u#V(\">t!>t\">t#>t$V*\"E_!GQ\"GQ#>o!>m!.\"!.c" +
+    "!:X%%e&%e))H&)H).W!.'!:\\!;6!;@!;J!;T!;^!;h!.[\":l\":{\";+\";5\";?\";I\";S\";]\";g\"<:\"Cn#Cq#Ct#Cw#Cz#C}#D!#D$#" +
+    "D'#=o$=s$=w$={$> $>$$>($>,$>0$>4$>8$En\"Eq\"Et\"Ew\"Ez\"E}\"F!\"F$\"F'\"Ej#Em#Ep#Es#Ev#Ey#E|#F #F##F&#F)#Dx#D" +
+    "{#D~#E\"#E%#E(#E+#E.#E1#E4#E7#E:#E=#E@#EC#EF#EI#EL#EO#ER#EU#EX#E[#E^#Ea#Ed#=]!D.!.]!>X!D7!D:!D=!D@!>a" +
+    "!DF!DI!DL!DO!DR!DU!DX!D[!D^!.S!Dd!Dg!=b!Dm!Dp!Ds!>Y!.!!D|!>m!.\"!E&!E)!.b!E/!>u!E5!.a!>o!.c!EA!ED!>p!" +
+    "EJ!. !.&!ES!EV!>t!E\\!E_!Eb!>]!.\\!%e,F,#F.\"F.#E5!=b!K1#OM#T+#8c#L)#L/#L2#L5#L8#)]#L;#LA#LG#LJ#91#LM#L" +
+    "S#LY#L\\#L_#Lb#Ln#Lq#Lt#Lw#Lz#9@#M'#M*#M0#M3#M6#M<#MQ#9Y#MW#M]#M`#Mc#6w#Mo#Mr#Mx#M~#N\"#N%#N(#N+#N.#N1" +
+    "#N4#N:#N=#N@#NC#NI#NL#NO#NR#NU#NX#N[#N^#Ng#Nj#Nm#Np#N|#O #O##O&#O,#O2#O5#9c#O;#9h#9r#O>#OA#OD#OG#OJ#" +
+    "OP#OS#OV#OY#9|#:\"#Oh#Ok#On#Oq#Ot#Ow#Oz#O}#P!#P$#P'#P*#P-#P0#P3#P6#PB#PE#PH#PK#PN#PQ#PT#PW#PZ#P]#P`#P" +
+    "f#Pi#Po#Pu#Px#P~#Q\"#Q(#Q+#Q.#Q1#Q4#Q7#Q:#Q=#Q@#QC#QF#:@#:E#QI#QL#QO#QR#QU#QX#Q[#Q^#Qa#Qd#Qg#Qj#Qm#Qp" +
+    "#Qs#Qy#Q|#R #R##R&#R)#R/#R2#R5#R8#R;#R>#RA#RD#RM#RP#RV#RY#:T#R\\#R_#Rb#Re#Rh#Rk#Rn#Rq#Rt#Rw#Rz#R}#S!#" +
+    "S$#S*#S-#S0#S3#S6#S9#S<#S?#SB#SE#SH#SK#SN#SQ#ST#SW#SZ#S]#S`#Sc#Sf#Si#Sl#So#Sr#Su#Sx#S{#S~#T\"#T%#T(#T" +
+    ".# &!KX#9@#M!#M$#=g$=k$6G&6S&#%#G{#Ib#,o#Ie#Ih#,w#G~#- #Ik#In#Iq#It#Iw#Iz#H1#-(#-0#H\"#H@#-8#H%#\"\\#\"b" +
+    "#H(#\"{#-`#-h#-p#%F#\"~#Hy#H|#I #\"e#I##I&#I)#\"_#I,#I/#I2#I5#%I#I8#I;#I>#IA#ID#%V#IG#Hv#H+#H.#I}#J!#J$#" +
+    "J'#J*#J-#J0#H4#J3#J6#H7#H:#H=#HC#HF#HI#HL#HO#HR#HU#HX#H[#H^#Ha#Hd#Hg#Hj#J9#J<#Hm#Hp#Hs#IJ#IM#IP#IS#I" +
+    "V#IY#I\\#I_#8c#)]#)T#9T#L #L,#L##P9#L5#L&#K|#Ml#MT#LA#7{%8!%8&%8+%80%85%8:%8?%8D%8I%8N%8S%8X%8]%,f(,n" +
+    "(,v(,~(-'(-/(-7(-?(-G(-W(-_(-g(-o(-w(-O(\"[1%?.8b%8v%8l%9S%8{%95%8g%90%8q%9?%9g%:!%9{%9q%:S%9X%9b%9v%" +
+    "9l%:0%9I%:&%:I%:5%9:%9!%9N%9]%:+%9&%:N%9D%::%9+%:?%:D%MK#NF#O##P{#FS#;u\"<N\"<X\"<b\"<l\"<q\"<v\"<{\"=!\"=0\":" +
+    "\\\"=*\"TX\"TZ\"T\\\"#%#,o#,w#- #-(#-0#-8#\"\\#\"b#\"{#-`#-h#-p#%F#,g&,o&,w&- &-(&-0&-8&-@&-H&\"{&-`&-h&-p&-x&\"{" +
+    "/%M,6;&8c#)]#)T#9T#8|#96#8h#91#8r#9@#9h#:\"#9|#9r#:T#9Y#9c#)!#9m#)*#9J#:'#:J#:6#9;#Pl#P?#Mo#RJ#LD#M-#" +
+    "O\\#S'#9,#LV#6z#L #L,#L##N7#MB#L}#M{#9^#:,#9'#:O#9E#Mi#T^\"T`\"Tb\"Td\"Th\"< \"Tj\"=>\"Tl\"Tn\"Tp\"Tr\"Tt\"Tv\"Tz\":" +
+    "r$;\"$><$>@$>D$>H$>L$>P$>T$:b%:q%;!%U9\"F}#U}\"F>#!f#!H#*U# A#*^#%$# S# G#\"R#'+##g#!{# D#!B#+z# \\##m#'X" +
+    "#+5# M#+)##L#Kd#'(#+G#!N#!`#!r##@#$S#$q#\"7# t# }#Kg#(\\#,]#Km# q#\":# Y#\"I# h##^#Kp#Ks#Kv#6q&#+/%q,#:/" +
+    "*C)#I/*L)*U) A2%},*^)*g)*p)&B,&N,&*,&6,&Z,&f,&r, S2 e& e2 w2#X/ k,!*2!<2&~,*y)+#)'+,'7,#g/#v/+,)!W)'" +
+    "C,+5)+>)!6&6Y&+G)+P)!N2'O,$&/!`2'[,+b)+Y)\"%2'g,!r2+k)$D/+t)( ,+})(,,$5/'s,$S/(8,6_&$b/,'),0)(D,,9),B" +
+    "),K)$q/(P,\"7&\"72%!)%!/ },(\\,,T),])(h,6e&(t,%0/6k&\"I2#^):h$:w$;'$;1$;;$;E$;O$;Y$;c$;m$:g%:v%;&%;0%;:%" +
+    ";D%;N%;X%;b%;l%<?%<I%<S%<]%<g%G*#Uy\"U)\"Fh#VV\"V`\"Fw\"Fw#Fz#U=\"6}&7*&6w&7$&)!,VX\"VH\"G]#V<\"V,\"UC\"UM\"U1\">" +
+    "m#>l$VZ\"VJ\"G`#Gi#VB\".a\"F9\"G-#FD#F8#FY#Gl#VD\"U{\"V2\"V \"VR\"Go#GE\"Fq\"G3\"GE#Fq#Fr\"G3#GH#Ft#Fu\"G6#.c%.c&F<" +
+    "\"G0#FG#F;#. #. '. (Vb\"VT\"Gr#VF\"V\\\"VL\"Gc#=a\"V.\"UU\"V^\"VN\"Gf#V>\"V0\"UW\"G9#FJ#>d$U+\"Us\"Uu\".]&F2#Uw\"U3\"V\"\"" +
+    "U5\"V&\"UE\"UG\"V4\"GD\"V8\"G<#V:\"V@\"GB#GK#U6\">p$FM#U_\"Vd\"Ui\"Uq\"=b%=]%:m$:|$;,$;6$;@$;J$;T$;^$;h$:]%:l%:{%;" +
+    "+%;5%;?%;I%;S%;]%;g%<:%<D%<N%<X%<b%<l%<q%<v%<{%=!%=0%=5%G'#ZH\"ZL\"T:#.]!D:!D[!Vz\"W#\"T7#T@#Wg\"TC#XB\"G!" +
+    "\"G\"\"G%\"G!#G$#Vf\"Vf\"?1$?%$?)$?5$?-$Zt\"?9\"Zl\"Zn\"Zp\"?;\"Zr\"Zv\"Zx\"[j!?9$[#\"[#\"[)\"[)\"[)\"[)\"[+\"[+\"[+\"[+\"[/\"" +
+    "[/\"[/\"[/\"['\"['\"['\"['\"[-\"[-\"[-\"[-\"[%\"[%\"[%\"[%\"[G\"[G\"[G\"[G\"[I\"[I\"[I\"[I\"[3\"[3\"[3\"[3\"[1\"[1\"[1\"[1\"[5\"[5\"[" +
+    "5\"[5\"[7\"[7\"[7\"[7\"[=\"[=\"[;\"[;\"[?\"[?\"[9\"[9\"[C\"[C\"[A\"[A\"[K\"[K\"[K\"[K\"[O\"[O\"[O\"[O\"[S\"[S\"[S\"[S\"[Q\"[Q\"[Q\"[Q" +
+    "\"[U\"[U\"[W\"[W\"[W\"[W\"C%$C%$[[\"[[\"[[\"[[\"[Y\"[Y\"[Y\"[Y\"14\"14\"C!$C!$[M\"[M\"[M\"[M\"5n\"5n\"5h\"5h\"5t\"5t\"B|$[a\"[a\"" +
+    "[]\"[]\"[_\"[_\"5z\"5z\"5z\"5z\" $\" $\"4{&4{&5|&5|&5R&5R&5j&5j&5d&5d&5p&5p&5v&5v&5v&5X&5X&5X&.:\".:\".:\".:\"5\"&5" +
+    "(&5@&5X&5^&?E$.i$.o$?M$?Y$?]$.u$/($/4$/F$?q$?u$?y$@&$@2$@6$/d$.w$/*$.J$3p$@:$/6$05$0A$0G$0S$1$$16$@z" +
+    "$1<$1H$A#$A/$1N$A;$1`$.D$AG$1r$A_$Ac$27$2=$Ag$Ak$Ao$2I$As$Aw$A{$B $B$$B($B,$2[$B0$B4$2y$3,$3>$ =$ \"$" +
+    " 2$/H$.H$/T$.F$/Z$/`$4'$4?$B<$4Q$BP$5J$BT$4]$BX$5P$/b$0!$@8$3N$Bt$4m$@>$@B$Bh$7]%7b%7g%7l%7q%7v%54&5" +
+    ":&5@&5F&5X&5^&.,$?I$?M$?Q$?Y$?]$?a$?e$/F$?i$?q$?u$?}$@\"$@&$@*$@2$@6$Ag$Ak$As$Aw$A{$B,$2[$B0$B4$ =$ \"" +
+    "$ 2$B8$.F$B@$BD$4Q$BH$BP$5J$Bh$Bl$Bp$3N$4%$Bt$4m$5\"&5(&5.&5@&5L&?E$.i$.o$?M$?U$.u$/($/4$/F$?m$@&$/d$" +
+    ".w$/*$.J$3p$/6$05$0A$0G$0S$1$$@j$16$@z$1<$1H$A#$A/$A;$1`$.D$AG$1r$A_$Ac$27$2=$Ao$2I$B $B$$B($B,$2[$2" +
+    "y$3,$3>$ =$ +$/H$.H$/T$.F$4'$4?$B<$4Q$BL$BT$4]$B\\$/b$0!$@8$3N$ 4$5@&5L&?M$?U$/F$?m$@&$@.$0S$@J$0w$@^" +
+    "$B,$2[$ =$4Q$BL$3N$ 4$2%&2+&21&A3$A7$A?$AC$AK$AO$@N$@R$@b$@f$/f$.k$.}$/$$/<$.q$@r$@v$A'$A+$0e$0k$@V$" +
+    "0w$@Z$@F$@n$@~$A3$A7$A?$AC$AK$AO$@N$@R$@b$@f$/f$.k$.}$/$$/<$.q$@r$@v$A'$A+$0e$0k$@V$0w$@Z$@F$@n$@~$0" +
+    "e$0k$@V$0w$@J$@^$1N$05$0A$0G$0e$0k$@V$1N$A;$?=$?=$.u&/(&/(&/.&/4&/F&/L&/R&/p&/p&0/&0)&0A&05&0;&0Y&0Y" +
+    "&0S&0_&0_&1$&1$&16&0k&0k&0e&0w&0w&0}&0}&1<&1H&1H&1N&1N&1T&1Z&1`&.D&.D&1f&1r&1~&1x&27&27&2I&2O&3,&38&" +
+    "32&2y&2y&3>&3>&3D&3D&/r&.H&3h&3P&3\\&3n&3t&3V&4]&4c&4?&4E&4-&4-&43&4W&4Q&3~&3~&.o&/\"&.{&/@&/:&/^&/X&/" +
+    "|&/d&/v&0G&1*&0q&1B&3&&3J&4o&4i&4u&4!&2U&4K&2I&3,&1l&2a&4'&3z&3 &2[&3 &4'&/j&0#&3b&2=&.i&2[&1`&16&0M" +
+    "&49&10&2C& '(.((.H(.@(.0( 0( 9(  &  A\"l/.8(TQ!K4#K7#F,![l!TL!TO!K[#K^#Eg#Eg\"J`#J]#[t![t!\"[!\"k![v![x!" +
+    ")Q#)W#KR#KU#K@#KC#K:#K=#KF#KI#KL#KO#[p![r!CJ#CJ#CJ#CJ#[t![t![t!TQ!K4#>e![l!F,!TO!TL!J`#\"[!\"k![v![x!)" +
+    "Q#)W#[d![g![i![j![k![m![n!F.![q![e![f![o!Ch#AS$7]#7b#7g#2%$7l#2+$7q#21$7v#AW$Ck#A[$Zz\"2i$2i$2o$2o$B`" +
+    "$B`$2u$2u$4{$4{$4{$4{$ '\" '\".,\".,\".,\".,\"Z|\"Z|\".u\".u\".u\".u\"?y\"?y\"?y\"?y\"\"l\"\"l\"\"l\"\"l\".J\".J\".J\".J\".q\".q\"" +
+    ".q\".q\".N\".N\"@>\"@>\"..\"..\"5>\"5>\" ;\" ;\" ;\" ;\"0e\"0e\"0e\"0e\"  \"  \"  \"  \"1<\"1<\"1<\"1<\"1N\"1N\"1N\"1N\"A;\"A;\"A;\"A" +
+    ";\" 0\" 0\" 0\" 0\"1r\"1r\"1r\"1r\"27\"27\"27\"27\"2C\"2C\"2C\"2C\".*\".*\".*\".*\" \"\" \"\" \"\" \"\" ?\" ?\" ?\" ?\"4'\"4'\"4'\"4'\" -" +
+    "\" -\" -\" -\" 9\" 9\" $\" $\" 4\" 4\" 4\" 4\"2g&2g&2m&2m&2s&2s&\"s$\"s$TL![c![d![e![f![g![h!\"[!\"k![i![j!TQ![k!>e!" +
+    "F`!.\\!.W!.'!:\\!;6!;@!;J!;T!;^!;h!F,![l![m!F.![n!TO![o!=]!D.!.]!>X!D7!D:!D=!D@!>a!DF!DI!DL!DO!DR!DU!D" +
+    "X!D[!D^!.S!Dd!Dg!=b!Dm!Dp!Ds!>Y![p![q![r![s![t![u!.!!D|!>m!.\"!E&!E)!.b!E/!>u!E5!.a!>o!.c!EA!ED!>p!EJ" +
+    "!. !.&!ES!EV!>t!E\\!E_!Eb!>]![v![w![x![y!K(#K+#K7#KF#KI#K4#Ky#Kv#\"(#'j#Ka#!~#*X#Kj#&u#$z#!x# J#!f#!H#" +
+    "*U# A#*^#%$# S# G#\"R#'+##g#!{# D#!B#+z# \\##m#'X#+5# M#+)##L#Kd#'(#+G#!N#!`#!r##@#$S#$q#\"7# t# }#Kg#(" +
+    "\\#,]#Km# q#\":# Y#\"I# h##^#!9# P#!Q#Hv##%#G{#Ib#,o#Ie#Ih#,w#G~#- #Ik#In#Iq#It#Iw#Iz#H1#-(#-0#H\"#H@#-8" +
+    "#H%#\"\\#\"b#H(#\"{#-`#-h#-p#%F#\"~#Hy#H|#I #\"e#I##I&#I)#\"_#I,#I/#I2#I5#%I#I8#I;#I>#IA#ID#%V#IG#Vh\"Vj\"Vp\"" +
+    "CG#Vn\"Vl\"Jc#J~#Jf#Ji#Jl#Jo#K\"#K%#Xr\"Xt\"Vt\"XR\"W;\"X`\"TF#Xd\"Xb\"WA\"WC\"JW#WE\"WM\"Xl\"WY\"WU\"WQ\"XT\"V|\"XV\"W_\"X" +
+    "6\"Xn\"Xp\"Wi\"C)$T=#Wm\"C-$XD\"C1$Vx\"W}\"X \"EJ!X&\"C5$X*\"X,\"X.\"Xj\"Xf\"TI#Xh\"X8\"K.#XF\"X\\\"X^\"XP\"W+\"W-\"W/\"C9$C=" +
+    "$=]!D.!.]!>X!D7!D:!D=!D@!>a!DF!DI!DL!DO!DR!DU!DX!D[!D^!.S!Dd!Dg!=b!Dm!Dp!Ds!>Y!.!!D|!>m!.\"!E&!E)!.b!" +
+    "E/!>u!E5!.a!>o!.c!EA!ED!>p!EJ!. !.&!ES!EV!>t!E\\!E_!Eb!>]!=]!D.!.]!>X!D7!D:!D=!D@!>a!DF!DI!DL!DO!DR!D" +
+    "U!DX!D[!D^!.S!Dd!Dg!=b!Dm!Dp!Ds!>Y!.!!D|!>m!.\"!E&!E)!.b!>u!E5!.a!>o!.c!EA!ED!>p!EJ!. !.&!ES!EV!>t!E\\" +
+    "!E_!Eb!>]!=]!D.!.]!>X!D7!D:!D=!D@!>a!DF!DI!DL!DO!DR!DU!DX!D[!D^!.S!Dd!Dg!=b!Dm!Dp!Ds!>Y!.!!D|!>m!.\"!" +
+    "E&!E)!.b!E/!>u!E5!.a!>o!.c!EA!ED!>p!EJ!. !.&!ES!EV!>t!E\\!E_!Eb!>]!=]!.]!>X!D=!DF!DI!DR!DU!DX!D[!.S!D" +
+    "d!Dg!=b!Dm!Dp!Ds!>Y!.!!D|!>m!.\"!E)!E/!>u!E5!.a!>o!.c!EA!>p!EJ!. !.&!ES!EV!>t!E\\!E_!Eb!>]!=]!D.!.]!>X" +
+    "!D7!D:!D=!D@!>a!DF!DI!DL!DO!DR!DU!DX!D[!D^!.S!Dd!Dg!=b!Dm!Dp!Ds!>Y!.!!D|!>m!.\"!E&!E)!.b!E/!>u!E5!.a!" +
+    ">o!.c!EA!ED!>p!EJ!. !.&!ES!EV!>t!E\\!E_!Eb!>]!=]!D.!>X!D7!D:!D=!DF!DI!DL!DO!DR!DU!DX!D[!.S!Dd!Dg!=b!D" +
+    "m!Dp!Ds!.!!D|!>m!.\"!E&!E)!.b!E/!>u!E5!.a!>o!.c!EA!ED!>p!EJ!. !.&!ES!EV!>t!E\\!E_!Eb!>]!=]!D.!>X!D7!D:" +
+    "!D=!>a!DF!DI!DL!DO!DU!.S!Dd!Dg!=b!Dm!Dp!Ds!.!!D|!>m!.\"!E&!E)!.b!E/!>u!E5!.a!>o!.c!EA!ED!>p!EJ!. !.&!" +
+    "ES!EV!>t!E\\!E_!Eb!>]!=]!D.!.]!>X!D7!D:!D=!D@!>a!DF!DI!DL!DO!DR!DU!DX!D[!D^!.S!Dd!Dg!=b!Dm!Dp!Ds!>Y!." +
+    "!!D|!>m!.\"!E&!E)!.b!E/!>u!E5!.a!>o!.c!EA!ED!>p!EJ!. !.&!ES!EV!>t!E\\!E_!Eb!>]!=]!D.!.]!>X!D7!D:!D=!D@" +
+    "!>a!DF!DI!DL!DO!DR!DU!DX!D[!D^!.S!Dd!Dg!=b!Dm!Dp!Ds!>Y!.!!D|!>m!.\"!E&!E)!.b!E/!>u!E5!.a!>o!.c!EA!ED!" +
+    ">p!EJ!. !.&!ES!EV!>t!E\\!E_!Eb!>]!=]!D.!.]!>X!D7!D:!D=!D@!>a!DF!DI!DL!DO!DR!DU!DX!D[!D^!.S!Dd!Dg!=b!D" +
+    "m!Dp!Ds!>Y!.!!D|!>m!.\"!E&!E)!.b!E/!>u!E5!.a!>o!.c!EA!ED!>p!EJ!. !.&!ES!EV!>t!E\\!E_!Eb!>]!=]!D.!.]!>X" +
+    "!D7!D:!D=!D@!>a!DF!DI!DL!DO!DR!DU!DX!D[!D^!.S!Dd!Dg!=b!Dm!Dp!Ds!>Y!.!!D|!>m!.\"!E&!E)!.b!E/!>u!E5!.a!" +
+    ">o!.c!EA!ED!>p!EJ!. !.&!ES!EV!>t!E\\!E_!Eb!>]!=]!D.!.]!>X!D7!D:!D=!D@!>a!DF!DI!DL!DO!DR!DU!DX!D[!D^!." +
+    "S!Dd!Dg!=b!Dm!Dp!Ds!>Y!.!!D|!>m!.\"!E&!E)!.b!E/!>u!E5!.a!>o!.c!EA!ED!>p!EJ!. !.&!ES!EV!>t!E\\!E_!Eb!>]" +
+    "!=]!D.!.]!>X!D7!D:!D=!D@!>a!DF!DI!DL!DO!DR!DU!DX!D[!D^!.S!Dd!Dg!=b!Dm!Dp!Ds!>Y!.!!D|!>m!.\"!E&!E)!.b!" +
+    "E/!>u!E5!.a!>o!.c!EA!ED!>p!EJ!. !.&!ES!EV!>t!E\\!E_!Eb!>]!V~\"W3\"Xv\"Xx\"Xz\"X|\"X~\"Y!\"Y#\"Y%\"Y'\"Y)\"Y+\"Y-\"Y" +
+    "/\"Y1\"Y3\"Y5\"Y7\"Y%\"Y9\"Y;\">x\"Y=\"Y?\"YA\"FK\"Ju#YC\"YE\"YG\"YI\"YK\"YM\"YO\"YQ\"YS\"YU\"YW\"G]\"YY\"Y[\"Y]\"Y_\"Ya\"Yc\"Ye\"Yg" +
+    "\"Yi\"Yk\"Ym\"Yo\"Yq\"Jr#YK\"YQ\"YU\"Yk\"Ya\"Y_\"Xv\"Xx\"Xz\"X|\"X~\"Y!\"Y#\"Y%\"Y'\"Y)\"Y+\"Y-\"Y/\"Y1\"Y3\"Y5\"Y7\"Y%\"Y9\"Y;\">x\"" +
+    "Y=\"Y?\"YA\"FK\"Ju#YC\"YE\"YG\"YI\"YK\"YM\"YO\"YQ\"YS\"YU\"YW\"G]\"YY\"Y[\"Y]\"Y_\"Ya\"Yc\"Ye\"Yg\"Yi\"Yk\"Ym\"Yo\"Yq\"Jr#YK\"YQ\"Y" +
+    "U\"Yk\"Ya\"Y_\"Xv\"Xx\"Xz\"X|\"X~\"Y!\"Y#\"Y%\"Y'\"Y)\"Y+\"Y-\"Y/\"Y1\"Y3\"Y5\"Y7\"Y%\"Y9\"Y;\">x\"Y=\"Y?\"YA\"FK\"Ju#YC\"YE\"YG\"YI" +
+    "\"YK\"YM\"YO\"YQ\"YS\"YU\"YW\"G]\"YY\"Y[\"Y]\"Y_\"Ya\"Yc\"Ye\"Yg\"Yi\"Yk\"Ym\"Yo\"Yq\"Jr#YK\"YQ\"YU\"Yk\"Ya\"Y_\"Xv\"Xx\"Xz\"X|\"X~\"" +
+    "Y!\"Y#\"Y%\"Y'\"Y)\"Y+\"Y-\"Y/\"Y1\"Y3\"Y5\"Y7\"Y%\"Y9\"Y;\">x\"Y=\"Y?\"YA\"FK\"Ju#YC\"YE\"YG\"YI\"YK\"YM\"YO\"YQ\"YS\"YU\"YW\"G]\"Y" +
+    "Y\"Y[\"Y]\"Y_\"Ya\"Yc\"Ye\"Yg\"Yi\"Yk\"Ym\"Yo\"Yq\"Jr#YK\"YQ\"YU\"Yk\"Ya\"Y_\"Xv\"Xx\"Xz\"X|\"X~\"Y!\"Y#\"Y%\"Y'\"Y)\"Y+\"Y-\"Y/\"Y1" +
+    "\"Y3\"Y5\"Y7\"Y%\"Y9\"Y;\">x\"Y=\"Y?\"YA\"FK\"Ju#YC\"YE\"YG\"YI\"YK\"YM\"YO\"YQ\"YS\"YU\"YW\"G]\"YY\"Y[\"Y]\"Y_\"Ya\"Yc\"Ye\"Yg\"Yi\"" +
+    "Yk\"Ym\"Yo\"Yq\"Jr#YK\"YQ\"YU\"Yk\"Ya\"Y_\"Ys\"Yu\".\\!.W!.'!:\\!;6!;@!;J!;T!;^!;h!.\\!.W!.'!:\\!;6!;@!;J!;T!;^!;h!." +
+    "\\!.W!.'!:\\!;6!;@!;J!;T!;^!;h!.\\!.W!.'!:\\!;6!;@!;J!;T!;^!;h!.\\!.W!.'!:\\!;6!;@!;J!;T!;^!;h!Yw\"Yy\"Y{\"Y}" +
+    "\"Z \"Z\"\"Z$\"Z&\"Z(\"Z*\"Z,\"Z.\"Z2\"Z4\"Z6\"Z8\"Z:\"Z<\"Z>\"Z@\"ZB\"ZD\"ZF\"ZJ\"ZN\"ZP\"T4#Zd\"ZT\"ZV\"Zf\"Z^\"Zb\"Yw\"Yy\"Y{\"Y}\"" +
+    "Z \"Z\"\"Z$\"Z&\"Z(\"Z*\"Z,\"Z2\"Z4\"Z8\"Z<\"Z>\"Z@\"ZB\"ZD\"ZF\"ZH\"ZJ\"ZZ\"ZT\"ZR\"ZX\"Z\\\"T1#Z`\" '\".,\"\"l\".N\" 9\"5>\".J\"1N\" " +
+    "4\".*\" \"\" ?\"4'\" ;\" 0\"27\"  \"2C\"..\"0e\".u\"?y\".q\"@>\"1<\"A;\"1r\"Z~\"[U\"[E\"[!\".,\"\"l\" -\".J\" 4\".*\" \"\" ?\"4'\" ;\" 0" +
+    "\"27\"  \"2C\"0e\".u\"?y\".q\"1<\"1r\"\"l\".J\" 4\" \"\"4'\" ;\" 0\"  \"2C\"0e\".q\"1<\"1r\"[U\"[!\".,\"\"l\" -\".J\"1N\" 4\".*\" ?\"4'\"" +
+    " ;\" 0\"27\"  \"2C\"0e\".u\"?y\".q\"1<\"A;\"1r\"Z~\"[E\" '\".,\"\"l\".N\" -\" 9\"5>\".J\"1N\" 4\" \"\" ?\"4'\" ;\" 0\"27\"  \"2C\"..\"0" +
+    "e\".u\"?y\".q\"@>\"1<\"A;\"1r\".,\"\"l\".N\" 9\"5>\".J\"1N\" 4\" \"\" ?\"4'\" ;\" 0\"27\"  \"2C\"..\"0e\".u\"?y\".q\"@>\"1<\"A;\"1r\"Ek" +
+    "\"TP\"TR\"TT\"TV\"Tf\"Tx\"T|\"T~\"U!\"U#\"D*#D-#D0#D3#D6#D9#D<#D?#DB#DE#DH#DK#DN#DQ#DT#DW#DZ#D]#D`#Dc#Df#Di#Dl#" +
+    "Do#Dr#Du#.P'.]!D^!U-\"Uo\"=]!D.!.]!>X!D7!D:!D=!D@!>a!DF!DI!DL!DO!DR!DU!DX!D[!D^!.S!Dd!Dg!=b!Dm!Dp!Ds!>" +
+    "Y!U7\"UU\"Uc\"Ug\"FP#Um\"UO\"UQ\"US\"U/\"6A&6M&#g#Np#Mu#M9#+5&)]#Mf#Qv#Ml#L>#O8#Oe#O)#Lh#Na#LP#O/#Le#Q%#P0#R," +
+    "#MZ#MH#Ob#Ns#Ny#8c#)T#RG#N7#L,#MB#Nv#R2#)x#Pc#Pr#ME#O_#9m#9h#P<#Lk#MN#RS#*())Q))Z))l)*1))u)*:))c))~)" +
+    "Nd#M?#.\\!.W!.'!:\\!;6!;@!;J!;T!;^!;h!"
+
+const COMPAT_TEXT: str = "\u{635}\u{644}\u{649} \u{627}\u{644}\u{644}\u{647} \u{639}\u{644}\u{64a}\u{647} \u{648}\u{633}\u{644}\u{645}\u{30a8}\u{30b9}\u{30af}\u{30fc}\u{30c8}\u{3099}\u{30ad}\u{3099}\u{30eb}\u{30bf}\u{3099}\u{30fc}\u{30ad}\u{30ed}\u{30af}\u{3099}\u{30e9}\u{30e0}\u{30ad}\u{30ed}\u{30e1}\u{30fc}\u{30c8}\u{30eb}\u{30af}\u{3099}\u{30e9}\u{30e0}\u{30c8}\u{30f3}\u{30af}\u{30eb}\u{30bb}\u{3099}\u{30a4}\u{30ed}\u{30cf}\u{309a}\u{30fc}\u{30bb}\u{30f3}\u{30c8}" +
+    "\u{30d2}\u{309a}\u{30a2}\u{30b9}\u{30c8}\u{30eb}\u{30d5}\u{3099}\u{30c3}\u{30b7}\u{30a7}\u{30eb}\u{30d5}\u{30a1}\u{30e9}\u{30c3}\u{30c8}\u{3099}\u{30df}\u{30ea}\u{30cf}\u{3099}\u{30fc}\u{30eb}\u{30ec}\u{30f3}\u{30c8}\u{30b1}\u{3099}\u{30f3}(\u{110b}\u{1169}\u{110c}\u{1165}\u{11ab})\u{62c}\u{644} \u{62c}\u{644}\u{627}\u{644}\u{647}\u{110e}\u{1161}\u{11b7}\u{1100}\u{1169}\u{30a2}\u{30cf}\u{309a}\u{30fc}\u{30c8}\u{30a2}\u{30f3}\u{30d8}\u{309a}\u{30a2}" +
+    "\u{30a4}\u{30cb}\u{30f3}\u{30af}\u{3099}\u{30ad}\u{30ed}\u{30ef}\u{30c3}\u{30c8}\u{30b5}\u{30f3}\u{30c1}\u{30fc}\u{30e0}\u{30b7}\u{30ea}\u{30f3}\u{30af}\u{3099}\u{30cf}\u{3099}\u{30fc}\u{30ec}\u{30eb}\u{30d8}\u{309a}\u{30fc}\u{30b7}\u{3099}\u{30d8}\u{30af}\u{30bf}\u{30fc}\u{30eb}\u{30db}\u{309a}\u{30a4}\u{30f3}\u{30c8}\u{30db}\u{309a}\u{30f3}\u{30c8}\u{3099}\u{30de}\u{30f3}\u{30b7}\u{30e7}\u{30f3}\u{30e1}\u{30ab}\u{3099}\u{30c8}\u{30f3}\u{30eb}\u{30fc}\u{30d5}\u{3099}\u{30eb}" +
+    "(\u{110b}\u{1169}\u{1112}\u{116e})\u{110c}\u{116e}\u{110b}\u{1174}\u{2032}\u{2032}\u{2032}\u{2032}\u{222b}\u{222b}\u{222b}\u{222b}\u{30a2}\u{30eb}\u{30d5}\u{30a1}\u{30a8}\u{30fc}\u{30ab}\u{30fc}\u{30ab}\u{3099}\u{30ed}\u{30f3}\u{30ab}\u{3099}\u{30f3}\u{30de}\u{30ab}\u{30e9}\u{30c3}\u{30c8}\u{30ab}\u{30ed}\u{30ea}\u{30fc}\u{30ad}\u{3099}\u{30ab}\u{3099}\u{30ad}\u{3099}\u{30cb}\u{30fc}\u{30ad}\u{30e5}\u{30ea}\u{30fc}\u{30af}\u{30ed}\u{30fc}\u{30cd}\u{30b3}\u{30fc}" +
+    "\u{30db}\u{309a}\u{30b5}\u{30a4}\u{30af}\u{30eb}\u{30bf}\u{3099}\u{30fc}\u{30b9}\u{30cf}\u{309a}\u{30fc}\u{30c4}\u{30d2}\u{309a}\u{30af}\u{30eb}\u{30d5}\u{30a3}\u{30fc}\u{30c8}\u{30d8}\u{3099}\u{30fc}\u{30bf}\u{30d8}\u{309a}\u{30cb}\u{30d2}\u{30d8}\u{309a}\u{30f3}\u{30b9}\u{30db}\u{3099}\u{30eb}\u{30c8}\u{30de}\u{30a4}\u{30af}\u{30ed}\u{30df}\u{30af}\u{30ed}\u{30f3}\u{30e4}\u{30fc}\u{30c8}\u{3099}\u{30ea}\u{30c3}\u{30c8}\u{30eb}\u{30eb}\u{30d2}\u{309a}\u{30fc}\u{682a}\u{5f0f}" +
+    "\u{4f1a}\u{793e}\u{fb2}\u{f71}\u{f80}\u{fb3}\u{f71}\u{f80}\u{2035}\u{2035}\u{2035}\u{222e}\u{222e}\u{222e}\u{3014}\u{4e09}\u{3015}\u{3014}\u{4e8c}\u{3015}\u{3014}\u{52dd}\u{3015}\u{3014}\u{5b89}\u{3015}\u{3014}\u{6253}\u{3015}\u{3014}\u{6557}\u{3015}\u{3014}\u{672c}\u{3015}\u{3014}\u{70b9}\u{3015}\u{3014}\u{76d7}\u{3015}\u{30a2}\u{30fc}\u{30eb}\u{30a4}\u{30f3}\u{30c1}\u{30a6}\u{30a9}\u{30f3}\u{30aa}\u{30f3}\u{30b9}\u{30aa}\u{30fc}\u{30e0}\u{30ab}\u{30a4}\u{30ea}\u{30b1}" +
+    "\u{30fc}\u{30b9}\u{30b3}\u{30eb}\u{30ca}\u{30bb}\u{30f3}\u{30c1}\u{30c6}\u{3099}\u{30b7}\u{30c8}\u{3099}\u{30eb}\u{30ce}\u{30c3}\u{30c8}\u{30cf}\u{30a4}\u{30c4}\u{30d2}\u{3099}\u{30eb}\u{30d2}\u{309a}\u{30b3}\u{30d5}\u{30e9}\u{30f3}\u{30d8}\u{309a}\u{30bd}\u{30d8}\u{30eb}\u{30c4}\u{30db}\u{30fc}\u{30eb}\u{30db}\u{30fc}\u{30f3}\u{30de}\u{30a4}\u{30eb}\u{30de}\u{30c3}\u{30cf}\u{30de}\u{30eb}\u{30af}\u{30e4}\u{30fc}\u{30eb}\u{30e6}\u{30a2}\u{30f3}(\u{1100}\u{1161})" +
+    "(\u{1102}\u{1161})(\u{1103}\u{1161})(\u{1105}\u{1161})(\u{1106}\u{1161})(\u{1107}\u{1161})(\u{1109}\u{1161})(\u{110b}\u{1161})(\u{110c}\u{1161})(\u{110c}\u{116e})(\u{110e}\u{1161})(\u{110f}\u{1161})(\u{1110}\u{1161})(\u{1111}\u{1161})(\u{1112}\u{1161})rad\u{2215}" +
+    "s2\u{627}\u{643}\u{628}\u{631}\u{631}\u{633}\u{648}\u{644}\u{631}\u{6cc}\u{627}\u{644}\u{635}\u{644}\u{639}\u{645}\u{645}\u{62d}\u{645}\u{62f}\u{3014}S\u{3015}1\u{2044}10C\u{2215}kgm\u{2215}s2\u{628}\u{62d}\u{64a}\u{628}\u{62e}\u{64a}\u{62a}\u{62c}\u{645}\u{62a}\u{62c}\u{649}\u{62a}\u{62c}\u{64a}\u{62a}\u{62d}\u{62c}\u{62a}\u{62d}\u{645}\u{62a}\u{62e}" +
+    "\u{645}\u{62a}\u{62e}\u{649}\u{62a}\u{62e}\u{64a}\u{62a}\u{645}\u{62c}\u{62a}\u{645}\u{62d}\u{62a}\u{645}\u{62e}\u{62a}\u{645}\u{649}\u{62a}\u{645}\u{64a}\u{62c}\u{62d}\u{649}\u{62c}\u{62d}\u{64a}\u{62c}\u{645}\u{62d}\u{62c}\u{645}\u{649}\u{62c}\u{645}\u{64a}\u{62d}\u{62c}\u{64a}\u{62d}\u{645}\u{649}\u{62d}\u{645}\u{64a}\u{633}\u{62c}\u{62d}\u{633}\u{62c}\u{649}\u{633}\u{62d}\u{62c}\u{633}\u{62e}\u{649}\u{633}\u{62e}" +
+    "\u{64a}\u{633}\u{645}\u{62c}\u{633}\u{645}\u{62d}\u{633}\u{645}\u{645}\u{634}\u{62c}\u{64a}\u{634}\u{62d}\u{645}\u{634}\u{62d}\u{64a}\u{634}\u{645}\u{62e}\u{634}\u{645}\u{645}\u{635}\u{62d}\u{62d}\u{635}\u{62d}\u{64a}\u{635}\u{644}\u{6d2}\u{635}\u{645}\u{645}\u{636}\u{62d}\u{649}\u{636}\u{62d}\u{64a}\u{636}\u{62e}\u{645}\u{637}\u{645}\u{62d}\u{637}\u{645}\u{645}\u{637}\u{645}\u{64a}\u{639}\u{62c}\u{645}\u{639}\u{645}" +
+    "\u{649}\u{639}\u{645}\u{64a}\u{63a}\u{645}\u{645}\u{63a}\u{645}\u{649}\u{63a}\u{645}\u{64a}\u{640}\u{64e}\u{651}\u{640}\u{64f}\u{651}\u{640}\u{650}\u{651}\u{641}\u{62e}\u{645}\u{641}\u{645}\u{64a}\u{642}\u{644}\u{6d2}\u{642}\u{645}\u{62d}\u{642}\u{645}\u{645}\u{642}\u{645}\u{64a}\u{643}\u{645}\u{645}\u{643}\u{645}\u{64a}\u{644}\u{627}\u{653}\u{644}\u{627}\u{654}\u{644}\u{627}\u{655}\u{644}\u{62c}\u{62c}\u{644}\u{62c}" +
+    "\u{645}\u{644}\u{62c}\u{64a}\u{644}\u{62d}\u{645}\u{644}\u{62d}\u{649}\u{644}\u{62d}\u{64a}\u{644}\u{62e}\u{645}\u{644}\u{645}\u{62d}\u{644}\u{645}\u{64a}\u{645}\u{62c}\u{62d}\u{645}\u{62c}\u{62e}\u{645}\u{62c}\u{645}\u{645}\u{62c}\u{64a}\u{645}\u{62d}\u{64a}\u{645}\u{62e}\u{62c}\u{645}\u{62e}\u{645}\u{645}\u{62e}\u{64a}\u{645}\u{645}\u{64a}\u{646}\u{62c}\u{62d}\u{646}\u{62c}\u{645}\u{646}\u{62c}\u{649}\u{646}\u{62c}" +
+    "\u{64a}\u{646}\u{62d}\u{645}\u{646}\u{62d}\u{649}\u{646}\u{62d}\u{64a}\u{646}\u{645}\u{649}\u{646}\u{645}\u{64a}\u{647}\u{645}\u{62c}\u{647}\u{645}\u{645}\u{64a}\u{62c}\u{64a}\u{64a}\u{62d}\u{64a}\u{64a}\u{645}\u{64a}\u{64a}\u{654}\u{627}\u{64a}\u{654}\u{62c}\u{64a}\u{654}\u{62d}\u{64a}\u{654}\u{62e}\u{64a}\u{654}\u{631}\u{64a}\u{654}\u{632}\u{64a}\u{654}\u{645}\u{64a}\u{654}\u{646}\u{64a}\u{654}\u{647}\u{64a}\u{654}" +
+    "\u{648}\u{64a}\u{654}\u{649}\u{64a}\u{654}\u{64a}\u{64a}\u{654}\u{6c6}\u{64a}\u{654}\u{6c7}\u{64a}\u{654}\u{6c8}\u{64a}\u{654}\u{6d0}\u{64a}\u{654}\u{6d5}\u{e4d}\u{e32}\u{eab}\u{e99}\u{eab}\u{ea1}\u{ecd}\u{eb2}\u{110b}\u{116e}\u{307b}\u{304b}\u{3088}\u{308a}\u{30b3}\u{30b3}\u{30b3}\u{30c8}\u{30ca}\u{30ce}\u{30db}\u{30f3}\u{30ea}\u{30e9}\u{30ec}\u{30e0}\u{4ee4}\u{548c}\u{5927}\u{6b63}\u{5e73}\u{6210}\u{660e}\u{6cbb}\u{662d}\u{548c} \u{308}" +
+    "\u{300} \u{308}\u{301} \u{308}\u{342} \u{313}\u{300} \u{313}\u{301} \u{313}\u{342} \u{314}\u{300} \u{314}\u{301} \u{314}\u{342} \u{64c}\u{651} \u{64d}\u{651} \u{64e}\u{651} \u{64f}\u{651} \u{650}\u{651} \u{651}\u{670}(\u{1100})(\u{1102})(\u{1103})(\u{1105})(\u{1106})(\u{1107}" +
+    ")(\u{1109})(\u{110b})(\u{110c})(\u{110e})(\u{110f})(\u{1110})(\u{1111})(\u{1112})(\u{4e00})(\u{4e03})(\u{4e09})(\u{4e5d})(\u{4e8c})(\u{4e94})(\u{4ee3})(\u{4f01})(\u{4f11})(\u{516b})(\u{516d})(\u{52b4}" +
+    ")(\u{5341})(\u{5354})(\u{540d})(\u{547c})(\u{56db})(\u{571f})(\u{5b66})(\u{65e5})(\u{6708})(\u{6709})(\u{6728})(\u{682a})(\u{6c34})(\u{706b})(\u{7279})(\u{76e3})(\u{793e})(\u{795d})(\u{796d})(\u{81ea}" +
+    ")(\u{81f3})(\u{8ca1})(\u{8cc7})(\u{91d1})0\u{2044}310\u{65e5}10\u{6708}10\u{70b9}11\u{65e5}11\u{6708}11\u{70b9}12\u{65e5}12\u{6708}12\u{70b9}13\u{65e5}13\u{70b9}14\u{65e5}14\u{70b9}15\u{65e5}15" +
+    "\u{70b9}16\u{65e5}16\u{70b9}17\u{65e5}17\u{70b9}18\u{65e5}18\u{70b9}19\u{65e5}19\u{70b9}1\u{2044}21\u{2044}31\u{2044}41\u{2044}51\u{2044}61\u{2044}71\u{2044}81\u{2044}920\u{65e5}20\u{70b9}21\u{65e5}21" +
+    "\u{70b9}22\u{65e5}22\u{70b9}23\u{65e5}23\u{70b9}24\u{65e5}24\u{70b9}25\u{65e5}26\u{65e5}27\u{65e5}28\u{65e5}29\u{65e5}2\u{2044}32\u{2044}530\u{65e5}31\u{65e5}3\u{2044}43\u{2044}53\u{2044}84\u{2044}55\u{2044}" +
+    "65\u{2044}87\u{2044}8A\u{2215}mV\u{2215}m \u{3099} \u{309a}(10)(11)(12)(13)(14)(15)(16)(17)(18)(19)(20" +
+    ")3\u{6708}4\u{6708}5\u{6708}6\u{6708}7\u{6708}8\u{6708}9\u{6708}DZ\u{30c}Dz\u{30c}VIIIa.m.dz\u{30c}kcalp.m.viii\u{3a5}\u{301}\u{3a5}\u{308}\u{565}\u{582}\u{574}\u{565}\u{574}\u{56b}\u{574}\u{56d}\u{574}\u{576}\u{57e}\u{576}" +
+    "\u{5d0}\u{5dc}\u{627}\u{64b}\u{627}\u{674}\u{628}\u{62c}\u{628}\u{632}\u{628}\u{645}\u{628}\u{646}\u{628}\u{647}\u{628}\u{649}\u{628}\u{64a}\u{62a}\u{631}\u{62a}\u{632}\u{62a}\u{646}\u{62a}\u{647}\u{62a}\u{649}\u{62a}\u{64a}\u{62b}\u{62c}\u{62b}\u{631}\u{62b}\u{632}\u{62b}\u{645}\u{62b}\u{646}\u{62b}\u{647}\u{62b}\u{649}\u{62b}\u{64a}\u{62e}\u{62d}\u{630}\u{670}\u{631}\u{670}\u{633}\u{631}\u{633}\u{647}\u{633}\u{649}" +
+    "\u{633}\u{64a}\u{634}\u{62e}\u{634}\u{631}\u{634}\u{647}\u{634}\u{649}\u{634}\u{64a}\u{635}\u{62e}\u{635}\u{631}\u{635}\u{649}\u{635}\u{64a}\u{636}\u{62c}\u{636}\u{631}\u{636}\u{645}\u{636}\u{649}\u{636}\u{64a}\u{637}\u{62d}\u{637}\u{649}\u{637}\u{64a}\u{638}\u{645}\u{639}\u{649}\u{639}\u{64a}\u{63a}\u{62c}\u{63a}\u{649}\u{63a}\u{64a}\u{640}\u{64b}\u{640}\u{651}\u{640}\u{652}\u{641}\u{62c}\u{641}\u{62d}\u{641}\u{649}" +
+    "\u{641}\u{64a}\u{642}\u{62d}\u{642}\u{649}\u{642}\u{64a}\u{643}\u{627}\u{643}\u{62c}\u{643}\u{62d}\u{643}\u{62e}\u{643}\u{644}\u{643}\u{649}\u{643}\u{64a}\u{645}\u{627}\u{646}\u{62e}\u{646}\u{631}\u{646}\u{632}\u{646}\u{646}\u{646}\u{647}\u{646}\u{649}\u{647}\u{62c}\u{647}\u{649}\u{647}\u{670}\u{648}\u{654}\u{648}\u{674}\u{649}\u{670}\u{64a}\u{631}\u{64a}\u{632}\u{64a}\u{649}\u{64a}\u{674}\u{6c7}\u{674}\u{6d2}\u{654}" +
+    "\u{6d5}\u{654}\u{1df04}\u{1df05}\u{1df06}\u{1df08}\u{1df0a}\u{1df1e} \u{301} \u{303} \u{304} \u{305} \u{306} \u{307} \u{30a} \u{30b} \u{327} \u{328} \u{333} \u{342} \u{345} \u{64b} \u{652}(1)(2)(3)(4)(5)(6)(7)(" +
+    "8)(9)(A)(B)(C)(D)(E)(F)(G)(H)(I)(J)(K)(L)(M)(N)(O)(P)(Q)(R)(" +
+    "S)(T)(U)(V)(W)(X)(Y)(Z)(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(l)(" +
+    "m)(n)(o)(p)(q)(r)(s)(t)(u)(v)(w)(x)(y)(z)...10.11.12.13.14.1" +
+    "5.16.17.18.19.20.::====Co.FAXGHzGPaLTDL\u{b7}MHzMPaM\u{3a9}PPMPPVPTETEL" +
+    "THzXIIa/ca/sa\u{2be}barc/oc/ucm2cm3dm2dm3ergffifflgalhPakHzkPakm2k" +
+    "m3k\u{3a9}logl\u{b7}milmm2mm3mols\u{307}xii\u{b0}C\u{b0}F\u{2bc}n\u{3bc}A\u{3bc}F\u{3bc}V\u{3bc}W\u{3bc}g\u{3bc}l\u{3bc}m\u{3bc}s\u{f0b}\u{10dc}\u{1101}\u{1104}\u{1108}\u{110a}\u{110d}\u{1114}\u{1115}\u{111a}\u{111c}\u{111d}" +
+    "\u{111e}\u{1120}\u{1121}\u{1122}\u{1123}\u{1127}\u{1129}\u{112b}\u{112c}\u{112d}\u{112e}\u{112f}\u{1132}\u{1136}\u{1140}\u{1147}\u{114c}\u{1157}\u{1158}\u{1159}\u{1160}\u{1162}\u{1163}\u{1164}\u{1166}\u{1167}\u{1168}\u{116a}\u{116b}\u{116c}\u{116d}\u{116f}\u{1170}\u{1171}\u{1172}\u{1173}\u{1175}\u{1184}\u{1185}\u{1188}\u{1191}\u{1192}\u{1194}\u{119e}\u{11a1}\u{11aa}\u{11ac}\u{11ad}\u{11b0}\u{11b1}\u{11b2}\u{11b3}\u{11b4}\u{11b5}\u{11c7}\u{11c8}\u{11cc}\u{11ce}\u{11d3}\u{11d7}" +
+    "\u{11d9}\u{11dd}\u{11df}\u{11f1}\u{11f2}\u{1d02}\u{1d16}\u{1d17}\u{1d1c}\u{1d1d}\u{1d25}\u{1d7b}\u{1d85}\u{1d91}\u{2010}\u{2013}\u{2014}\u{20a9}\u{2190}\u{2191}\u{2192}\u{2193}\u{2202}\u{2207}\u{2211}\u{2212}\u{2502}\u{25a0}\u{25cb}\u{2985}\u{2986}\u{2c71}\u{2d61}\u{3001}\u{3002}\u{3008}\u{3009}\u{300a}\u{300b}\u{300c}\u{300d}\u{300e}\u{300f}\u{3010}\u{3011}\u{3012}\u{3016}\u{3017}\u{30a5}\u{30cc}\u{30e2}\u{30e3}\u{30e8}\u{30f0}\u{30f1}\u{30f2}\u{30fb}\u{4e01}\u{4e0a}\u{4e0b}" +
+    "\u{4e19}\u{4e28}\u{4e2d}\u{4e36}\u{4e3f}\u{4e59}\u{4e85}\u{4ea0}\u{4ea4}\u{4eba}\u{512a}\u{513f}\u{5165}\u{5182}\u{518d}\u{5196}\u{5199}\u{51ab}\u{51e0}\u{51f5}\u{5200}\u{521d}\u{524d}\u{5272}\u{529b}\u{52f9}\u{5315}\u{531a}\u{5338}\u{533b}\u{5344}\u{5345}\u{535c}\u{5369}\u{5370}\u{5382}\u{53b6}\u{53c8}\u{53cc}\u{53e3}\u{53ef}\u{53f3}\u{5408}\u{5439}\u{554f}\u{55b6}\u{56d7}\u{5730}\u{58eb}\u{58f0}\u{5902}\u{590a}\u{5915}\u{591a}\u{591c}\u{5929}\u{5973}\u{5b50}\u{5b57}\u{5b80}" +
+    "\u{5b97}\u{5bf8}\u{5c0f}\u{5c22}\u{5c38}\u{5c6e}\u{5c71}\u{5ddb}\u{5de5}\u{5de6}\u{5df1}\u{5dfe}\u{5e72}\u{5e7a}\u{5e7c}\u{5e7f}\u{5ef4}\u{5efe}\u{5f0b}\u{5f13}\u{5f50}\u{5f61}\u{5f73}\u{5f8c}\u{5f97}\u{5fc3}\u{6208}\u{6236}\u{624b}\u{6295}\u{6307}\u{6355}\u{652f}\u{6534}\u{6587}\u{6597}\u{6599}\u{65a4}\u{65b0}\u{65b9}\u{65e0}\u{6620}\u{66f0}\u{6b20}\u{6b62}\u{6b79}\u{6bb3}\u{6bcb}\u{6bcd}\u{6bd4}\u{6bdb}\u{6c0f}\u{6c14}\u{6ce8}\u{6e80}\u{6f14}\u{7121}\u{722a}\u{7236}\u{723b}" +
+    "\u{723f}\u{7247}\u{7259}\u{725b}\u{72ac}\u{7384}\u{7389}\u{74dc}\u{74e6}\u{7518}\u{751f}\u{7528}\u{7530}\u{7532}\u{7533}\u{7537}\u{758b}\u{7592}\u{7676}\u{767d}\u{76ae}\u{76bf}\u{76ee}\u{77db}\u{77e2}\u{77f3}\u{793a}\u{7981}\u{79b8}\u{79be}\u{79d8}\u{7a74}\u{7a7a}\u{7acb}\u{7af9}\u{7b8f}\u{7c73}\u{7cf8}\u{7d42}\u{7f36}\u{7f51}\u{7f8a}\u{7fbd}\u{8001}\u{800c}\u{8012}\u{8033}\u{807f}\u{8089}\u{81e3}\u{81fc}\u{820c}\u{821b}\u{821f}\u{826e}\u{8272}\u{8278}\u{864d}\u{866b}\u{8840}" +
+    "\u{884c}\u{8863}\u{897e}\u{898b}\u{89d2}\u{89e3}\u{8a00}\u{8c37}\u{8c46}\u{8c55}\u{8c78}\u{8c9d}\u{8ca9}\u{8d64}\u{8d70}\u{8db3}\u{8eab}\u{8eca}\u{8f9b}\u{8fb0}\u{8fb5}\u{904a}\u{9069}\u{9091}\u{9149}\u{914d}\u{91c6}\u{91cc}\u{9577}\u{9580}\u{961c}\u{96b6}\u{96b9}\u{96e8}\u{9751}\u{975e}\u{9762}\u{9769}\u{97cb}\u{97ed}\u{97f3}\u{9801}\u{9805}\u{98a8}\u{98db}\u{98df}\u{9996}\u{9999}\u{99ac}\u{9aa8}\u{9ad8}\u{9adf}\u{9b25}\u{9b2f}\u{9b32}\u{9b3c}\u{9b5a}\u{9ce5}\u{9e75}\u{9e7f}" +
+    "\u{9ea5}\u{9ebb}\u{9ec3}\u{9ecd}\u{9ed1}\u{9ef9}\u{9efd}\u{9f0e}\u{9f13}\u{9f20}\u{9f3b}\u{9f4a}\u{9f52}\u{9f8d}\u{9f9c}\u{9f9f}\u{9fa0}\u{a651}\u{a689}\u{a727}\u{a76f}\u{a78e}\u{ab37}\u{ab52}\u{ab66}\u{ab67}!!!?0,1,2,3,333435363738394,404244" +
+    "45464748495,506,7,8,9,?!??AUBqCDDJGBGyHPHVHgIJIUIVIXKBKKKMLJ" +
+    "LjMBMCMDMRMVMWNJNjNoPRRsSDSMSSSvTMWCWZWbcccddBdadleVfmhaijin" +
+    "ivixkAkVkWklktljlnlxmAmWmbmgmlmsnAnFnVnWnjnmnsoVpApFpVpWpcps" +
+    "srst\u{a2}\u{a3}\u{a5}\u{a6}\u{ac}\u{c6}\u{e6}\u{f0}\u{f8}\u{126}\u{127}\u{131}\u{14b}\u{153}\u{18e}\u{190}\u{1ab}\u{1c0}\u{1c1}\u{1c2}\u{222}\u{237}\u{250}\u{251}\u{252}\u{253}\u{254}\u{255}\u{256}\u{257}\u{258}\u{259}\u{25b}\u{25c}\u{25e}\u{25f}\u{260}\u{261}\u{262}\u{263}\u{264}\u{265}\u{266}\u{267}\u{268}\u{269}\u{26a}\u{26b}\u{26c}\u{26d}\u{26e}\u{26f}\u{270}\u{271}\u{272}\u{273}" +
+    "\u{274}\u{275}\u{276}\u{277}\u{278}\u{279}\u{27a}\u{27b}\u{27d}\u{27e}\u{280}\u{281}\u{282}\u{283}\u{284}\u{288}\u{289}\u{28a}\u{28b}\u{28c}\u{28d}\u{28e}\u{28f}\u{290}\u{291}\u{292}\u{295}\u{298}\u{299}\u{29b}\u{29c}\u{29d}\u{29f}\u{2a1}\u{2a2}\u{2a3}\u{2a4}\u{2a5}\u{2a6}\u{2a7}\u{2a8}\u{2a9}\u{2aa}\u{2ab}\u{2d0}\u{2d1}\u{391}\u{392}\u{393}\u{394}\u{395}\u{396}\u{397}\u{398}\u{399}\u{39a}\u{39b}\u{39c}\u{39d}\u{39e}" +
+    "\u{39f}\u{3a0}\u{3a1}\u{3a3}\u{3a4}\u{3a6}\u{3a7}\u{3a8}\u{3b1}\u{3b2}\u{3b3}\u{3b4}\u{3b5}\u{3b6}\u{3b7}\u{3b8}\u{3b9}\u{3ba}\u{3bb}\u{3bd}\u{3be}\u{3bf}\u{3c0}\u{3c1}\u{3c2}\u{3c3}\u{3c4}\u{3c5}\u{3c6}\u{3c7}\u{3c8}\u{3c9}\u{3dc}\u{3dd}\u{430}\u{431}\u{432}\u{433}\u{434}\u{435}\u{436}\u{437}\u{438}\u{43a}\u{43b}\u{43c}\u{43d}\u{43e}\u{43f}\u{440}\u{441}\u{442}\u{443}\u{444}\u{445}\u{446}\u{447}\u{448}\u{44a}\u{44b}" +
+    "\u{44c}\u{44d}\u{44e}\u{455}\u{456}\u{458}\u{45f}\u{491}\u{4ab}\u{4af}\u{4b1}\u{4cf}\u{4d9}\u{4e9}\u{5d1}\u{5d2}\u{5d3}\u{5d4}\u{5db}\u{5dd}\u{5e2}\u{5e8}\u{5ea}\u{621}\u{629}\u{66e}\u{66f}\u{671}\u{679}\u{67a}\u{67b}\u{67e}\u{67f}\u{680}\u{683}\u{684}\u{686}\u{687}\u{688}\u{68c}\u{68d}\u{68e}\u{691}\u{698}\u{6a1}\u{6a4}\u{6a6}\u{6a9}\u{6ad}\u{6af}\u{6b1}\u{6b3}\u{6ba}\u{6bb}\u{6be}\u{6c1}\u{6c5}\u{6c9}\u{6cb}\u{22}" +
+    "#$%&'*+-;<>@[\u{5c}]^_`\u{7b}|\u{7d}~"
+
+// 388 runs of characters of one combining class (1940 bytes)
+const CLASSES: str = " ((4S (= T (>#N (B T (C L (D$N (I!J (K#N (O!J (Q*N (\\$! (a#N (e'S (m W (n S (o\"N (r\"S (u!N (x\"S ({#N" +
+    " )  S )! T )\"!N )$ S )% U )&!V )( U ))!V )+ U ),,S ,/$S /  N /!#S /% N /&\"S /) O /* N /+%S /1%N /7!S" +
+    " /9 N /:!S /< O /= R /> S /? & /@ ' /A ( /B ) /C * /D + /E , /F - /G . /H!/ /J 0 /K 1 /L 2 /N 3 /P 4" +
+    " /Q 5 /S S /T N /V . 0@'S 0H : 0I ; 0J < 0{ 7 0| 8 0} 9 0~ : 1  ; 1! < 1\" = 1# > 1$!S 1&!N 1($S 1- N" +
+    " 1.!S 10 N 1A ? 2H&S 2Q#S 2U N 2V S 2Y!S 2\\ N 2]!S 2_ N 3$ @ 3C S 3D N 3E!S 3G N 3H!S 3J\"N 3M S 3N!N" +
+    " 3P S 3Q N 3R\"S 3U N 3V S 3W N 3X S 3Y N 3Z S 3[ N 3\\!S 5@&S 5G N 5H S 5R N 5k#S 5p(S 5z\"S 5~$S 6O\"N" +
+    " 7/ S 70\"N 73#S 7a$S 7f$N 7k-S 7z N 7{!S 7} N 7~!S 8! N 8\"\"S 8%\"N 8( 7 8) 8 8* 9 8+\"S 8. N 8/!S 81!N" +
+    " 83$S 8t # 9& % 9* S 9+ N 9,!S :6 # :G % :x S ;W # ;h % <x # =* % >: # >K % ?l % @| # A. % A6 A A7 B" +
+    " B> # BO % C^!% Cp % E/ % F>!C F@ % FN#D G_!E Ga % Go#F H`!N H} N I  N I\" L IZ G I[ H I] I Ic#H Ii H" +
+    " Ik!S Im % Io!S JP N Kb # Kd!% LY N T1\"S ^2!% ^R % `2 % `= S bK R c| O c} S c~ N f= S f> N g' % g<'S" +
+    " gF N gw$S g|%N h#!S h% N h'!N h)!S h+!N h-$S h2 N h3#S i= # iM % it S iu N iv&S jT!% k1 # k=!% l# #" +
+    " m]\"S ma ! mb$N mg!S mi#N mm S mo&! mz N n\" S n&!S p0!S p2 N p3&S p: N p;!S p= V p> K p? N p@ J pADS" +
+    " pf T pg!R pi N pj M pk S pl U pm N pn S po N xH!S xJ!! xL#S xP\"! xS!S xY S x]!! x_ S x` N xa S xb!!" +
+    " xd#N xh S!:(\"S!;Y %!<[?S!Bk M!Bl R!Bm T!Bn O!Bo!P!C{!$$dO S$dT)S$d~!S$eq!S$hj %$i1 %$jj %$k'1S$kr\"N" +
+    "$l; %$m< #$mI %$o{ S$o}!S$p  N$p#!S$p*!S$p- S$pb %$s< %'+b 6'3l&S'3s&N'3z!S'>4 N'@Y N'B1$S'Sy N'S{ S" +
+    "'TE S'TF !'TG N'TL %'V4 S'V5 N'\\9#S'`D!S'a7\"N'b!!N'b#\"S'b& N'b' S'b(#N'b] S'b^ N'b_ S'b` N'dc %'e. %" +
+    "'e= %'ew %'ex #'f_\"S'g3!%'gs #'ha %'hk #'iw %'ix #'km #'kn %'l`!#'lr %'m,&S'm6$S'oJ %'oN #'of S'pk %" +
+    "'pl #'sK %'sL #'tl %'v% %'v& #'w; %'z, %'z- #'|r!%'|x #'~W %( L %( _ %(!R %(%| %((b #((d!%()X %(.'!%" +
+    "*<\"$!*<b&S*IO!\",Z, !-3+!L-3-\"!-33 Q-34$L-3A'N-3K$S-3P!N-3p#S-5J\"S-ZM&S-ZU0S-Zh&S-Zp!S-Zs$S-[} S-]`&S" +
+    "-ab S-bA#S-gf!T-gh N-gi S-r5&N-sJ%S-sP #"
+// --- END GENERATED TABLES

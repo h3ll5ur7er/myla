@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Generate the tables of std.unicode (MYLA-983) from the Unicode Character
-Database, version 15.1.0: the version `selfhost/unicode.my` uses.
+"""Generate the tables of std.unicode (MYLA-983) and std.normalize (MYLA-1071)
+from the Unicode Character Database, version 15.1.0: the version
+`selfhost/unicode.my` uses.
 
-The tables are the part of `lib/std/unicode.my` between the lines
-`// --- BEGIN GENERATED TABLES` and `// --- END GENERATED TABLES`; the rest of
-the module is written by hand. The script reads these UCD files from a
+The tables are the part of `lib/std/unicode.my` and `lib/std/normalize.my`
+between the lines `// --- BEGIN GENERATED TABLES` and `// --- END GENERATED
+TABLES`; the rest of the modules is written by hand. The script reads these UCD files from a
 directory (`--ucd DIR`), or downloads them into one first (`--fetch DIR`):
 
     UnicodeData.txt  SpecialCasing.txt  CaseFolding.txt  PropList.txt
@@ -44,6 +45,17 @@ every table is a `str` constant of digits in base 95, one byte each, the byte
   (2), a last one for the end; `COMPOSE` six digits an entry, sorted by the
   first character within a mark: the first character (3) and the composite
   (3). Hangul's syllables are computed, not in the table.
+- Decompositions (`std.normalize`), each the whole of it: the canonical ones
+  (`CANON`) and, apart, those of the characters whose compatibility
+  decomposition is another (`COMPAT`). `*_RUNS` has seven digits a run of
+  neighbouring code points: the first (3), how many (2) and the index of the
+  first one's entry (2). An entry has three digits, the byte offset into
+  `*_TEXT` (2) and the length in bytes (1); the text holds each decomposition
+  once, and none that is part of another.
+- Canonical combining classes (`CLASSES`): five digits a run of neighbours of
+  one class, the first (3), how many follow it (1) and the class's rank among
+  all of them (1), which orders marks as the class does. A code point outside
+  the runs has class 0.
 """
 from __future__ import annotations
 
@@ -51,9 +63,10 @@ import os
 import re
 import sys
 import urllib.request
+from collections.abc import Callable
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODULE = os.path.join(ROOT, "lib", "std", "unicode.my")
+MODULES = {name: os.path.join(ROOT, "lib", "std", f"{name}.my") for name in ("unicode", "normalize")}
 VERSION = "15.1.0"
 BASE_URL = f"https://www.unicode.org/Public/{VERSION}/ucd/"
 FILES = ["UnicodeData.txt", "SpecialCasing.txt", "CaseFolding.txt", "PropList.txt",
@@ -99,6 +112,7 @@ class Ucd:
         self.lower: dict[int, int] = {}
         self.title: dict[int, int] = {}
         self.ccc: dict[int, int] = {}
+        self.parts: dict[int, tuple[bool, list[int]]] = {}  # whether canonical, and into what
         pairs: dict[int, tuple[int, int]] = {}
         prev = 0
         for line in self.lines("UnicodeData.txt", strip_comments=False):
@@ -111,6 +125,8 @@ class Ucd:
             prev = cp
             if f[3] != "0":
                 self.ccc[cp] = int(f[3])
+            if f[5]:
+                self.parts[cp] = ("<" not in f[5], [int(x, 16) for x in f[5].split() if x[0] != "<"])
             if f[5] and "<" not in f[5] and " " in f[5]:
                 a, b = (int(x, 16) for x in f[5].split())
                 pairs[cp] = (a, b)
@@ -155,6 +171,13 @@ class Ucd:
                 self.fold[cp] = int(f[2], 16)
             elif f[1] == "F":
                 self.full_fold[cp] = [int(x, 16) for x in f[2].split()]
+
+    def decomposed(self, cp: int, compat: bool) -> list[int]:
+        """The whole decomposition of `cp`: itself when it has none."""
+        canonical, parts = self.parts.get(cp, (True, []))
+        if not parts or not canonical and not compat:
+            return [cp]
+        return [x for p in parts for x in self.decomposed(p, compat)]
 
     def lines(self, name: str, strip_comments: bool = True):
         with open(os.path.join(self.dir, name), encoding="utf-8") as fh:
@@ -258,7 +281,62 @@ def full_table(mapping: dict[int, list[int]]) -> tuple[list[int], str, int]:
     return ds, "".join(text), offset
 
 
-def tables(u: Ucd) -> tuple[str, dict[str, int]]:
+Const = Callable[[str, list[int], str], None]
+
+
+def collector(out: list[str], sizes: dict[str, int]) -> Const:
+    """What adds a table as a constant to `out` and its size to `sizes`."""
+    def const(name: str, ds: list[int], comment: str) -> None:
+        sizes[name] = len(ds)
+        out.append(f"// {comment} ({len(ds)} bytes)\nconst {name}: str = {literal(ds)}\n")
+    return const
+
+
+def neighbours(keys: list[int], same: Callable[[int, int], bool] = lambda a, b: True) -> list[list[int]]:
+    """The sorted `keys` cut into runs of consecutive ones that are `same`."""
+    out: list[list[int]] = []
+    for k in keys:
+        if out and out[-1][-1] + 1 == k and same(out[-1][-1], k):
+            out[-1].append(k)
+        else:
+            out.append([k])
+    return out
+
+
+def normalize_tables(u: Ucd) -> tuple[str, dict[str, int]]:
+    out: list[str] = []
+    sizes: dict[str, int] = {}
+    const = collector(out, sizes)
+    whole = {cp: u.decomposed(cp, False) for cp in u.parts}
+    wide = {cp: u.decomposed(cp, True) for cp in u.parts}
+    for name, table, what in (("CANON", {cp: d for cp, d in whole.items() if d != [cp]}, "canonical"),
+                              ("COMPAT", {cp: d for cp, d in wide.items() if d != whole[cp]}, "compatibility")):
+        texts = {cp: "".join(map(chr, d)) for cp, d in table.items()}
+        text = ""
+        for t in sorted(set(texts.values()), key=lambda t: (-len(t.encode()), t)):
+            if t not in text:
+                text += t
+        runs, entries, index = [], [], 0
+        cut = neighbours(sorted(table))
+        for run in cut:
+            runs += digits(run[0], 3) + digits(len(run), 2) + digits(index, 2)
+            index += len(run)
+            for cp in run:
+                at = len(text[:text.index(texts[cp])].encode())
+                entries += digits(at, 2) + digits(len(texts[cp].encode()), 1)
+        const(f"{name}_RUNS", runs, f"{len(cut)} runs of characters with a {what} decomposition")
+        const(name, entries, f"{len(table)} {what} decompositions")
+        sizes[f"{name}_TEXT"] = len(text.encode())
+        pieces = [myla_text([ord(c) for c in text[i:i + 60]]) for i in range(0, len(text), 60)]
+        out.append(f"const {name}_TEXT: str = " + " +\n    ".join(f'"{p}"' for p in pieces) + "\n")
+    ranks = [0] + sorted(set(u.ccc.values()))
+    marks = neighbours(sorted(u.ccc), lambda a, b: u.ccc[a] == u.ccc[b])
+    const("CLASSES", [d for run in marks for d in digits(run[0], 3) + digits(len(run) - 1, 1) + digits(ranks.index(u.ccc[run[0]]), 1)],
+          f"{len(marks)} runs of characters of one combining class")
+    return "\n".join(out), sizes
+
+
+def unicode_tables(u: Ucd) -> tuple[str, dict[str, int]]:
     flags = [u.ep[c] | u.alpha[c] << 1 | u.space[c] << 2 | u.cased[c] << 3 | u.ignorable[c] << 4 | u.invisible[c] << 5
              for c in range(N)]
     recs: dict[tuple, int] = {}
@@ -300,13 +378,9 @@ def tables(u: Ucd) -> tuple[str, dict[str, int]]:
         assert all(len(m) > 1 for m in t.values()), "a full mapping to one character that isn't the simple one"
     assert all(c < BASE ** 3 for t in (upper, lower, title, fold) for c in t)
 
-    out = []
-    sizes = {}
-
-    def const(name: str, ds: list[int], comment: str) -> None:
-        sizes[name] = len(ds)
-        out.append(f"// {comment} ({len(ds)} bytes)\nconst {name}: str = {literal(ds)}\n")
-
+    out: list[str] = []
+    sizes: dict[str, int] = {}
+    const = collector(out, sizes)
     out.append(f'// The version of the Unicode Character Database the tables are from.\npub const UNICODE_VERSION: str = "{VERSION}"\n')
     consts = [f"const GB_{n}: int = {i}" for i, n in enumerate(GCB_CONST)]
     consts += [f"const INCB_{n.upper()}: int = {i}" for i, n in enumerate(INCB)]
@@ -333,12 +407,11 @@ def tables(u: Ucd) -> tuple[str, dict[str, int]]:
     return "\n".join(out), sizes
 
 
-def render(u: Ucd) -> str:
-    with open(MODULE, encoding="utf-8") as fh:
+def render(module: str, body: str, sizes: dict[str, int]) -> str:
+    with open(module, encoding="utf-8") as fh:
         src = fh.read()
     head, rest = src.split(BEGIN + "\n", 1)
     _, tail = rest.split(END + "\n", 1)
-    body, sizes = tables(u)
     note = (f"// Generated by scripts/gen_std_unicode.py from the Unicode Character Database\n"
             f"// {VERSION}: don't edit, run the script. {sum(sizes.values())} bytes of tables.\n\n")
     return head + BEGIN + "\n" + note + body + END + "\n" + tail
@@ -355,17 +428,21 @@ def main() -> int:
     else:
         print(__doc__, file=sys.stderr)
         return 2
-    text = render(Ucd(directory))
-    with open(MODULE, encoding="utf-8") as fh:
-        current = fh.read()
-    if check:
-        if current != text:
-            print("stale (run python3 scripts/gen_std_unicode.py --ucd DIR): lib/std/unicode.my", file=sys.stderr)
-            return 1
-        return 0
-    if current != text:
-        with open(MODULE, "w", encoding="utf-8") as fh:
-            fh.write(text)
+    u = Ucd(directory)
+    stale = []
+    for name, tables in (("unicode", unicode_tables), ("normalize", normalize_tables)):
+        module = MODULES[name]
+        text = render(module, *tables(u))
+        with open(module, encoding="utf-8") as fh:
+            if fh.read() == text:
+                continue
+        stale.append(os.path.relpath(module, ROOT))
+        if not check:
+            with open(module, "w", encoding="utf-8") as fh:
+                fh.write(text)
+    if check and stale:
+        print(f"stale (run python3 scripts/gen_std_unicode.py --ucd DIR): {', '.join(stale)}", file=sys.stderr)
+        return 1
     return 0
 
 
