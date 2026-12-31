@@ -31,6 +31,7 @@ impl Source for Num {
     async fun size(self, more: any Source) -> int { return self.n }
 }
 actor Hub { input: any Source, many: [any Source], seen: [str] }
+#allow(reentrancy)
 impl Hub {
     async fun step(var self, s: any Source) -> int {
         let xs = await self.input.read(self.seen)
