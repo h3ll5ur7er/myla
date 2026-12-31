@@ -2591,6 +2591,82 @@ fun is_lambda(e: Expr) -> bool {
     }
 }
 
+// Whether `e` is a lambda as written, not a trailing block.
+#test(expr_of("(x) => x"))[true]
+#test(last_arg("f() { (x) => x }"))[false]
+fun is_plain_lambda(e: Expr) -> bool {
+    return match e.kind { ExprKind.Lambda(ps, rt, body, asy) => true, _ => false }
+}
+
+// The last argument of the call `src` is, for cases on trailing blocks.
+fun last_arg(src: str) -> Expr {
+    let args = call_args_of(expr_of(src))
+    return args[args.len() - 1]
+}
+
+// The lambda a trailing block `b` is, when its one statement is a lambda
+// (`{ (x) => … }`); None for a block that is a body.
+fun block_lambda(b: Block) -> Option<Expr> {
+    if b.stmts.len() != 1 { return None }
+    return match b.stmts[0].kind {
+        StmtKind.ExprStmt(x) => if is_plain_lambda(x) { Some(x) } else { None },
+        _ => None,
+    }
+}
+
+// The names of `lambda_params`, for its cases.
+#test(expr_of("(x, y) => x"))[["x", "y"]]
+#test(last_arg("f(1) { (x) => x }"))[["x"]]
+#test(last_arg("f(1) { 2 }"))[[]]
+fun lambda_names(e: Expr) -> [str] {
+    return lambda_params(e).map((p) => p.name)
+}
+
+// The parameters of the lambda `e`, or of the one that the trailing block
+// `e` is; none for another block.
+fun lambda_params(e: Expr) -> [Param] {
+    return match e.kind {
+        ExprKind.Lambda(ps, rt, body, asy) => ps,
+        ExprKind.Binary(op, l, r) => match r.kind {
+            ExprKind.Lambda(ps, rt, ExprOrBlock.EB_Block(b), asy) => match block_lambda(b) { Some(x) => lambda_params(x), None => [] },
+            _ => [],
+        },
+        _ => [],
+    }
+}
+
+// The error of the trailing block `e` for a parameter of type `pt` that
+// the type parameters known so far (`subst`) leave open (MYLA-1112).
+#test(last_arg("f() { (x) => x }"), Type.TFunc([Type.TParam("K"), Type.TParam("T")], Some(Type.TParam("U"))), [Subst { name: "T", ty: Type.TStr }])["a block after a call is its last argument, but the '(K, str) -> U' expected there leaves K open: write its parameters with their types, '{ (a: …, b: …) => … }', or give the call its type arguments"]
+#test(last_arg("f() { 1 }"), Type.TList(Type.TParam("T")), [])["a block after a call is its last argument, but the '[T]' expected there leaves T open: give the call its type arguments"]
+fun open_block_text(e: Expr, pt: Type, subst: [Subst]) -> str {
+    let ft = strip_async(pt)
+    let is_fun = match ft { Type.TFunc(ps, r) => true, _ => false }
+    var open: [str] = []
+    for t in if is_fun { func_params_of(ft) } else { [pt] } {
+        for n in type_params_named(t) { if !subst_has(subst, n) && !contains_str(open, n) { open.push(n) } }
+    }
+    var how = ""
+    if is_fun { how = f"write its parameters with their types, '{block_head(func_params_of(ft).len(), true)}', or " }
+    return f"a block after a call is its last argument, but the '{type_name(subst_type(pt, subst))}' expected there leaves {open.join(", ")} open: {how}give the call its type arguments"
+}
+
+fun open_block(e: Expr, pt: Type, subst: [Subst]) -> CheckErr {
+    return terr_at(e.line, e.col, e.sp, open_block_text(e, pt, subst))
+}
+
+// How a trailing block of `n` parameters starts, with their types' places
+// where `typed`.
+#test(2, false)["{ (a, b) => … }"]
+#test(1, true)["{ (a: …) => … }"]
+#test(7, false)["{ (a, b, c, d, e, f, p6) => … }"]
+fun block_head(n: int32, typed: bool) -> str {
+    let letters = ["a", "b", "c", "d", "e", "f"]
+    var names: [str] = []
+    for i in 0..n { names.push((if i < letters.len() { letters[i] } else { f"p{i}" }) + if typed { ": …" } else { "" }) }
+    return f"{{ ({names.join(", ")}) => … }}"
+}
+
 #test(Type.TStr)[false]
 #test(Type.TParam("A"))[true]
 #test(Type.TParam("B"))[true]
@@ -5898,7 +5974,11 @@ impl Checker {
     // MYLA-1192): so `sender(Msg.Progress)` solves `sender<T>(f: (T) ->
     // Msg)`'s `T`. A generic enum's arguments are taken from what `pt`
     // knows (`apply(1, Option.Some)`); none known is an error here, where
-    // the variant is.
+    // the variant is. A lambda's or a trailing block's annotated parameters
+    // solve what `pt` leaves open (`annotated`, MYLA-1112), and a block that
+    // is left without a type is an error that names what is open.
+    #test(checker_on(""), expr_of("(n: int, s) => n"), Type.TFunc([Type.TParam("K"), Type.TStr], Some(Type.TEnum("Result", [Type.TStr, Type.TParam("K")]))), [])[Ok(Some(Type.TFunc([Type.TInt(32, true), Type.TStr], Some(Type.TEnum("Result", [Type.TStr, Type.TInt(32, true)])))))]
+    #test(checker_on(""), expr_of("(n: int, s) => n"), Type.TFunc([Type.TParam("K"), Type.TParam("V")], None), [])[Ok(None)] // V is open
     #test(checker_on("enum E { A, B(int) }"), expr_of("E.B"), Type.TFunc([Type.TParam("T")], Some(Type.TEnum("E", []))), [])[Ok(Some(Type.TFunc([Type.TInt(32, true)], Some(Type.TEnum("E", [])))))]
     #test(checker_on("enum E { A, B(int) }"), expr_of("E.B"), Type.TParam("T"), [])[Ok(None)]
     #test(checker_on("enum E { A, B(int) }"), expr_of("E.A"), Type.TFunc([Type.TParam("T")], Some(Type.TEnum("E", []))), [])[Ok(None)]
@@ -5906,8 +5986,13 @@ impl Checker {
     #test(checker_on("enum W<T> { V(T) }"), expr_of("W.V"), Type.TFunc([Type.TStr], Some(Type.TParam("U"))), [])[Ok(Some(Type.TFunc([Type.TStr], Some(Type.TEnum("W", [Type.TStr])))))]
     #test(checker_on("enum E { A, B(int) }"), expr_of("x"), Type.TFunc([Type.TParam("T")], Some(Type.TEnum("E", []))), [])[Ok(None)]
     fun arg_hint_of(var self, arg: Expr, pt: Type, subst: [Subst]) -> Result<Option<Type>, CheckErr> {
-        let h = arg_hint(pt, subst, is_lambda(arg))
+        var h = arg_hint(pt, subst, is_lambda(arg))
         match h { Some(t) => { return Ok(h) }, None => {} }
+        if is_lambda(arg) {
+            h = arg_hint(pt, self.annotated(arg, pt, subst)?, true)
+            if is_none_type(h) && !is_plain_lambda(arg) { return Err(open_block(arg, pt, subst)) }
+            return Ok(h)
+        }
         let known = known_part(pt, subst)
         let nps = match known { Type.TFunc(ps, r) => ps.len(), _ => { return Ok(None) } }
         let result = match known { Type.TFunc(ps, r) => r, _ => None }
@@ -5926,6 +6011,19 @@ impl Checker {
             return Err(terr_at(arg.line, arg.col, arg.sp, format("cannot infer type argument(s) {} for '{}.{}' as a function: the '{}' expected here leaves them open; write a lambda with its parameter's type, or give the call its type arguments", join_strs(missing, ", "), named.0, named.1, type_name(subst_type(pt, subst)))))
         }
         return Ok(Some(subst_type(own, found)))
+    }
+
+    // `subst` with what the annotated parameters of `arg`, a lambda or a
+    // trailing block that is one, say of the parameter type `pt`.
+    fun annotated(var self, arg: Expr, pt: Type, subst: [Subst]) -> Result<[Subst], CheckErr> {
+        let params = lambda_params(arg)
+        let wanted = func_params_of(strip_async(pt))
+        var out = subst
+        if params.len() != wanted.len() { return Ok(out) }
+        for i in 0..params.len() {
+            if let Some(te) = params[i].ty { out = unify_param(wanted[i], self.resolve0(te)?, out).subst }
+        }
+        return Ok(out)
     }
 
     // The enum and variant `arg` names without arguments, if it names one:
@@ -5985,32 +6083,24 @@ impl Checker {
         var ret: Option<TypeExpr> = None
         var body = ExprOrBlock.EB_Block(b)
         var explicit = false
-        if b.stmts.len() == 1 {
-            match b.stmts[0].kind {
-                StmtKind.ExprStmt(x) => {
-                    match x.kind {
-                        ExprKind.Lambda(ps, rt, bd, asy) => {
-                            params = ps
-                            ret = rt
-                            body = bd
-                            explicit = true
-                        },
-                        _ => { body = ExprOrBlock.EB_Expr(x) },
-                    }
+        match block_lambda(b) {
+            Some(x) => match x.kind {
+                ExprKind.Lambda(ps, rt, bd, asy) => {
+                    params = ps
+                    ret = rt
+                    body = bd
+                    explicit = true
                 },
                 _ => {},
-            }
+            },
+            None => {
+                if b.stmts.len() == 1 {
+                    match b.stmts[0].kind { StmtKind.ExprStmt(x) => { body = ExprOrBlock.EB_Expr(x) }, _ => {} }
+                }
+            },
         }
         if !explicit && nparams > 0 {
-            let letters = ["a", "b", "c", "d", "e", "f"]
-            var names = ""
-            var i = 0
-            while i < nparams {
-                if i > 0 { names = names + ", " }
-                names = names + (if i < letters.len() { letters[i] } else { format("p{}", i) })
-                i += 1
-            }
-            return Err(terr_at(e.line, e.col, e.sp, format("the block is a function of {} parameter(s): write them first, '{{ ({}) => … }}'", nparams, names)))
+            return Err(terr_at(e.line, e.col, e.sp, f"the block is a function of {nparams} parameter(s): write them first, '{block_head(nparams, false)}'"))
         }
         let fun_lam = Expr { id: e.id, line: lam.line, col: lam.col, sp: lam.sp, kind: ExprKind.Lambda(params, ret, body, is_async) }
         let t = self.expect_value(fun_lam, expected)?

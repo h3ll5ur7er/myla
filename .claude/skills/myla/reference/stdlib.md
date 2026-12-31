@@ -260,7 +260,7 @@ LRU cache and memoising. `import std.collections.cache as cache`.
   - `.len()` · `.is_empty()` · `.capacity() -> int` · `.contains(k) -> bool` (no use) · `.get(var self, k) -> Option<V>` (marks it used: needs `var`) · `.peek(k) -> Option<V>` (no use) · `.put(var self, k, v) -> Option<(K, V)>` (the evicted entry) · `.remove(var self, k) -> Option<V>` · `.clear(var self)` · `.keys() -> [K]` · `.items() -> [(K, V)]` (most recent first)
 - `struct Memo<K, V>` · `fun new_memo<K: Eq + Hash, V>(f: (K) -> V) -> Memo<K, V>` · `fun recursive<K: Eq + Hash, V>(step: (K, [K: V]) -> Result<V, K>) -> Memo<K, V>`
   - `.get(var self, k) -> V` · `.peek(k) -> Option<V>` · `.contains(k) -> bool` · `.set(var self, k, v)` · `.len()` · `.clear(var self)`
-- Gotcha: a `recursive` step returns `Err(j)` for a key it needs first (a closure can't call the memo it is in); a cycle is a failure. Annotate the variable, `var fib: cache.Memo<int, int64> = cache.recursive((n: int, known: [int: int64]) => { … })`, or the step's `Ok(…)` can't infer its error type.
+- Gotcha: a `recursive` step returns `Err(j)` for a key it needs first (a closure can't call the memo it is in); a cycle is a failure. Write the types once: at the step's parameters, `cache.recursive() { (n: int, known: [int: int64]) => { … } }`, or as `cache.recursive<int, int64>() { (n, known) => { … } }`.
 
 ## std.checksum
 FNV-1a, CRC-32 (IEEE), Adler-32; every function has a `str` form and a `_bytes` (`[uint8]`) form. `import std.checksum as checksum`.
