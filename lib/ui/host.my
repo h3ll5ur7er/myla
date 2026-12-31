@@ -225,6 +225,10 @@ fun parent_id() -> int64 {
 #test("{\"quit\": true}")[Ok([Command.Quit])]
 #test("{\"redraw\": true}")[Ok([Command.Redraw])]
 #test("{\"pointer\": \"move\", \"x\": 1, \"y\": 2, \"mods\": \"\"}")[Ok([Command.Input(Event.PointerMove(1.0, 2.0))])]
+#test("{\"bridge\": \"clipboard\"}")[Ok([Command.Bridge])]
+#test("{\"bridge\": \"river\"}")[Err("no bridge to 'river'")]
+#test("{\"clipboard\": \"a\\nb\"}")[Ok([Command.Clipboard("a\nb")])]
+#test("{\"clipboard\": 1}")[Err("a clipboard is its text")]
 #test("{\"text\": \"a\"}")[Ok([Command.Input(Event.Text("a"))])]
 #test("{\"compose\": \"tiê\", \"caret\": 2}")[Ok([Command.Input(Event.Compose(composition("tiê", 2)))])]
 #test("{\"compose\": \"にほん\", \"target\": [0, 6], \"keep\": false}")[Ok([Command.Input(Event.Compose(composition("にほん", target: (0, 6), keep: false)))])]
@@ -311,6 +315,17 @@ pub fun commands_of(line: str) -> Result<[Command], str> {
             return Err("a locale is a tag such as \"de-CH\"")
         }
         return Ok([Command.Relocale(tag)])
+    }
+    if let Some(b) = json.field(j, "bridge") {
+        // the client answers a `paste` with the text on its clipboard
+        let what = b.as_str().unwrap_or("")
+        return if what == "clipboard" { Ok([Command.Bridge]) } else { Err(f"no bridge to '{what}'") }
+    }
+    if let Some(t) = json.field(j, "clipboard") {
+        let Some(text) = t.as_str() else {
+            return Err("a clipboard is its text")
+        }
+        return Ok([Command.Clipboard(text)])
     }
     if json.field(j, "tree").is_some() {
         return Ok([Command.Tree])
@@ -413,6 +428,8 @@ fun show_line(x: Shown) {
         Frame(img, r, k) => { say(frame_line(img, r, k)) }
         Tree(ns) => { say(tree_line(ns)) }
         Pointer(c) => { say(cursor_line(c)) }
+        Copied(t) => { say(clipboard_line(t)) }
+        Pasting => { say("{\"paste\":true}") }
     }
 }
 
@@ -422,6 +439,12 @@ fun show_line(x: Shown) {
 #test(Cursor.Text)["{\"cursor\":\"text\"}"]
 pub fun cursor_line(c: Cursor) -> str {
     return f"{{\"cursor\":\"{cursor_name(c)}\"}}"
+}
+
+// A `clipboard`: the program copied `text` (optional, as `cursor` is).
+#test("a \"b\"\n")["{\"clipboard\":\"a \\\"b\\\"\\n\"}"]
+fun clipboard_line(text: str) -> str {
+    return f"{{\"clipboard\":{json.to_string(json.text(text))}}}"
 }
 
 // A shape's name in the protocol: CSS's where it has one.
