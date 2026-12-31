@@ -2,7 +2,7 @@
 id: MYLA-433
 title: "Private fields and methods of a pub type"
 type: feature
-status: review
+status: done
 priority: medium
 labels: [language, design, visibility]
 ---
@@ -16,3 +16,5 @@ Proposal: [[Project/Proposals/Private-fields-and-methods]] (2026-12-02). The GUI
 ## Evidence
 
 `priv` fields and methods are in the compiler ([[MYLA-1480]], with its tests) and in use in lib/ui ([[MYLA-1481]]) and in `selfhost/`.
+
+Reviewed 2026-12-31 (D975): test_priv_members 22/22 OK; own program: a priv method of std is refused with its position; Proposals/Private-fields-and-methods.md; lib/ui uses priv in 1,042 places.
