@@ -5,8 +5,12 @@
 import { fsError, joinPath, seekTo } from "./wasi.mjs";
 
 export class MemFs {
-  // `files`: path (relative to `/` or absolute) to text or bytes.
-  constructor(files = {}) {
+  // `files`: path (relative to `/` or absolute) to text or bytes. `lazy`:
+  // files the program may open though no folder lists them, made when it
+  // asks (visitor.mjs's `zoneFiles`): `read(path)` the bytes or undefined,
+  // `isDir(path)`.
+  constructor(files = {}, { lazy = null } = {}) {
+    this.lazy = lazy;
     this.files = new Map();
     this.dirs = new Set(["/"]);
     this.ino = 1;
@@ -34,8 +38,17 @@ export class MemFs {
     return f && new TextDecoder().decode(f.data);
   }
 
+  // The file at `path`, or undefined.
+  file(path) {
+    const f = this.files.get(path);
+    if (f || !this.lazy || this.dirs.has(path)) return f;
+    const data = this.lazy.read(path);
+    if (data) this.files.set(path, { data: data.slice(), ino: this.ino++ });
+    return this.files.get(path);
+  }
+
   open(path, { create, trunc, excl, read, write, append }) {
-    let f = this.files.get(path);
+    let f = this.file(path);
     if (this.dirs.has(path)) throw fsError("EISDIR");
     if (f && excl) throw fsError("EEXIST");
     if (!f) {
@@ -85,8 +98,8 @@ export class MemFs {
   }
 
   stat(path) {
-    if (this.dirs.has(path)) return { type: 3, size: 0 };
-    const f = this.files.get(path);
+    if (this.dirs.has(path) || this.lazy?.isDir(path)) return { type: 3, size: 0 };
+    const f = this.file(path);
     if (!f) throw fsError("ENOENT");
     return { type: 4, size: f.data.length, ino: f.ino };
   }

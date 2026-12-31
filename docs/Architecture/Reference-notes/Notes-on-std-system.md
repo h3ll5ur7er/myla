@@ -442,6 +442,15 @@ From [[Language/Standard-library/Time]].
 
 - A `Duration` is a span of time in nanoseconds, an `int64` in its field `ns`: about 292 years either way, positive or negative. A result past that range is a runtime error that names the operation, in every build (D184, [[MYLA-425]]): `time.hours(3000000)` stops with `time.hours: 3000000 is past a Duration's range (about 292 years)`, and so do `+`, `-`, `mul_int` and `div_int` past it, and `Instant`'s `add`, `since` and `elapsed`. The exception is `abs()` of the most negative duration, which gives the longest positive one, 1 ns shorter, as Go's `Duration.Abs` does.
 
+**Time zones** ([[MYLA-1639]], [[lib/std/time/zone.my]])
+
+- Three things are three values: a moment is a `DateTime` in UTC, a place's rules are a `Zone`, and a moment there is a `Zoned` with both dates and times and the offset. The civil date and time in a zone is a `DateTime` too, not a type of its own: everything that reads or writes one (`weekday`, `add`, `format_date`, std.i18n) serves both, at the price that a `local` can be mistaken for a moment (D1025, proposed). `Zoned` is std.time's, so that a text with an offset needs no zone.
+- std.time.zone is a module of its own because std.time is imported by std.test, std.log and others, which would check it and std.fs for nothing.
+- No table is in a binary. Data comes from TZif files; Windows gives rules by year (`std.platform`'s `zone_data`, by functions looked up with `GetProcAddress`, so no import and no seed changes); the page's host makes TZif files of what `Intl` answers ([[tools/wasm/visitor.mjs]], opened under `/usr/share/zoneinfo` by a MemFs's `lazy`). The interpreter answers `zone_data` itself, as `locale_names`.
+- `at` and `from_local` can't fail. A time within a day of the years 1 and 9999 may have a `local` just outside them: a `Result` in every call for that alone would have been in everybody's way.
+- A rule's year is looked at with its neighbours, so a summer that spans New Year, or lasts all year (RFC 9636's `XXX3EDT4,0/0,J365/23`), has no gap there. glibc's `date` has an hour of winter in it, and Python's zoneinfo takes `J59` a day late in leap years and `n` a day early: the tests ask each only what it gets right.
+- Windows has no IANA names. A table of them (CLDR's windowsZones: 142 Windows zones, 589 names) would be one string constant of 12 KB, 4.4 KB deflated, in programs that call `named` on Windows only (D1026, proposed); until then `named` knows Windows' own names there, or any with `TZDIR`.
+
 **Text**
 
 - `format_date(t) -> str`: `2026-11-07`

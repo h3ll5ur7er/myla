@@ -39,7 +39,7 @@ fs.mkdirSync(play, { recursive: true });
 if (!skipWasm || !fs.existsSync(path.join(play, "play.wasm"))) {
   myla(["build", "selfhost/play_main.my", "--target", "wasm32-wasi", "-o", path.join(play, "play.wasm")]);
 }
-for (const f of ["myla.mjs", "wasi.mjs", "mem_fs.mjs"]) fs.copyFileSync(path.join(REPO_ROOT, "tools", "wasm", f), path.join(play, f));
+for (const f of ["myla.mjs", "wasi.mjs", "mem_fs.mjs", "visitor.mjs"]) fs.copyFileSync(path.join(REPO_ROOT, "tools", "wasm", f), path.join(play, f));
 fs.copyFileSync(path.join(SITE, "src", "worker", "myla.worker.mjs"), path.join(play, "worker.mjs"));
 
 // --- the live UI demos (MYLA-1146) ---------------------------------------------------
@@ -64,7 +64,7 @@ for (const d of DEMOS) {
     source: fs.readFileSync(path.join(REPO_ROOT, d.file), "utf8") });
 }
 fs.writeFileSync(path.join(demos, "demos.json"), JSON.stringify(shown));
-for (const f of ["window_host.mjs", "canvas.mjs", "mirror.mjs", "wasi.mjs", "mem_fs.mjs"]) {
+for (const f of ["window_host.mjs", "canvas.mjs", "mirror.mjs", "wasi.mjs", "mem_fs.mjs", "visitor.mjs"]) {
   fs.copyFileSync(path.join(REPO_ROOT, "tools", "wasm", f), path.join(demos, f));
 }
 

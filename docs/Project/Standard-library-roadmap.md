@@ -149,7 +149,7 @@ Three questions for the owner are worth deciding before the first module is writ
 | # | Name | Where | What | Use | Size | Needs | Priority | Task |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 60 | Command-line arguments | `std.args` | flags, options, positional arguments, subcommands and generated help; the tools in Myla each parse theirs by hand | 7 | 3 |  | 25 | [[MYLA-333]] |
-| 61 | Date and time | `std.time` | UTC civil time from the clock, durations, ISO 8601 and RFC 3339 parsing and printing, weekdays; time zones (tzdata) later | 7 | 3 |  | 30 | [[MYLA-334]] |
+| 61 | Date and time | `std.time` | UTC civil time from the clock, durations, ISO 8601 and RFC 3339 parsing and printing, weekdays; time zones from the system's data ([[MYLA-1639]]) | 7 | 3 |  | 30 | [[MYLA-334]] |
 | 62 | Logging | `std.log` | levels, to the standard error, a timestamp, the level from an environment variable | 5 | 1 |  | 36 | [[MYLA-334]] |
 | 63 | Terminal | `std.term` | ANSI colours and styles, `is_tty`, the terminal's size, raw mode for line editing (the REPL) | 4 | 2 |  | 52 | [[MYLA-350]] |
 | 64 | Signals | `std.signal` | SIGINT and SIGTERM handled, for a clean shutdown, as an async event | 3 | 3 | primitives per target | 64 | [[MYLA-350]] |

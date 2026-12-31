@@ -3327,6 +3327,123 @@ pub fun locale_names() -> [str] {
     return out
 }
 
+// What of a DYNAMIC_TIME_ZONE_INFORMATION `zone_data` reads: its first 172
+// bytes are the TIME_ZONE_INFORMATION of one year.
+const TZI_STANDARD_DATE: int64 = 68
+const TZI_STANDARD_BIAS: int64 = 84
+const TZI_DAYLIGHT_DATE: int64 = 152
+const TZI_DAYLIGHT_BIAS: int64 = 168
+const TZI_KEY: int64 = 172
+const TZI_NO_DAYLIGHT: int64 = 428
+const TZI_SIZE: int64 = 432
+const ERROR_SUCCESS: int64 = 0
+
+// The rules of the time zone Windows calls `name` (`W. Europe Standard
+// Time`), or of the system's own for "", for std.time.zone (MYLA-1639): its
+// name, and eleven numbers for each year Windows has rules of its own for,
+// ascending: the year; the seconds the standard and the summer clock are
+// ahead of UTC; the change to summer time and the one back, each its month
+// (0: no summer time), weekday from Sunday's 0, week (5 the last; 0: the
+// number before is the day of the month) and seconds after midnight on the
+// clock until then. Without rules by year, one row, of the year 0. No rows:
+// no such zone. The functions are advapi32's and kernel32's, looked up when
+// asked for, so that no program imports them and no seed needs to know them.
+pub fun zone_data(name: str) -> (str, [int64]) {
+    let zone = __alloc(TZI_SIZE)
+    zero_bytes(zone, TZI_SIZE)
+    if !find_zone(name, zone) {
+        __free(zone)
+        return ("", [])
+    }
+    let key = utf8_of(units_at(zone + TZI_KEY, wide_len(zone + TZI_KEY)), 0, wide_len(zone + TZI_KEY) as int)
+    var rows: [int64] = []
+    // "adjust for daylight saving time" turned off: the standard clock
+    let fixed = name == "" && __load8(zone + TZI_NO_DAYLIGHT) != 0
+    let years = system_function("advapi32.dll", "GetDynamicTimeZoneInformationEffectiveYears")
+    let of_year = system_function("kernel32.dll", "GetTimeZoneInformationForYear")
+    let ends = __alloc(16)
+    zero_bytes(ends, 16)
+    if !fixed && years != 0 && of_year != 0 && __syscall(years, zone, ends, ends + 8) & LOW32 == ERROR_SUCCESS {
+        let info = __alloc(TZI_SIZE)
+        for year in __load64(ends) & LOW32..(__load64(ends + 8) & LOW32) + 1 {
+            zero_bytes(info, TZI_SIZE)
+            if ok(__syscall(of_year, year, zone, info)) {
+                rows = with_year(rows, year, info, false)
+            }
+        }
+        __free(info)
+    }
+    if rows.len() == 0 {
+        rows = with_year(rows, 0, zone, fixed)
+    }
+    __free(ends)
+    __free(zone)
+    return (key, rows)
+}
+
+// The DYNAMIC_TIME_ZONE_INFORMATION of `name`, or of the system's zone for
+// "", written to `zone`, if there is one.
+fun find_zone(name: str, zone: int64) -> bool {
+    if name == "" {
+        let current = system_function("kernel32.dll", "GetDynamicTimeZoneInformation")
+        // TIME_ZONE_ID_INVALID is all ones
+        return current != 0 && __syscall(current, zone, 0, 0) & LOW32 != LOW32
+    }
+    let every = system_function("advapi32.dll", "EnumDynamicTimeZoneInformation")
+    if every == 0 {
+        return false
+    }
+    let wanted = units_of(name)
+    var i: int64 = 0
+    while __syscall(every, i, zone, 0) & LOW32 == ERROR_SUCCESS {
+        if units_at(zone + TZI_KEY, wide_len(zone + TZI_KEY)) == wanted {
+            return true
+        }
+        i += 1
+    }
+    return false
+}
+
+// `rows` and the row of `year` read from the TIME_ZONE_INFORMATION `info`,
+// without summer time if `fixed`.
+fun with_year(rows: [int64], year: int64, info: int64, fixed: bool) -> [int64] {
+    // its biases are minutes behind UTC
+    let bias = long_at(info)
+    var out = rows
+    out.push(year)
+    out.push(-60 * (bias + long_at(info + TZI_STANDARD_BIAS)))
+    out.push(-60 * (bias + long_at(info + TZI_DAYLIGHT_BIAS)))
+    for date in [info + TZI_DAYLIGHT_DATE, info + TZI_STANDARD_DATE] {
+        // a SYSTEMTIME: year, month, weekday, day or week, hour, minute,
+        // second, millisecond. One with a year is that day
+        let dated = unit(date) != 0
+        out.push(if fixed { 0 } else { unit(date + 2) })
+        out.push(if dated { unit(date + 6) } else { unit(date + 4) })
+        out.push(if dated { 0 } else { unit(date + 6) })
+        // 23:59:59.999 stands for midnight
+        out.push(unit(date + 8) * 3600 + unit(date + 10) * 60 + unit(date + 12) + (if unit(date + 14) >= 999 { 1i64 } else { 0i64 }))
+    }
+    return out
+}
+
+// The LONG at `p`.
+fun long_at(p: int64) -> int64 {
+    return (__load64(p) & LOW32) as int32 as int64
+}
+
+// The function `name` of the system's `dll`, or 0.
+fun system_function(dll: str, name: str) -> int64 {
+    let d = spawn_wide(dll)
+    // LOAD_LIBRARY_SEARCH_SYSTEM32
+    let h = __syscall(__rt_get("__imp_LoadLibraryExW"), d, 0, 2048)
+    __free(d)
+    if h == 0 {
+        return 0
+    }
+    let n = name + "\0"
+    return __syscall(__rt_get("__imp_GetProcAddress"), h, __addr_of(n) + 8, 0)
+}
+
 // --- sockets and the I/O completion port (MYLA-706: ws2_32, D212) ----------------------
 // What std.net needs, over Winsock 2 (`WSAStartup` before the first socket,
 // `sock_open`). A socket is a SOCKET, which std.rt's handle table holds

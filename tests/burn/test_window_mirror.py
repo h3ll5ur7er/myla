@@ -52,7 +52,7 @@ from .test_window_page import _have_playwright
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
 _DATA = os.path.join(_REPO, "tests", "burn", "data")
-PAGE_FILES = ("window.html", "window_host.mjs", "canvas.mjs", "mirror.mjs", "wasi.mjs", "mem_fs.mjs")
+PAGE_FILES = ("window.html", "window_host.mjs", "canvas.mjs", "mirror.mjs", "wasi.mjs", "mem_fs.mjs", "visitor.mjs")
 # the programs: the website's demos (website/scripts/prepare.mjs) and the
 # kinds of elements
 PROGRAMS = {"counter": "examples/ui_counter.my", "settings": "examples/ui_settings.my", "todo": "examples/ui_todo.my",
