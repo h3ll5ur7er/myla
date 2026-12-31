@@ -1639,6 +1639,7 @@ async fun the_steps() {
     // receiver waiting
     let again = await q.recv(true)
     assert(slot_of(again) == slot_of(late), "a slot reused")
+    assert(!(await notifier_of(late).wait_timeout(0)), "the old notifier closed, its wake with it")
     assert(notifier_of(again) != notifier_of(late), "a new notifier")
     assert(!(await notifier_of(again).wait_timeout(0)), "no wake left behind")
     assert(said(await settle_after(q, again, true)) == "pending", "not served: wait again")
@@ -1690,6 +1691,17 @@ async fun the_steps() {
     assert(said(await settle_after(q, left, true)) == "closed", "a waiting receiver")
     assert(said(await q.send(12, true)) == "closed", "no more sends")
     assert(said(await q.recv(true)) == "closed", "closed and drained")
+}
+
+// The first slot of all is a waiter's as any other.
+#test
+async fun the_first_waiting_sender() {
+    let q: Queue<int> = queue(1)
+    assert(said(await q.send(1, true)) == "sent", "room")
+    let w = await q.send(2, true)
+    assert(said(w) == "wait 0", "no room")
+    assert(said(await q.recv(false)) == "got 1" && await q.len() == 1, "its value moved in")
+    assert(said(await settle_after(q, w, true)) == "sent", "the sender done")
 }
 
 // A rendezvous's steps: a value goes from a sender to a receiver directly.
@@ -1932,13 +1944,22 @@ async fun pool_in_order() {
         let got = await pool(n, xs, async (x: int) => await square_later(x))
         assert(got == want, f"{n} workers: in the order of the jobs")
     }
+    let no_functions: [async () -> int] = []
+    assert((await all(no_functions)).len() == 0, "no functions")
     let no_jobs: [int] = []
     let none = await pool(3, no_jobs, async (x: int) => x)
     assert(none.len() == 0, "no jobs")
 }
 
+// Every result once, whatever the number of workers (at least one works).
 #test
 async fun workers_as_they_finish() {
+    for n in [0, 4] {
+        await squares_by(n)
+    }
+}
+
+async fun squares_by(workers_at_once: int) {
     let jobs: Channel<int> = channel(2)
     let results: Channel<int> = unbounded()
     var xs: [int] = []
@@ -1946,7 +1967,7 @@ async fun workers_as_they_finish() {
         xs.push(i)
     }
     async let sent = send_all(jobs, xs)
-    async let done = workers(4, jobs, results, async (x: int) => await square_later(x))
+    async let done = workers(workers_at_once, jobs, results, async (x: int) => await square_later(x))
     let n = await sent
     await jobs.close()
     assert((await done) == 40 && n == 40, "every job done")
@@ -2292,7 +2313,8 @@ async fun group_starts() {
         let gauge = Gauge { now: 0, most: 0, ended: 0 }
         let open = notifier()
         let gate = Gate { came: [], want: want, open: open }
-        let n = await group_with(group_options().limit(limit), async (g: Group<int>) => {
+        let o = if limit == 0 { group_options() } else { group_options().limit(limit) }
+        let n = await group_with(o, async (g: Group<int>) => {
             for i in 0..6 {
                 let id = await g.spawn(async () => await gauged_through(gauge, gate, open, i))
             }
@@ -2420,6 +2442,26 @@ async fun group_leaves_no_notifier() {
     })
     let g = await k.kept()
     g.finished.notify_all()
+}
+
+// ... by a task that was asked to stop, which would run the function itself.
+#test()[panic("spawn on a task group that has ended")]
+async fun group_spawn_after_its_end_by_a_cancelled_task() {
+    let k = Keeper { g: None }
+    let r = await group(async (g: Group<int>) => {
+        await k.keep(g)
+        return 0
+    })
+    async let late = spawns_when_cancelled(await k.kept())
+    cancel(late)
+    let id = await late
+}
+
+async fun spawns_when_cancelled(g: Group<int>) -> TaskId {
+    while !cancelled() {
+        await yield()
+    }
+    return await g.spawn(async () => 1)
 }
 
 #test()[panic("spawn on a task group that has ended")]
