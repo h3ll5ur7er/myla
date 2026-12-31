@@ -40,10 +40,10 @@ EVERY = sorted("tests.burn." + os.path.basename(f)[:-3]
                for f in glob.glob(os.path.join(_REPO, "tests", "burn", "test_*.py")))
 
 
-def jobs() -> dict[str, str]:
-    """The jobs of CI's workflow: each one's lines, by its name (read as
-    text: Python has no YAML of its own)."""
-    with open(os.path.join(_REPO, ".github", "workflows", "ci.yml"), encoding="utf-8") as fh:
+def jobs(workflow: str = "ci") -> dict[str, str]:
+    """The jobs of a workflow: each one's lines, by its name (read as text:
+    Python has no YAML of its own)."""
+    with open(os.path.join(_REPO, ".github", "workflows", workflow + ".yml"), encoding="utf-8") as fh:
         text = fh.read().partition("\njobs:\n")[2]
     parts = re.split(r"^  ([\w-]+):\n", text, flags=re.M)
     return dict(zip(parts[1::2], parts[2::2]))
@@ -243,9 +243,22 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(sorted(held), EVERY)
 
     def test_the_scripts_it_runs_are_there(self):
-        used = {m for job in jobs().values() for m in re.findall(r"(?<![\w/])scripts/[\w-]+\.(?:py|sh)", job)}
+        used = {m for w in ("ci", "benchmarks") for job in jobs(w).values() for m in re.findall(r"(?<![\w/])scripts/[\w-]+\.(?:py|sh)", job)}
         self.assertIn("scripts/play-module.py", used)
         self.assertEqual([m for m in sorted(used) if not os.path.exists(os.path.join(_REPO, m))], [])
+
+    def test_no_step_s_name_breaks_the_yaml(self):
+        for path in glob.glob(os.path.join(_REPO, ".github", "**", "*.yml"), recursive=True):
+            with open(path, encoding="utf-8") as fh:
+                names = re.findall(r"^[ -]*(?:name|description): (.*)$", fh.read(), re.M)
+            self.assertGreater(len(names), 1, path)
+            self.assertEqual([n for n in names if ": " in n or " #" in n], [], path)
+
+    def test_the_benchmarks_are_measured_only_when_asked(self):
+        # their time is nobody's to wait for on a pull request (MYLA-270)
+        with open(os.path.join(_REPO, ".github", "workflows", "benchmarks.yml"), encoding="utf-8") as fh:
+            on = fh.read().partition("\non:\n")[2].partition("\njobs:\n")[0]
+        self.assertEqual(re.findall(r"^  ([\w-]+):", on, re.M), ["workflow_dispatch"])
 
     def test_the_suites_it_names_are_there(self):
         for name, job in jobs().items():

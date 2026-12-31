@@ -71,6 +71,9 @@ GROUPS = {
     "wasm": Group(CLANG, CLANG_TOOLS),
     "browser": Group(CLANG, CLANG_TOOLS, CHROMIUM),
     "windows": Group([*CLANG, "llvm"], [*CLANG_TOOLS, "llvm-dlltool"]),
+    # the wasm versions in C need a libc for WASI and clang's helpers for wasm
+    "benchmarks": Group([*CLANG, "wasi-libc", "libclang-rt-18-dev-wasm32", "valgrind"],
+                        ["gcc", *CLANG_TOOLS, "a C program for WASI", "an instruction counter"]),
     "gdb": Group(["gdb"], ["gdb"]),
     "just": Group(["just"], ["just"]),
 }
@@ -81,6 +84,9 @@ PROBES: dict[str, Callable[[], bool]] = {
     "Atspi for Python": lambda: python("import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi"),
     "libxkbcommon": lambda: python("import ctypes; ctypes.CDLL('libxkbcommon.so.0')"),
     "xkb-data": lambda: os.path.exists("/usr/share/X11/xkb/rules/evdev"),
+    "a C program for WASI": lambda: subprocess.run(
+        ["clang", "--target=wasm32-wasi", "--sysroot=/usr", "-x", "c", "-", "-lm", "-o", "/dev/null"],
+        input=b"#include <stdio.h>\nint main(void) { return puts(\"\") < 0; }\n", capture_output=True).returncode == 0,
     "ibus-unikey": lambda: os.path.exists("/usr/share/ibus/component/unikey.xml"),
     # (that it is there isn't enough: valgrind ends at an instruction it doesn't know)
     "an instruction counter": lambda: shutil.which("valgrind") is not None and b"Collected" in subprocess.run(
