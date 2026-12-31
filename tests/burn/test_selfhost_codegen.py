@@ -1712,7 +1712,7 @@ class SelfHostedCodegenParity(unittest.TestCase):
             self.assertEqual(self._build_and_run(asm), ("6001023\n-8223372035354775801\n", 0))
         body = self._function_asm(asm, "scale")
         for k in ["10", "7", "-3", "3000000"]:
-            self.assertRegex(body, r"imul[lq] \$" + k + r", %r[0-9a-z]+, %r[0-9a-z]+\n", body)
+            self.assertRegex(body, r"imul[lq] \$" + k + r", %[er][0-9a-z]+, %[er][0-9a-z]+\n", body)
         self.assertNotIn(", %rax, %rax", body, body)
 
     @unittest.skipUnless(READS_X86, X86_REASON)
@@ -1934,9 +1934,12 @@ class SelfHostedCodegenParity(unittest.TestCase):
             frame = [l.strip() for l in body.split("\n") if "(%rbp)" in l]
             for line in frame:
                 self.assertRegex(line, rf"^movq ({saved}, -\d+\(%rbp\)|-\d+\(%rbp\), {saved})$", body)
-            self.assertRegex(body, rf"movq %rdi, ({saved}|{scratch})", body)
         squares = self._function_asm(asm, "sum_squares")
         self.assertRegex(squares, scratch)
+        # the parameter that nothing calls over is read where it came (MYLA-2604)
+        self.assertRegex(squares, r"cmpq %rdi, %r")
+        self.assertNotIn("movq %rdi, ", squares)
+        self.assertRegex(self._function_asm(asm, "Acc.run"), rf"movq %rdi, {saved}")
         self.assertNotRegex(squares, rf"movq {saved}, -\d+\(%rbp\)")
         # the loop of `Acc.run` calls `fib`: what lives across it stays in
         # the callee-saved registers
