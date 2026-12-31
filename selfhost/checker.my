@@ -3192,6 +3192,7 @@ pub struct Checker {
     prelude_from: int32,            // the first node id of the prelude's declarations, which every module sees
     std_impls: [int32: DeclOrigin], // the standard library's impls by node id (the loader's): their methods are its code (MYLA-320); and an entry std module's functions (MYLA-388)
     mutating_calls: [int32: str],   // the calls of a `var self` method in an actor's methods, by node id, with the method (`Tin.take`; "" through a bound): D95 counts one on a field of `self` as a change of it (MYLA-394)
+    async_methods: [AsyncMethod],   // the actors' async methods checked, but for those that silence it: D95's walks wait for every body (MYLA-2560)
     renames: [int32: str],          // a callee's node id -> the name it stands for, put in by `fill_in`: `cancel` inside std.task is `std$task$cancel` (MYLA-388)
     // `#allow` (D161): the warnings the function being checked silences
     // (`primitive`, `primitive:__poll`, `reentrancy`), and the impl block's
@@ -3309,7 +3310,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], trait_handovers: [], become_values: [], fn_links: [], call_fn: Type.TBool,
         actors: [:], conc_line: 0, conc_col: 0, conc_sp: no_span(), conc_node: -1, in_async: false, self_assignable: false, actor_self: "", builtin_as_method: false, cur_key: "",
         lams: [], awaited: [:], call_key: "", call_trait: "", call_async: false, awaitable: [:], plain_awaits: [:], suspended: -1, task_init: false, task_base: 0, task_own: -1, in_guard: false, neg_lit: -1,
-        task_line: 0, task_col: 0, task_sp: no_span(), task_node: -1, passes_frames: false, bcodes: builtin_codes(), fill_decls: [:], renames: [:], mutating_calls: [:],
+        task_line: 0, task_col: 0, task_sp: no_span(), task_node: -1, passes_frames: false, bcodes: builtin_codes(), fill_decls: [:], renames: [:], mutating_calls: [:], async_methods: [],
     }
 }
 
@@ -13085,6 +13086,7 @@ impl Checker {
         self.hand_to_impls()
         self.check_become_words()
         self.check_instance_growth()
+        if self.errs.len() == 0 { self.warn_reentrancy() }
         if self.errs.len() > 0 { return Err(unmangled_all(self.errs, self.known_names())) }
         if self.warnings.len() > 0 { self.warnings = unmangled_all(sort_by_place(self.warnings), self.known_names()) }
         return Ok(0)
@@ -13404,28 +13406,37 @@ impl Checker {
         self.allowed = allowed_warnings(concat_attrs(fd.attributes, self.impl_allows))
         match self.check_function(fd) {
             Ok(x) => {
-                // an actor's async method: its state changed after an `await`
-                // on the strength of what was read before it (D95, MYLA-146)
-                if fd.is_async && self.actor_self != "" {
-                    match fd.body {
-                        Some(b) => {
-                            let (changes, examines) = self.self_effects(self.actor_self)
-                            var r = new_reentrancy(changes, examines, self.mutating_calls, self.plain_awaits)
-                            r.block(b)
-                            if r.waiting.len() > 0 {
-                                var steady: [str: bool] = [:]
-                                for w in r.waiting { if w.method != "" && self.keeps_field(w.field, w.method) { steady[w.field + " " + w.method] = true } }
-                                r.settle((field, flag) => self.left_alone(fd.name, field, flag), (field, method) => steady.contains(field + " " + method))
-                            }
-                            if !contains_str(self.allowed, "reentrancy") {
-                                for w in r.out { self.warnings.push(CheckErr { line: w.line, col: w.col, sp: w.sp, msg: w.msg, decl: id, notes: w.notes }) }
-                            }
-                        },
-                        None => {},
-                    }
+                if fd.is_async && self.actor_self != "" && !contains_str(self.allowed, "reentrancy") {
+                    self.async_methods.push(AsyncMethod { decl: id, fd: fd, key: self.actor_self })
                 }
             },
             Err(e) => { self.note(e) },
+        }
+    }
+
+    // The reentrancy warnings of the actors' async methods: state changed
+    // after an `await` on the strength of what was read before it (D95,
+    // MYLA-146). Once every body is checked, as only that tells which calls
+    // change what they are called on (`mutating_calls`), also in a method
+    // declared further down (MYLA-2560).
+    fun warn_reentrancy(var self) {
+        var effects: ([str: [str]], [str: [str]]) = ([:], [:])
+        var of = ""
+        for m in self.async_methods {
+            let Some(b) = m.fd.body else { continue }
+            if m.key != of {
+                of = m.key
+                effects = self.self_effects(of)
+            }
+            self.actor_self = m.key
+            var r = new_reentrancy(effects.0, effects.1, self.mutating_calls, self.plain_awaits)
+            r.block(b)
+            if r.waiting.len() > 0 {
+                var steady: [str: bool] = [:]
+                for w in r.waiting { if w.method != "" && self.keeps_field(w.field, w.method) { steady[w.field + " " + w.method] = true } }
+                r.settle((field, flag) => self.left_alone(m.fd.name, field, flag), (field, method) => steady.contains(field + " " + method))
+            }
+            for w in r.out { self.warnings.push(CheckErr { line: w.line, col: w.col, sp: w.sp, msg: w.msg, decl: m.decl, notes: w.notes }) }
         }
     }
 
@@ -13928,6 +13939,8 @@ fun errors_of(src: str) -> [str] {
 #test("actor P { n: int }\nimpl P { fun charge(var self) -> int { return 1 } }\nactor S { items: [int] }\nimpl S { async fun sell(var self, p: P) -> int { let ok = self.items.len() > 0 && await p.charge() > 0 && self.items.pop() > 0\nreturn 0 } }")[["'self.items' was checked before an 'await' and is changed after it: another call to this actor may have changed it meanwhile"]]
 #test("actor P { n: int }\nimpl P { fun charge(var self) -> int { return 1 } }\nactor S { items: [int] }\nimpl S { async fun sell(var self, p: P) -> int { if self.items.len() == 0 { return 0 }\nlet paid = await p.charge()\nif self.items.len() > 0 && self.items.pop() > 0 { return 1 }\nlet ok = self.items.len() > 0 && self.items.pop() > 0\nreturn 0 } }")[[]]
 #test("actor P { n: int }\nimpl P { fun charge(var self) -> int { return 1 } }\nactor S { items: [int] }\nimpl S { async fun sell(var self, p: P) -> int { if self.items.len() == 0 { return 0 }\nlet x = self.items.pop() + await p.charge()\nreturn x } }")[[]]
+// a change made in a method declared after the async one (MYLA-2560)
+#test("actor P { n: int }\nimpl P { fun charge(var self) -> int { return 1 } }\nstruct C { n: int }\nimpl C { fun bump(var self) { self.n += 1 } }\nactor S { c: C }\nimpl S { async fun sell(var self, p: P) -> int { if self.c.n > 9 { return 0 }\nlet paid = await p.charge()\nself.take()\nreturn 1 }\nfun take(var self) { self.c.bump() } }")[["'self.c' was checked before an 'await' and is changed after it: another call to this actor may have changed it meanwhile"]]
 fun warnings_of(src: str) -> [str] {
     var out: [str] = []
     for w in checker_on(src).warnings { out.push(w.msg) }
@@ -15935,6 +15948,10 @@ struct Flow { checked: [str: Seen], locals: [str: Taint], off: [str], held: str,
 // A way that leaves a block: what it knew there, and whether it stays in the
 // function (`break`, `continue`).
 struct Exit { flow: Flow, in_loop: bool }
+
+// An async method (of the declaration `decl`) of the actor with the key `key`,
+// with its body.
+struct AsyncMethod { decl: int32, fd: FunData, key: str }
 
 // An awaited `var self` call on a field of the state (MYLA-2552), a warning
 // unless nothing can be lost (`Reentrancy.settle`): the method it calls
