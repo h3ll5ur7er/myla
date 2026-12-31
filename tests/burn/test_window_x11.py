@@ -403,6 +403,10 @@ class Pointer(Clients):
             x.focus(wid)
             self.says(p, "served", "errors 0", "errors 0")
             self.assertIn(0xff000000, x.pointer(wid, 30, 20)[4])
+        # as many as an evening's strokes: each one's ids are free for the next
+        with self.client() as x, self.program("brush", "brushes", "50", "serve") as (p, wid):
+            self.says(p, "errors 0", "errors 0")
+            self.assertEqual(x.pointer(wid, 30, 20)[4], (0x80800000,) * 100 + (0,) * 100)
 
 
 if __name__ == "__main__":

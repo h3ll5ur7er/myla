@@ -89,6 +89,13 @@ async fun main() {
             }
             w.set_cursor(Cursor.Picture(CursorImage { image: img, x: 7, y: 9 }))
             print(f"errors {w.protocol_errors()}")
+        } else if what == "brushes" {
+            let shape = w.cursor()
+            for n in 0..num.parse_int(args[i]).unwrap_or(0) as int {
+                w.set_cursor(shape)
+            }
+            i += 1
+            print(f"errors {w.protocol_errors()}")
         } else if what == "wait" {
             // (nobody is answered)
             await task.sleep(num.parse_int(args[i]).unwrap_or(0) as int)

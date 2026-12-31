@@ -1378,10 +1378,14 @@ pub struct Conn {
     priv primary: Option<Offer>,
     priv sending: [Sending],
     // the cursor font (0 until opened), the cursors made, by shape, and that
-    // of the program's last picture (0: none)
+    // of the program's last picture (0: none) with the ids those have in
+    // turn, the later one first
     priv cursor_font: int64,
     priv cursors: [int: int64],
     priv own_cursor: int64,
+    priv own_ids: (int64, int64),
+    // the first of three ids for what a cursor is made with, free again after
+    priv studio: int64,
     // RENDER's opcode (0 before it is asked for, -1 for none) and its format
     // of pictures with an alpha
     priv render: int,
@@ -1528,7 +1532,7 @@ pub fun connect(display: str) -> Result<Conn, XError> {
                    root_height: 0, white: 0, red_mask: 0, green_mask: 0, blue_mask: 0, bits_per_pixel: 0 },
                    buf: [], pos: 0, held: [], seq: 0, next_id: 0, max_units: 0, big: false, keysyms: [], per: 0,
                    window: 0, gc: 0, wm_delete: 0, wm_protocols: 0, net_wm_name: 0, utf8_string: 0, atoms: None,
-                   clipboard: None, primary: None, sending: [], cursor_font: 0, cursors: [:], own_cursor: 0, render: 0, argb: 0, errors: 0,
+                   clipboard: None, primary: None, sending: [], cursor_font: 0, cursors: [:], own_cursor: 0, own_ids: (0, 0), studio: 0, render: 0, argb: 0, errors: 0,
                    shared: nothing_shared() }
     match c.handshake(name, data) {
         Ok(()) => {}
@@ -2321,7 +2325,14 @@ impl Conn {
     fun set_cursor(var self, shape: int, own: Option<CursorPicture>) -> Result<(), XError> {
         var cid: int64 = 0
         if let Some(p) = own {
-            cid = self.picture_cursor(p)?
+            // two ids in turn: a picture may come with every frame, and the
+            // server has two million ids for this client
+            let (a, b) = self.own_ids
+            let next = if b == 0 { self.new_id() } else { b }
+            self.own_ids = (next, a)
+            if self.picture_cursor(p, next)? {
+                cid = next
+            }
         }
         let made = cid
         if cid == 0 {
@@ -2345,8 +2356,8 @@ impl Conn {
         let size = num.parse_int(resource_of(text, "Xcursor.size").unwrap_or("")).unwrap_or(0) as int
         let normal = if size > 0 { size } else { (24.0 * scale_of_resources(text)) as int }
         if let Some(p) = cursors.theme_cursor(cursors.theme_names(shape), cursors.cursor_size(normal), theme) {
-            let cid = self.picture_cursor(p)?
-            if cid != 0 {
+            let cid = self.new_id()
+            if self.picture_cursor(p, cid)? {
                 return Ok(cid)
             }
         }
@@ -2359,9 +2370,10 @@ impl Conn {
         return Ok(cid)
     }
 
-    // A cursor of the picture `p`, by the RENDER extension: 0 where the
-    // server has none, or for a picture past the largest request.
-    priv fun picture_cursor(var self, p: CursorPicture) -> Result<int64, XError> {
+    // The cursor `cid` made of the picture `p`, by the RENDER extension:
+    // false where the server has none, or for a picture past the largest
+    // request.
+    priv fun picture_cursor(var self, p: CursorPicture, cid: int64) -> Result<bool, XError> {
         if self.render == 0 {
             self.render = -1
             let q = self.reply(query_extension("RENDER"))?
@@ -2373,9 +2385,13 @@ impl Conn {
             }
         }
         if self.render < 0 || (p.data.len() / 4) as int64 + 7 > self.max_units {
-            return Ok(0)
+            return Ok(false)
         }
-        let (pixmap, gc, picture, cid) = (self.new_id(), self.new_id(), self.new_id(), self.new_id())
+        if self.studio == 0 {
+            self.studio = self.new_id()
+            self.next_id += 2
+        }
+        let (pixmap, gc, picture) = (self.studio, self.studio + 1, self.studio + 2)
         let a = self.send(create_pixmap(pixmap, self.setup.root, p.width, p.height, 32))?
         let g = self.send(create_gc(gc, pixmap))?
         self.write(put_image(pixmap, gc, p.width, p.height, 0, 0, 32, self.big))?
@@ -2388,7 +2404,7 @@ impl Conn {
         var o = request(self.render, 7)                       // FreePicture
         o.u32(picture)
         let f = self.send(o.done())?
-        return Ok(cid)
+        return Ok(true)
     }
 
     // The frame's theme variant: `_GTK_THEME_VARIANT` "dark" or "light",

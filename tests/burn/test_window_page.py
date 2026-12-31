@@ -360,6 +360,46 @@ class PageInBrowser(unittest.TestCase):
                 n += 1
             return frames
 
+    def test_a_programs_own_pointer(self):
+        """A picture of 8 by 4 at the scale 2, its left half clear: the style
+        the browser takes, and the picture in it."""
+        script = """
+const { readFileSync } = require("node:fs");
+const { chromium } = require("playwright");
+(async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage();
+  await page.route("http://page/**", (route) => {
+    const name = new URL(route.request().url()).pathname.slice(1);
+    return name === "" ? route.fulfill({ contentType: "text/html", body: "<canvas></canvas>" })
+      : route.fulfill({ contentType: "text/javascript", body: readFileSync(`tools/wasm/${name}`, "utf8") });
+  });
+  await page.goto("http://page/");
+  const got = await page.evaluate(async () => {
+    const { PageCanvas } = await import("http://page/window_host.mjs");
+    const canvas = document.querySelector("canvas");
+    const host = Object.assign(Object.create(PageCanvas.prototype), { canvas, scale: 2 });
+    const rgba = new Uint8ClampedArray(8 * 4 * 4);
+    for (let i = 0; i < 32; i++) if (i % 8 >= 4) rgba.set([200, 0, 0, 255], i * 4);
+    host.showCursorPicture(rgba, 8, 4, 6, 3);
+    const style = getComputedStyle(canvas).cursor;
+    const img = new Image();
+    img.src = style.match(/"(.*)"/)[1];
+    await img.decode();
+    const c = document.createElement("canvas").getContext("2d");
+    c.drawImage(img, 0, 0);
+    return { size: [img.width, img.height], after: style.slice(style.indexOf(")") + 1),
+             row: [...c.getImageData(0, 0, 4, 1).data] };
+  });
+  console.log(JSON.stringify(got));
+  await browser.close();
+})();
+"""
+        p = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=120, cwd=_REPO)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout), {"size": [4, 2], "after": " 3 1, default",
+                                                "row": [0] * 8 + [200, 0, 0, 255] * 2})
+
     def test_the_examples_in_a_page(self):
         import base64
         with tempfile.TemporaryDirectory() as tmp:
