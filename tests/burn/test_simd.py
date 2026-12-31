@@ -30,7 +30,7 @@ import tempfile
 import unittest
 
 from ._native import (CAN_BUILD_NATIVE, READS_X86, SKIP_REASON, TEST_TARGET, X86_REASON, Program, assemble, native_build, run_argv, selfhost_run,
-                      target_flags, write_program)
+                      target_flags, shown, write_program)
 from ._simd_programs import ERROR_CASES, ERRORS, NANS, SimdPrograms, operations
 from ._tools import STDLIB_ROOT, selfhost_tool
 from .test_wasm import HAVE_WASM, RUNNER, WASM_SKIP, build_wasm
@@ -164,7 +164,7 @@ class Operations(unittest.TestCase):
                 _, err, code = selfhost_run(path, args)
                 self.assertEqual(code, 1)
                 self.assertEqual(err.splitlines()[:2], [f"runtime error: {error}",
-                                                        f"  --> {path}:{before.count(chr(10)) + 1}:{len(before) - before.rfind(chr(10))}"])
+                                                        f"  --> {shown(path)}:{before.count(chr(10)) + 1}:{len(before) - before.rfind(chr(10))}"])
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)

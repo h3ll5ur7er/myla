@@ -7,6 +7,7 @@
 // a document's project. Open documents count with their unsaved text. A
 // file's declarations are kept until its text changes.
 
+import std.str as str_m // to_lower
 import std.glob as glob
 from std.fs import read_to_string, list_dir, is_dir, is_file, is_symlink, canonical
 from ...selfhost.lexer import lex
@@ -199,7 +200,7 @@ fun walk(root: str) -> [str] {
                 if is_symlink(path) {
                     links.push(Folder { path: path, real: real_path(path), depth: d.depth + 1, rules: rules })
                 } else {
-                    todo.push(Folder { path: path, real: d.real + "/" + n, depth: d.depth + 1, rules: rules })
+                    todo.push(Folder { path: path, real: one_case(d.real + "/" + n), depth: d.depth + 1, rules: rules })
                 }
             }
         }
@@ -207,12 +208,22 @@ fun walk(root: str) -> [str] {
     return out
 }
 
-// `path` without a symbolic link, or as it is when it leads nowhere.
+// `path` without a symbolic link, or as it is when it leads nowhere: to tell
+// whether two paths are one directory, not to read it.
 fun real_path(path: str) -> str {
     return match canonical(path) {
-        Ok(p) => normalize(p),
+        Ok(p) => one_case(normalize(p)),
         Err(_) => path,
     }
+}
+
+// A path with a drive in lower case: Windows takes `C:` and `c:`, `Src` and
+// `src` for the same.
+#test("C:/Users/Ann/Src")["c:/users/ann/src"]
+#test("/home/Ann/Src")["/home/Ann/Src"]
+#test("C")["C"]
+fun one_case(path: str) -> str {
+    return if path.len() > 1 && path[1] == ':' { path.to_lower() } else { path }
 }
 
 impl Workspace {
