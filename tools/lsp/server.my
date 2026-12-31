@@ -39,6 +39,7 @@ from .index import Index, new_index, unparsed_entry, import_lines, fingerprint, 
 from .rename import Edit, name_problem, apply, shifted, text_in, units
 from .imports import import_spot, module_candidates, module_exports
 from .actions import stubs_edit
+from .comments import doc_of
 from .calls import CallSpot, call_spot, param_labels, param_name, text_of
 
 const DEBOUNCE_MS: int32 = 400
@@ -75,7 +76,7 @@ pub struct Server {
     pending: [Json],               // messages read but not handled yet, in order
     ended: bool,                   // the input ended (after the pending messages)
     index: Index,                  // what each file of the workspace refers to (MYLA-1260)
-    round: Round,                  // … and the bringing of it up to date
+    round: Round,                  // … while it is brought up to date
     fresh: int,                    // the stamp for which the index was brought up to date last (-1: none)
     fresh_dirs: [str],             // … with these packages' directories
     active: str,                   // the document a request or change was last about
@@ -276,6 +277,8 @@ impl Server {
             self.reply(id, self.references(params))
         } else if method == "textDocument/completion" {
             self.reply(id, self.completion(params))
+        } else if method == "completionItem/resolve" {
+            self.reply(id, self.completion_resolved(params))
         } else if method == "textDocument/signatureHelp" {
             self.reply(id, self.signature_help(params))
         } else if method == "textDocument/codeAction" {
@@ -618,12 +621,14 @@ impl Server {
         }
         var text = ""
         var below = ""
+        var doc = ""
         let res = self.resolution(d)
         match at_position(res, pos) {
             Some(def) => {
                 match def.kind {
                     DefKind.Global(k) => {
                         text = render(def.name, k, def.detail)
+                        doc = self.doc_comment(def.path, def.range.start, d)
                         // a `priv` member: whose it is (D395, D400)
                         if is_priv_detail(def.detail) { below = "\n\nPrivate to " + package_words(package_at(def.path, self.context(d.path).opts)) + "." }
                     },
@@ -633,17 +638,60 @@ impl Server {
             None => {
                 if res.ok { return Json.Null }
                 match best_match(d.symbols, ident) {
-                    Some(s) => { text = render(s.name, s.kind, s.detail) },
+                    Some(s) => {
+                        text = render(s.name, s.kind, s.detail)
+                        doc = self.doc_comment(d.path, s.selection.start, d)
+                    },
                     None => {
                         let matches = self.ws.lookup(ident, self.overrides(), self.context(d.path).package_dirs)
                         if matches.len() == 0 { return Json.Null }
                         text = render(matches[0].name, matches[0].kind, matches[0].detail)
+                        doc = self.doc_comment(matches[0].path, matches[0].range.start, d)
                     },
                 }
             },
         }
-        let contents = Json.Object([("kind", Json.Str("markdown")), ("value", Json.Str("```myla\n" + text + "\n```" + below))])
-        return Json.Object([("contents", contents)])
+        if doc != "" { below = below + "\n\n" + doc }
+        return Json.Object([("contents", markdown("```myla\n" + text + "\n```" + below))])
+    }
+
+    // The comment above the declaration whose name is at `at` in the file
+    // `path` (MYLA-2555), in the text `d` was resolved with when it is that
+    // document; "" without one, and for the prelude's (path "").
+    fun doc_comment(self, path: str, at: Pos, d: Doc) -> str {
+        if path == "" { return "" }
+        return doc_of(if path == d.path { d.text } else { file_text(path, self.overrides()) }, at)
+    }
+
+    // A completion item the user looks at, with its declaration's comment
+    // (`item_data` says where that is; read only now, as a list may hold
+    // hundreds from as many files). Unchanged when there is none.
+    fun completion_resolved(var self, item: Json) -> Json {
+        let data = field_or_null(item, "data")
+        var path = str_field(data, "path")
+        var at = pos_of(data)
+        var detail = ""
+        let line = str_field(data, "import")
+        if line != "" {
+            // a name of a module, `from m import name` written in `path`: the
+            // declaration it is, wherever a facade has it from
+            let r = resolve(path, line, self.context(path).opts, self.known)
+            self.known = r.known
+            let Some(def) = at_position(r, Pos { line: 0, character: units(line) }) else { return item }
+            path = def.path
+            at = def.range.start
+            detail = def.detail
+        }
+        var members: [(str, Json)] = match item {
+            Json.Object(ms) => ms,
+            _ => { return item },
+        }
+        if detail != "" && str_field(item, "detail") == "" { members.push(("detail", Json.Str(detail))) }
+        if path != "" {
+            let doc = doc_of(file_text(path, self.overrides()), at)
+            if doc != "" { members.push(("documentation", markdown(doc))) }
+        }
+        return Json.Object(members)
     }
 
     fun references(var self, params: Json) -> Json {
@@ -886,8 +934,7 @@ impl Server {
                 }
                 if def_key(l.member) == def_key(def) { decls.push(l.method) }
             }
-            // (a parameter's name only where its function is called: the file
-            // that doesn't parse needs that too, so it counts alike)
+            // a file that doesn't parse has no uses in the index (MYLA-1297)
             match self.index.left_behind(def) {
                 Some((p, line)) => { return Err(f"{base_name(p)}:{line} has '{def.name}', and the file doesn't parse, so the server can't tell whether that is this one: rename once it parses") },
                 None => {},
@@ -1296,6 +1343,8 @@ impl Server {
                 for s in module_exports(spot, d.path, self.context(d.path).opts) {
                     var members: [(str, Json)] = [("label", Json.Str(s.name)), ("kind", Json.Int(completion_kind(s.kind)))]
                     if s.detail != "" { members.push(("detail", Json.Str(s.detail))) }
+                    let written = "from " + ".".repeat(spot.dots) + spot.segments.join(".") + " import " + s.name
+                    members.push(("data", Json.Object([("path", Json.Str(d.path)), ("import", Json.Str(written))])))
                     items.push(Json.Object(members))
                 }
                 return completion_list(items)
@@ -1521,7 +1570,7 @@ impl Server {
 #test("shutdown")[false]
 fun reads_only(method: str) -> bool {
     return method == "textDocument/hover" || method == "textDocument/definition" || method == "textDocument/references"
-        || method == "textDocument/completion" || method == "textDocument/signatureHelp" || method == "textDocument/codeAction" || method == "textDocument/documentSymbol"
+        || method == "textDocument/completion" || method == "completionItem/resolve" || method == "textDocument/signatureHelp" || method == "textDocument/codeAction" || method == "textDocument/documentSymbol"
         || method == "textDocument/semanticTokens/full" || method == "myla/stdSource" || method == "textDocument/prepareRename"
         || method == "textDocument/rename" || method == "workspace/symbol"
 }
@@ -1896,7 +1945,7 @@ fun initialize_result() -> Json {
     let sync = Json.Object([("openClose", Json.Bool(true)), ("change", Json.Int(2)),
                             ("save", Json.Object([("includeText", Json.Bool(false))]))])
     let caps = Json.Object([("positionEncoding", Json.Str("utf-16")), ("textDocumentSync", sync),
-                            ("completionProvider", Json.Object([("triggerCharacters", strings(["."]))])), ("hoverProvider", Json.Bool(true)),
+                            ("completionProvider", Json.Object([("triggerCharacters", strings(["."])), ("resolveProvider", Json.Bool(true))])), ("hoverProvider", Json.Bool(true)),
                             ("signatureHelpProvider", Json.Object([("triggerCharacters", strings(["(", ","]))])),
                             ("codeActionProvider", Json.Object([("codeActionKinds", strings([QUICK_FIX]))])),
                             ("definitionProvider", Json.Bool(true)), ("referencesProvider", Json.Bool(true)),
@@ -2045,6 +2094,7 @@ fun completion_kind(k: SymKind) -> int64 {
 fun completion_item(e: Entry) -> Json {
     var members: [(str, Json)] = [("label", Json.Str(e.name)), ("kind", Json.Int(completion_kind(e.kind)))]
     if e.detail != "" { members.push(("detail", Json.Str(e.detail))) }
+    members.push(("data", item_data(e.path, e.range.start)))
     return Json.Object(members)
 }
 
@@ -2063,7 +2113,21 @@ fun def_item(d: Def) -> Json {
     }
     var members: [(str, Json)] = [("label", Json.Str(d.name)), ("kind", Json.Int(kind))]
     if detail != "" { members.push(("detail", Json.Str(detail))) }
+    match d.kind {
+        DefKind.Global(_) => { if d.path != "" { members.push(("data", item_data(d.path, d.range.start))) } },
+        _ => {},
+    }
     return Json.Object(members)
+}
+
+// Where a completion item's declaration is, which the client sends back when
+// the item is looked at (`completion_resolved`).
+fun item_data(path: str, at: Pos) -> Json {
+    return Json.Object([("path", Json.Str(path)), ("line", Json.Int(at.line as int64)), ("character", Json.Int(at.character as int64))])
+}
+
+fun markdown(text: str) -> Json {
+    return Json.Object([("kind", Json.Str("markdown")), ("value", Json.Str(text))])
 }
 
 fun completion_list(items: [Json]) -> Json {

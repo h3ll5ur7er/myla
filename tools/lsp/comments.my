@@ -1,0 +1,101 @@
+// comments.my: the documentation of a declaration, the `//` or `///` comment
+// right above it (above its attributes), for hover and completion
+// (MYLA-2555) and for the website's reference (tools/doc). The parser keeps
+// no comments, so it is read from the text.
+
+from .text import lines_of, is_word, Pos
+
+// The text of a comment line without its `//` or `///` and the one space after
+// it; None for a line that isn't a comment.
+#test("  // a b")[Some("a b")]
+#test("/// a b")[Some("a b")]
+#test("//")[Some("")]
+#test("//  indented")[Some(" indented")]
+#test("let x = 1")[None]
+pub fun comment_text(line: str) -> Option<str> {
+    let t = line.trim()
+    if !t.starts_with("//") { return None }
+    let rest = if t.starts_with("///") { t[3:] } else { t[2:] }
+    if rest.starts_with(" ") { return Some(rest[1:]) }
+    return Some(rest)
+}
+
+// The documentation above the declaration on the 0-based line `at`: the
+// comment right above it (above its attributes), and its `#test` cases in
+// their order. A blank line ends the comment.
+#test(["// Adds.", "// Twice.", "#test(1)[2]", "#test(2)[4]", "fun f(x: int) -> int {"], 4)[("Adds.\nTwice.", ["#test(1)[2]", "#test(2)[4]"])]
+#test(["// Not this one.", "", "fun f() {"], 2)[("", [])]
+#test(["    // A method.", "    #inline", "    fun m(self) {"], 2)[("A method.", [])]
+#test(["fun f() {"], 0)[("", [])]
+#test(["// Reads.", "#test(f(\"ab\" +", "    \"cd\"), 1)[2]", "#test(x)[y]", "pub fun r() {"], 4)[("Reads.", ["#test(f(\"ab\" +\n    \"cd\"), 1)[2]", "#test(x)[y]"])]
+#test(["let x = 1", "fun f() {"], 1)[("", [])]
+pub fun doc_above(lines: [str], at: int) -> (str, [str]) {
+    var tests: [str] = []
+    // the attributes, each from its `#` line to the line before the next
+    // one (an attribute may span lines: a long `#test`)
+    var pending: [str] = []
+    var i = at - 1
+    while i >= 0 && lines[i].trim() != "" && comment_text(lines[i]).is_none() {
+        let t = lines[i].trim()
+        pending.insert(0, lines[i])
+        if t.starts_with("#") {
+            if t.starts_with("#test") {
+                var text = pending.join("\n")
+                tests.insert(0, text.trim())
+            }
+            pending = []
+        }
+        i -= 1
+    }
+    // lines above the declaration that aren't attributes: no documentation
+    if pending.len() > 0 { return ("", []) }
+    var doc: [str] = []
+    while i >= 0 {
+        match comment_text(lines[i]) {
+            Some(t) => doc.insert(0, t),
+            None => { break },
+        }
+        i -= 1
+    }
+    return (doc.join("\n"), tests)
+}
+
+// The documentation of the declaration whose name starts at `at` in `text`:
+// `doc_above`'s, but "" when the declaration doesn't start its line (the
+// comment there is that of the one before it, as with `enum E { A, B }`).
+#test("// Adds.\nfun f() {}", Pos { line: 1, character: 4 })["Adds."]
+#test("// A point.\nstruct P { x: int }", Pos { line: 1, character: 11 })[""]
+#test("// A point.\n#derive(Eq, Hash) pub struct P { x: int }", Pos { line: 1, character: 29 })["A point."]
+#test("// Two.\nx: int, y: int", Pos { line: 1, character: 8 })[""]
+#test("fun f() {}", Pos { line: 3, character: 0 })[""]
+pub fun doc_of(text: str, at: Pos) -> str {
+    let lines = lines_of(text)
+    if at.line < 0 || at.line >= lines.len() || !starts_line(lines[at.line].chars(), at.character) { return "" }
+    return doc_above(lines, at.line).0
+}
+
+// Whether only attributes and keywords are before the character `end` of the
+// line `cs` (where that is so, they are ASCII: a character is a UTF-16 unit).
+fun starts_line(cs: [char], end: int32) -> bool {
+    var depth = 0
+    var attribute = false
+    for i in 0..end {
+        if i >= cs.len() { return false }
+        let c = cs[i]
+        if c == '(' || c == '[' {
+            if !attribute { return false }
+            depth += 1
+        } else if c == ')' || c == ']' {
+            depth -= 1
+        } else if depth == 0 {
+            if c == '#' {
+                attribute = true
+            } else if attribute && c == ' ' {
+                attribute = false
+            } else if c != ' ' && c != '\t' && !is_word(c) {
+                return false
+            }
+        }
+    }
+    return depth == 0
+}
