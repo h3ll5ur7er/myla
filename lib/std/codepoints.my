@@ -1,0 +1,90 @@
+// std.codepoints: the characters of a string by their byte offsets, and the
+// digits of the generated tables, for std.unicode and std.normalize. Internal
+// to the standard library.
+
+// --- characters of a string ----------------------------------------------------
+
+// The code point at byte `at` of `s` and its length in bytes, as
+// `cp | len << 21`; a byte that doesn't start a well-formed character is
+// U+FFFD, one byte long.
+#test("a", 0)[2097249]
+#test("é", 0)[4194537]
+#test("€", 0)[6299820]
+#test("😀", 0)[8517120]
+#test("\u{e9}", 1)[2162685]
+pub fun decode(s: str, at: int) -> int {
+    let b0 = s[at] as int
+    if b0 < 0x80 {
+        return b0 | 1 << 21
+    }
+    let n = s.len()
+    if b0 >= 0xC2 && b0 <= 0xDF {
+        if at + 1 < n && cont(s[at + 1]) {
+            return ((b0 & 0x1F) << 6 | (s[at + 1] as int) & 0x3F) | 2 << 21
+        }
+    } else if b0 >= 0xE0 && b0 <= 0xEF {
+        if at + 2 < n && cont(s[at + 2]) {
+            let b1 = s[at + 1] as int
+            let lo = if b0 == 0xE0 { 0xA0 } else { 0x80 }
+            let hi = if b0 == 0xED { 0x9F } else { 0xBF }
+            if b1 >= lo && b1 <= hi {
+                return ((b0 & 0x0F) << 12 | (b1 & 0x3F) << 6 | (s[at + 2] as int) & 0x3F) | 3 << 21
+            }
+        }
+    } else if b0 >= 0xF0 && b0 <= 0xF4 {
+        if at + 3 < n && cont(s[at + 2]) && cont(s[at + 3]) {
+            let b1 = s[at + 1] as int
+            let lo = if b0 == 0xF0 { 0x90 } else { 0x80 }
+            let hi = if b0 == 0xF4 { 0x8F } else { 0xBF }
+            if b1 >= lo && b1 <= hi {
+                return ((b0 & 0x07) << 18 | (b1 & 0x3F) << 12 | ((s[at + 2] as int) & 0x3F) << 6 | (s[at + 3] as int) & 0x3F) | 4 << 21
+            }
+        }
+    }
+    return 0xFFFD | 1 << 21
+}
+
+// Whether `b` is a continuation byte, 10xxxxxx.
+#test(0x80u8)[true]
+#test(0xC0u8)[false]
+fun cont(b: uint8) -> bool {
+    return b & 0xC0 == 0x80
+}
+
+// Where the character before byte `at` (> 0) of `s` starts.
+#test("aé", 3)[1]
+#test("aé", 1)[0]
+#test("a\u{1F600}", 5)[1]
+pub fun prev_start(s: str, at: int) -> int {
+    var p = at - 1
+    while p > 0 && at - p < 4 && cont(s[p]) {
+        p -= 1
+    }
+    if decode(s, p) >> 21 == at - p {
+        return p
+    }
+    return at - 1
+}
+
+// --- tables --------------------------------------------------------------------
+
+// A generated table is a string of digits in base 95, a byte `32 + digit`
+// each (scripts/gen_std_unicode.py).
+
+// The two base-95 digits of `t` at `i`.
+#test("!\"", 0)[97]
+pub fun pair(t: str, i: int) -> int {
+    return ((t[i] as int) - 32) * 95 + (t[i + 1] as int) - 32
+}
+
+// The digit of `t` at `i`.
+#test("#", 0)[3]
+pub fun digit(t: str, i: int) -> int {
+    return (t[i] as int) - 32
+}
+
+// The three base-95 digits of `t` at `i`.
+#test("!!!", 0)[9121]
+pub fun triple(t: str, i: int) -> int {
+    return pair(t, i) * 95 + digit(t, i + 2)
+}

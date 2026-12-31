@@ -1,8 +1,7 @@
 // parse_main.my — `parse --canonical` tool, written in Myla (self-hosting v0.6b).
 //
 // Reads a .my file, lexes + parses it, and prints the canonical AST dump
-// (src/myla/canon.py:canonical_ast), for byte-for-byte differential comparison
-// against `myla parse --canonical`; for lex or parse errors, an
+// (`canonical_ast`), which the tests compare with each file's pinned one; for lex or parse errors, an
 // `err <line> <col> <span> <kind>: <message>` line for each (MYLA-65, D80).
 //
 // `parse_main --lazy <file.my>` compares the file read as an implicit

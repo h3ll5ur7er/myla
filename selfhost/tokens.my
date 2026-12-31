@@ -1,4 +1,4 @@
-// tokens.my — token kinds and the Token record (mirror of src/myla/tokens.py).
+// tokens.my — token kinds and the Token record.
 
 #derive(Eq)
 pub enum TokenKind {
@@ -27,16 +27,15 @@ pub fun no_span() -> SrcSpan {
 }
 
 // A lex or parse error (`kind` is "lex error" or "parse error"), with the
-// message, 1-based position and range the Python front end reports.
+// message, 1-based position and range.
 pub struct Diag { kind: str, line: int32, col: int32, sp: SrcSpan, msg: str }
 
 // A note on an error (MYLA-65): `label` "note", about the place `line`, `col`
-// and `sp` give in the error's file, or "help", without a place (`line` 0)
-// (src/myla/errors.py: Note).
+// and `sp` give in the error's file, or "help", without a place (`line` 0).
 pub struct Note { label: str, msg: str, line: int32, col: int32, sp: SrcSpan }
 
 // At most this many errors per run (MYLA-65, D80): the parser and the checker
-// stop at the limit (src/myla/errors.py: MAX_ERRORS).
+// stop at the limit.
 pub const MAX_ERRORS: int32 = 20
 
 pub struct Token {

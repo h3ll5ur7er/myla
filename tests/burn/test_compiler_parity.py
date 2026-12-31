@@ -775,6 +775,7 @@ fun make(n: int) -> any R { return A { xs: [f"m{n}"] } }
 struct H { r: any R }
 fun holder(n: int) -> H { return H { r: make(n) } }
 actor Hub { r: any R + Q }
+#allow(reentrancy)
 impl Hub {
     async fun a(self) -> int {
         let (n, s) = await make(1).at([self.r, make(2)])
@@ -884,6 +885,7 @@ actor Hub {
     slot: Slot,
     seen: [str],
 }
+#allow(reentrancy)
 impl Hub {
     async fun take(var self, n: int) -> [str] {
         let xs = await self.input.read(n, self.seen)
@@ -1919,6 +1921,7 @@ impl Holder {
 
 actor Keeper { t: Tree, h: Holder }
 
+#allow(reentrancy)
 impl Keeper {
     fun now(var self, s: str) -> Tree {
         self.t.put(s)

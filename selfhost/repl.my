@@ -1,18 +1,20 @@
 // repl.my -- `myla repl`, the interactive interpreter (MYLA-82).
 //
-// A session is a program text: the declarations typed so far, then a
-// function `__repl` whose body holds the statements typed so far, each
-// input in a block nested in the previous one's (so a later `let` may shadow
-// an earlier name). Every input is checked as part of that text, but only
-// its own statements run, in a scope holding the session's variables: what
-// ran before isn't run again. A declaration (an input starting with `fun`,
-// `struct`, `import`, ...) joins the declarations; a final expression's
-// value is shown as Myla source would write it. An input continues while it
-// has an open bracket. Errors are reported against the input's own lines and
-// leave the session as it was. The prompts go to stderr, values and the
-// program's output to stdout. On a terminal each line is edited with
-// std.term's `Editor` (moves, deletes, history, Ctrl-C to drop the input,
-// MYLA-350); from a pipe or a file, lines are read as they are.
+// A session is a program text: the declarations typed so far, then a function
+// `__repl` (async, so an input may `await`) whose body holds the statements
+// typed so far, each input in a block nested in the previous one's (so a
+// later `let` may shadow an earlier name). Every input is checked as part of
+// that text, but only its own statements run, in a scope holding the
+// session's variables: what ran before isn't run again. The child tasks an
+// input starts (`async let`) end with it; a later input may still `await`
+// their results. A declaration (an input starting with `fun`, `actor`,
+// `import`, ...) joins the declarations; a final expression's value is shown
+// as Myla source would write it. An input continues while it has an open
+// bracket. Errors are reported against the input's own lines and leave the
+// session as it was. The prompts go to stderr, values and the program's
+// output to stdout. On a terminal each line is edited with std.term's
+// `Editor` (moves, deletes, history, Ctrl-C to drop the input, MYLA-350);
+// from a pipe or a file, lines are read as they are.
 
 from std.io import stdin, eprint, eprintln
 from std.num import format_float
@@ -25,9 +27,10 @@ from .loader import load_program_opts, load_options, for_host, file_of, normaliz
 from .checker import build_checker_lazy, Checker, Type, checker_on
 from .diag import render_one, Report, carets, write_report
 from .tokens import SrcSpan, no_span
-from .interp import new_interp, Interp, Value, SessionStep, new_mapv, map_keys_of, map_vals_of, byte_values, payload_types
+from .interp import new_interp, Interp, Value, Kept, no_kept, new_mapv, map_keys_of, map_vals_of, byte_values, payload_types
 from .util import cp_utf8
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
+from .parser import begins_declaration
 
 const ENTRY: str = "__repl__.my"
 
@@ -38,6 +41,7 @@ struct Session {
     levels: [str],           // the statement inputs so far, outermost first
     names: [str],            // the session's variables (the latest of a name last)
     vals: [Value],
+    kept: Kept,              // the actors, tasks and channels they refer to
 }
 
 // A session's text with one more input; where that input starts (1-based).
@@ -46,7 +50,7 @@ struct Text { source: str, start: int32 }
 // Run the REPL on stdin until its end (status 0) or an `exit` (its status);
 // inputs may import the `packages` (name, directory).
 pub fun repl(stdlib: str, packages: [(str, str)]) -> int32 {
-    var s = Session { stdlib: stdlib, packages: packages, decls: "", levels: [], names: [], vals: [] }
+    var s = Session { stdlib: stdlib, packages: packages, decls: "", levels: [], names: [], vals: [], kept: no_kept() }
     if term.is_tty(Stream.Stdin) && term.is_tty(Stream.Stderr) { return s.on_terminal() }
     var input = stdin()
     while true {
@@ -138,11 +142,11 @@ impl Session {
 
     // Check and run one input; the exit status when it ends the session,
     // else -1.
-    #test(Session { stdlib: "/work/myla/lib", packages: [], decls: "", levels: [], names: [], vals: [] }, "let xs = [1]")[-1]
-    #test(Session { stdlib: "/work/myla/lib", packages: [], decls: "", levels: [], names: [], vals: [] }, "let x = 1 + 2")[-1]
-    #test(Session { stdlib: "/work/myla/lib", packages: [], decls: "", levels: [], names: [], vals: [] }, "let q = [1, 2, 3]")[-1]
+    #test(Session { stdlib: "/work/myla/lib", packages: [], decls: "", levels: [], names: [], vals: [], kept: no_kept() }, "let xs = [1]")[-1]
+    #test(Session { stdlib: "/work/myla/lib", packages: [], decls: "", levels: [], names: [], vals: [], kept: no_kept() }, "let x = 1 + 2")[-1]
+    #test(Session { stdlib: "/work/myla/lib", packages: [], decls: "", levels: [], names: [], vals: [], kept: no_kept() }, "let q = [1, 2, 3]")[-1]
     fun enter(var self, input: str) -> int32 {
-        let decl = starts_a_declaration(input)
+        let decl = begins_declaration(input)
         var t = self.text("", input)
         if decl { t = self.text(input, "") }
         var opts = load_options(self.stdlib)
@@ -169,7 +173,7 @@ impl Session {
         }
         var it = new_interp(c, ["<repl>"])
         let stmts = input_stmts(c, self.levels.len())
-        let step = it.session_step(self.names, self.vals, stmts, true)
+        let step = it.session_step(self.names, self.vals, self.kept, stmts, true)
         match step.err {
             Some(r) => {
                 report(Report { kind: "runtime error", msg: r.msg, path: file_of(prog, r.node), line: r.line, col: r.col, sp: r.sp, more: [], notes: [] }, t, input)
@@ -185,14 +189,15 @@ impl Session {
         self.levels.push(input)
         self.names = step.names
         self.vals = step.vals
+        self.kept = step.kept
         return -1
     }
 
     // The session's text with a new declaration or new statements (the
     // other ""), and the line the new input starts on.
-    #test(Session { stdlib: "/work/myla/lib", packages: [], decls: "", levels: [], names: [], vals: [] }, "", "let xs = [1]")[Text { source: "fun __repl() {\nlet xs = [1]\n}\n", start: 2 }]
-    #test(Session { stdlib: "/work/myla/lib", packages: [], decls: "", levels: [], names: [], vals: [] }, "", "let x = 1 + 2")[Text { source: "fun __repl() {\nlet x = 1 + 2\n}\n", start: 2 }]
-    #test(Session { stdlib: "/work/myla/lib", packages: [], decls: "", levels: [], names: [], vals: [] }, "", "let q = [1, 2, 3]")[Text { source: "fun __repl() {\nlet q = [1, 2, 3]\n}\n", start: 2 }]
+    #test(Session { stdlib: "/work/myla/lib", packages: [], decls: "", levels: [], names: [], vals: [], kept: no_kept() }, "", "let xs = [1]")[Text { source: "async fun __repl() {\nlet xs = [1]\n}\n", start: 2 }]
+    #test(Session { stdlib: "/work/myla/lib", packages: [], decls: "", levels: [], names: [], vals: [], kept: no_kept() }, "", "let x = 1 + 2")[Text { source: "async fun __repl() {\nlet x = 1 + 2\n}\n", start: 2 }]
+    #test(Session { stdlib: "/work/myla/lib", packages: [], decls: "", levels: [], names: [], vals: [], kept: no_kept() }, "", "let q = [1, 2, 3]")[Text { source: "async fun __repl() {\nlet q = [1, 2, 3]\n}\n", start: 2 }]
     fun text(self, new_decl: str, new_stmts: str) -> Text {
         var sb = StringBuilder()
         sb.append(self.decls)
@@ -201,7 +206,7 @@ impl Session {
             start = count_lines(self.decls) + 1
             sb.append(new_decl + "\n")
         }
-        sb.append("fun __repl() {\n")
+        sb.append("async fun __repl() {\n")
         var all = self.levels
         if new_stmts != "" { all.push(new_stmts) }
         var i = 0
@@ -224,8 +229,8 @@ impl Session {
 // The statements of the innermost input of `__repl` in the checked program:
 // `depth` blocks in (each input's block is the last statement of the one
 // before).
-#test(checker_on("fun __repl() {\nlet x = 1\n}\n"), 0)[[Stmt { id: 1, line: 2, col: 1, sp: SrcSpan { sline: 2, scol: 1, eline: 2, ecol: 10 }, kind: StmtKind.VarDecl("let", "x", None, Expr { id: 0, line: 2, col: 9, sp: SrcSpan { sline: 2, scol: 9, eline: 2, ecol: 10 }, kind: ExprKind.IntLit(1, None, false, "") }) }]]
-#test(checker_on("fun __repl() {\nlet x = 1\nif true {\nlet y = 2\n}\n}\n"), 1)[[Stmt { id: 4, line: 4, col: 1, sp: SrcSpan { sline: 4, scol: 1, eline: 4, ecol: 10 }, kind: StmtKind.VarDecl("let", "y", None, Expr { id: 3, line: 4, col: 9, sp: SrcSpan { sline: 4, scol: 9, eline: 4, ecol: 10 }, kind: ExprKind.IntLit(2, None, false, "") }) }]] // the input inside the one before
+#test(checker_on("async fun __repl() {\nlet x = 1\n}\n"), 0)[[Stmt { id: 1, line: 2, col: 1, sp: SrcSpan { sline: 2, scol: 1, eline: 2, ecol: 10 }, kind: StmtKind.VarDecl("let", "x", None, Expr { id: 0, line: 2, col: 9, sp: SrcSpan { sline: 2, scol: 9, eline: 2, ecol: 10 }, kind: ExprKind.IntLit(1, None, false, "") }) }]]
+#test(checker_on("async fun __repl() {\nlet x = 1\nif true {\nlet y = 2\n}\n}\n"), 1)[[Stmt { id: 4, line: 4, col: 1, sp: SrcSpan { sline: 4, scol: 1, eline: 4, ecol: 10 }, kind: StmtKind.VarDecl("let", "y", None, Expr { id: 3, line: 4, col: 9, sp: SrcSpan { sline: 4, scol: 9, eline: 4, ecol: 10 }, kind: ExprKind.IntLit(2, None, false, "") }) }]] // the input inside the one before
 #test(checker_on("fun f() { }"), 0)[[]] // no `__repl`
 fun input_stmts(c: Checker, depth: int32) -> [Stmt] {
     var stmts: [Stmt] = []
@@ -311,27 +316,6 @@ fun open_brackets(text: str) -> bool {
         if t.kind == TokenKind.RBRACE || t.kind == TokenKind.RPAREN || t.kind == TokenKind.RBRACKET { depth = depth - 1 }
     }
     return depth > 0
-}
-
-// Whether an input is a declaration: it starts with a declaration keyword
-// or an attribute.
-#test("fun f() {}")[true]
-#test("pub struct P {}")[true]
-#test("#test(1)[2]\nfun f(x: int) -> int { return x + 1 }")[true]
-#test("let x = 1")[false]
-#test("f(1)")[false]
-fun starts_a_declaration(text: str) -> bool {
-    let toks = match lex(text) {
-        Ok(t) => t,
-        Err(d) => { return false },
-    }
-    for t in toks {
-        if t.kind != TokenKind.NEWLINE {
-            let k = t.kind
-            return k == TokenKind.FUN || k == TokenKind.STRUCT || k == TokenKind.ENUM || k == TokenKind.IMPL || k == TokenKind.TRAIT || k == TokenKind.CONST || k == TokenKind.TYPEALIAS || k == TokenKind.IMPORT || k == TokenKind.FROM || k == TokenKind.PUB || k == TokenKind.HASH
-        }
-    }
-    return false
 }
 
 // A value as Myla source writes it: `"text"`, `'c'`, `true`, `1.5`,

@@ -209,6 +209,11 @@ export function convertPage(md, pages) {
         const tt = t ? ` title="${escapeHtml(t)}"` : "";
         return `<a href="${escapeHtml(href)}"${tt}${attrs}>${html}</a>`;
       },
+      image({ href, text }) {
+        // a picture beside the page: `pages.picture` says where the site has it
+        const src = /^https?:/.test(href) || !pages.picture ? href : pages.picture(href);
+        return `<img src="${escapeHtml(src)}" alt="${escapeHtml(text)}" loading="lazy">`;
+      },
     },
   });
   let body = md.replace(/^\[TOC\]\s*$/m, "");

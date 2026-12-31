@@ -253,6 +253,45 @@ fun main() {
 - In a lambda, the lambda's result type must be known: pass the lambda where a function type is expected, or write the type of its variable.
 - It doesn't work in a `defer` block.
 
+### A `defer` before a `become`
+
+The function ends before the call starts, so its `defer` blocks run before the call too. A block that closes something the call still needs closes it too early:
+
+```myla
+struct File { name: str }
+
+impl File {
+    fun close(self) { print("close " + self.name) }
+}
+
+fun show(f: File) -> int {
+    print("show " + f.name)
+    return 1
+}
+
+fun early(f: File) -> int {
+    defer { f.close() }
+    become show(f)                  // warning: 'f' is handed on …
+}
+
+fun late(f: File) -> int {
+    defer { f.close() }
+    return show(f)
+}
+
+fun main() {
+    print(early(File { name: "a" }) + late(File { name: "b" }))
+}
+// output:
+// close a
+// show a
+// show b
+// close b
+// 2
+```
+
+The checker warns: `'f' is handed on by this 'become', but a 'defer' that uses it runs before the call starts`. Write `return`, or let the block with the `defer` end before the `become`. There is no warning when the call gets only numbers and strings of it, or when the block only prints. If the order is what you want, write `#allow(early_defer)` above the function.
+
 In an async function, write `become await f(args)`. It works for every awaited call and has no limit on arguments: [[Language/Concurrency#become-await]].
 
 It works on a trait object too ([[Language/Methods-and-traits#trait-objects]]), also on one the function has just made. So each state of a machine can be a type of its own that picks the next:

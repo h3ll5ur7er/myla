@@ -837,7 +837,7 @@ async fun main() {
 
 The first button is found: a screen reader would say only "button". `app.audit()` in a project's own tests keeps it from coming back; `ui.launch`'s `RemoteApp` has `audit()` too.
 
-The same tree reaches a screen reader without any code of the program's. Built for the browser (`--target wasm32-wasi`, on a page through `tools/wasm/window_host.mjs`, as the website's demos are), a window is a canvas, and lib/ui keeps invisible elements over it, one for each element of the tree, with its role, name and states, where the canvas draws it: the browser hands them to the system's screen reader, a text field is a real input field, and what the screen reader does to an element (press it, focus it, type into it) comes back to the program as the keyboard's would ([[Architecture/UI#the-browsers-mirror]]). So a name given with `.accessibility_label` is what a visitor of the page hears too. On Linux and Windows the system's own interfaces are next ([[Project/Proposals/Accessibility]]).
+The same tree reaches a screen reader without any code of the program's. Built for the browser (`--target wasm32-wasi`, on a page through `tools/wasm/window_host.mjs`, as the website's demos are), a window is a canvas, and lib/ui keeps invisible elements over it, one for each element of the tree, with its role, name and states, where the canvas draws it: the browser hands them to the system's screen reader, a text field is a real input field, and what the screen reader does to an element (press it, focus it, type into it) comes back to the program as the keyboard's would ([[Architecture/UI#the-browsers-mirror]]). So a name given with `.accessibility_label` is what a visitor of the page hears too. On Linux and Windows the window's tree goes to the system's own accessibility interface, which Orca, Narrator and NVDA read.
 
 ### Trying it with a screen reader on Linux
 
@@ -919,8 +919,80 @@ assert(app.find(by.id("status")).label == "2 Dateien gelöscht")
 let found = app.locale("qps").language_audit()     // words that aren't messages, text that doesn't fit
 ```
 
-The pseudo-locale `qps` makes every message longer and bracketed: text a catalog didn't make shows at once, and so does text that won't fit once it is translated. In a language you ship, the finding `wrapped` is a button's label that takes a second line there and not in the reference: `app.locale("de-CH").language_audit().filter((f) => f.rule == "wrapped")`. A stepper's number, a slider's value and a progress bar's percentage are in the window's language by themselves, and a screen reader is told which language it is. Genbeya Lite speaks British and American English and Swiss German this way ([[Project/Genbeya-lite#languages]]).
+The pseudo-locale `qps` makes every message longer and bracketed: text a catalog didn't make shows at once, and so does text that won't fit once it is translated. In a language you ship, the finding `wrapped` is a button's label that takes a second line there and not in the reference: `app.locale("de-CH").language_audit().filter((f) => f.rule == "wrapped")`. A stepper's number, a slider's value and a progress bar's percentage are in the window's language by themselves, and a screen reader is told which language it is. Genbeya Lite speaks English, German, French, Italian and Vietnamese this way ([[Project/Genbeya-lite#languages]]).
+
+## A title bar of your own
+
+Until now the system drew the bar above your views. One option makes the library draw it, in the colours of your theme, with the window's title and its buttons:
+
+```myla fragment
+let o = ui.options().title("Notes").title_bar(.Drawn)
+```
+
+The space beside the title is a good place for something you always need, such as a search field. For that, ask for `.Own` instead of `.Drawn` and put a `title_bar` at the top of your `body`. It takes views as `hstack` does, and adds the window's buttons at its end:
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, vstack, text, spacer, list, title_bar, window_title, text_field
+
+struct Notes {
+    all: [str],
+    query: str,
+}
+
+impl Notes {
+    fun found(self) -> [str] {
+        return self.all.filter((n) => n.to_lower().contains(self.query.to_lower()))
+    }
+}
+
+impl Model<str, ()> for Notes {
+    fun update(var self, query: str, cx: Context<str, ()>) -> [Job] {
+        self.query = query
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        return vstack(spacing: 0, alignment: .Leading) {
+            title_bar {
+                window_title()
+                spacer()
+                text_field("Search", cx.bind(self.query, (q) => q))
+                    .frame(width: 160)
+            }
+            list(self.found(), (n) => n) { (n) => text(n).padding(h: 16, v: 0) }
+        }
+        .fill(alignment: .TopLeading)
+        .background(.Window)
+    }
+}
+
+fun some_notes() -> Notes {
+    return Notes { all: ["Buy milk", "Call Ada", "Milk the goat", "Water the plants"], query: "" }
+}
+
+#main
+async fun main() {
+    // to show it: ui.run_with(some_notes(), (), ui.options().title("Notes").title_bar(.Own), [])
+    var app = ui.test(some_notes(), ()).size(480, 200).title_bar(.Own, title: "Notes")
+    await app.type_into(by.label("Search"), "milk")
+    print(app.model().found().join(", "))
+    await app.press(by.label("Maximise"))
+    await app.press(by.label("Close"))
+    for request in app.window_requests() { print(request) }
+}
+// output:
+// Buy milk, Milk the goat
+// maximize
+// close
+```
+
+![The window: a bar with the title Notes, a search field holding "milk" and three window buttons, above a list of the two notes with milk in them](building-title-bar.png)
+
+`window_title()` shows the title you gave the window, and `spacer()` pushes the field to the right. The field is an ordinary text field: it sends what is typed, and `body` lists the notes that match. You write nothing for moving the window: dragging the title or the empty part of the bar moves it, a double click there fills the screen, and the buttons do what they say. `app.window_requests()` tells a test what the window was asked to do.
+
+In a web page the browser has its own bar, so yours shows only what you put into it. The bar's look, and buttons of your own for the window, are in [[Language/UI-library#your-own-title-bar]]. `examples/ui_title_bar.my` is a larger one with a menu in the bar.
 
 ## What isn't there yet
 
-Sections in lists, formats other than text on the clipboard, animation, input methods for languages such as Chinese, and right-to-left text.
+Sections with headers in lists, formats other than text on the clipboard, and text that runs from right to left (Arabic, Hebrew).
