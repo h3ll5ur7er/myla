@@ -42,6 +42,7 @@ from .keys import Composer, Pressed, composer
 import .x11 as x11
 from .x11_wm import Wm, Box
 import .x11_wm as x11_wm
+from .wayland import WlEvent
 import .wayland as wayland
 from .windows import Win, WinEvent
 import .windows as win32
@@ -2663,7 +2664,7 @@ impl Window {
                 st.pending.push(e)
             }
             match said[i] {
-                Key(_, sym, code, mods, pressed) => {
+                WlEvent.Key(_, sym, code, mods, pressed) => {
                     if st.pending.len() > 0 {
                         st.conn.put_back(said[i:])
                         return st
