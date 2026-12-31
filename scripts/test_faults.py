@@ -5,7 +5,7 @@
     scripts/test_faults.py lib/std/path.my                  # a sample of 40 faults
     scripts/test_faults.py lib/std/path.my --faults 0       # every fault
     scripts/test_faults.py lib/ui/menu.my --tests tests/ui/menu_test.my
-    scripts/test_faults.py selfhost/vectors.my --command 'python3 -m unittest tests.burn.test_simd'
+    scripts/test_faults.py selfhost/objects.my --suite test_trait_objects
     scripts/test_faults.py lib/std/path.my --list           # name them, run nothing
     scripts/test_faults.py lib/std/path.my --at 78:19       # one of them again
 
@@ -27,11 +27,13 @@ only tests use. Nor into what a `panic` or `assert` says or a `StringBuilder`'s
 size.
 
 The tests are the module's own `#test` cases, then every `--tests` file (for
-`lib/ui/x.my` the `tests/ui/x*_test.my`, for `lib/nn` all of `tests/nn`,
-without being asked), then `--command`, a shell command run in the copy of
-the repository when nothing before it noticed. The copy is a tree of links
-with one real file in it; the checkout isn't touched. (A `--command` that runs
-burn suites on a module of `selfhost/` bootstraps the compiler for each fault.)
+`lib/ui/x.my` the `tests/ui/x*_test.my`, for `lib/nn` all of `tests/nn`, for a
+package of `lib/std` its `cases.my`, without being asked), then, for a fault
+nothing before noticed, the burn suites named with `--suite` or a shell
+`--command`, run in the copy of the repository. The copy is a tree of links
+with one real file in it; the checkout isn't touched. A suite builds its
+tools anew for each fault, the compiler by the checkout's `build/stage3`: about
+a minute each, so ask it of few faults.
 
 A fault that doesn't compile isn't counted. One that makes a test run past its
 limit counts as noticed. The faults are drawn by `--seed`, from each function in turn, so
@@ -533,14 +535,28 @@ def has_cases(path: str) -> bool:
 
 
 def tests_beside(module: str) -> list[str]:
-    """The test files of their own a module of lib/ui or lib/nn has."""
+    """The files besides `module` that hold its tests, by the libraries'
+    habits."""
     stem = os.path.basename(module)[:-3]
     found = []
     if module.startswith("lib/ui/"):
         found = glob.glob(os.path.join(REPO, "tests", "ui", f"{stem}_*test.my"))
     elif module.startswith("lib/nn/"):
         found = glob.glob(os.path.join(REPO, "tests", "nn", "*_test.my"))
+    elif module.startswith("lib/std/") and stem != "cases":
+        found = glob.glob(os.path.join(REPO, os.path.dirname(module), "cases.my"))
     return sorted((os.path.relpath(p, REPO) for p in found), key=lambda p: ("pictures" in p, p))
+
+
+def suites_command(suites: list[str]) -> str:
+    """The command that runs burn suites in the copy: their compiler is made
+    of the copy's sources by the checkout's `build/stage3` in place of the
+    stage it would bootstrap from the seed."""
+    stage = os.path.join(REPO, "build", "stage3")
+    seeded = ("import shutil; from tests.burn import _tools as t; "
+              f"[t._cached(s, lambda out: shutil.copy({stage!r}, out)) for s in ('stage0', 'stage1')]")
+    names = " ".join(f"tests.burn.{s}" for s in suites)
+    return f'env -u TMPDIR {sys.executable} -c "{seeded}" && env -u TMPDIR {sys.executable} -m unittest -f {names}'
 
 
 def lexed(path: str, myla: str) -> str:
@@ -638,6 +654,7 @@ def main() -> int:
     p.add_argument("--only", default="", help="only in functions whose name has this text")
     p.add_argument("--at", action="append", help="only the faults at this line:column (repeatable)")
     p.add_argument("--tests", action="append", default=[], help="a test file besides the module's own cases (repeatable)")
+    p.add_argument("--suite", action="append", default=[], help="a burn suite that tests it, as test_regex (repeatable)")
     p.add_argument("--command", default="", help="a shell command that tests it too, run in the copy")
     p.add_argument("--native", action="store_true", help="run the cases natively even where interpreting is quicker")
     p.add_argument("--jobs", type=int, default=2, help="runs at once (default 2)")
@@ -648,6 +665,8 @@ def main() -> int:
     p.add_argument("--myla", default=os.path.join(REPO, "build", "myla"))
     args = p.parse_args()
     args.myla = os.path.abspath(args.myla)
+    if args.suite:
+        args.command = suites_command(args.suite)
     if not os.path.exists(args.myla):
         sys.exit(f"{args.myla} isn't there: run scripts/bootstrap.sh")
     results = []
