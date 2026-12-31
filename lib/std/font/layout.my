@@ -1006,7 +1006,23 @@ fun char_offsets(cs: [char], total: int) -> [int] {
 #test(tiny(), "AB A", 10.0f32, layout_options())[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1, face: 0 }, Placed { glyph: 2, x: 22.0f32, y: 8.0f32, offset: 3, face: 0 }], width: 32.0f32, height: 10.0f32, lines: 1, px: 10.0f32, text_lines: [TextLine { start: 0, end: 4, baseline: 8.0f32, x: 0.0f32, advance: 32.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 22.0f32, line: 0 }, CaretStop { offset: 4, x: 32.0f32, line: 0 }], ascent: 8.0f32, descent: 2.0f32, truncated: false }] // kerned: A B is -50 units
 #test(tiny(), "AB A", 10.0f32, layout_options().with_max_width(25.0f32))[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1, face: 0 }, Placed { glyph: 2, x: 0.0f32, y: 19.0f32, offset: 3, face: 0 }], width: 19.5f32, height: 21.0f32, lines: 2, px: 10.0f32, text_lines: [TextLine { start: 0, end: 3, baseline: 8.0f32, x: 0.0f32, advance: 22.0f32 }, TextLine { start: 3, end: 4, baseline: 19.0f32, x: 0.0f32, advance: 10.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 0.0f32, line: 1 }, CaretStop { offset: 4, x: 10.0f32, line: 1 }], ascent: 8.0f32, descent: 2.0f32, truncated: false }] // wrapped
 pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout {
-    return layout_faces([f], text, px, opts)
+    return layout_faces(f.faces(), text, px, opts)
+}
+
+// The characters of `text` that show as a box: those that neither `f` nor a
+// font behind it (`with_fallback`) has, each once.
+#test(tiny(), "ZAbZ")[['Z', 'b']]
+#test(tiny(), "A B\t\n\u{200E}")[[]]
+#test(tiny(), "A\u{301}")[['\u{301}']]
+pub fun lacking(f: Font, text: str) -> [char] {
+    var out: [char] = []
+    let faces = f.faces()
+    for c in composed(faces, text.chars()) {
+        if !hidden(c) && !is_space(c) && !out.contains(c) && faces.all((g) => g.glyph(c) == 0) {
+            out.push(c)
+        }
+    }
+    return out
 }
 
 // `text` laid out with the faces of a font set: each character's glyph
