@@ -10,7 +10,7 @@ from ui import by, TestApp
 from std.window import Modifiers
 from core.frontmatter import lines_of
 from app.model import App, Msg, app_at
-from app.headless import driver, test_font
+from app.headless import driver
 from views.editor import news_words
 import views.sidebar as sidebar
 from .fixture import fixture_root, fixture_copy

@@ -18,9 +18,11 @@ import std.window as window
 from std.window import Window, Event, Key, Button, Modifiers, Cursor, WindowRequest, WindowPart, no_modifiers, composition
 from std.image import Image8, Layout
 from .theme import Theme, Color, light
-from .app import Model, Runtime, runtime_with
+from .app import Model, Runtime, runtime_with, file_typeface
 from .fonts import Typeface, typeface
-from .events import Semantic, semantics_of, tree_text, slot_around, view_slot_around
+from .geometry import Point, point, rect
+from .aim import Aim
+from .events import Semantic, semantics_of, tree_text, describe, slot_around, view_slot_around
 from .local import state_path, json_field, json_with
 from .by import Query, matches
 from .shortcuts import conflicts
@@ -35,13 +37,11 @@ from std.i18n import Catalog
 // The vendored test font, so pictures don't depend on the machine.
 pub const TEST_FONT: str = "tests/burn/data/images/fonts/MylaTestSans.ttf"
 
-// A model under test: its runtime (internal), the theme, the faces (the
-// regular one, and a bold one: None synthesizes bold), the size in points
-// and the scale.
+// A model under test: its runtime (internal), the theme, the faces, the size
+// in points and the scale.
 pub struct TestApp<S, M, D> {
     rt: Runtime<S, M, D>,
     priv theme: Theme,
-    face: Option<font.Font>,
     priv faces: Typeface,
     priv width: int,
     priv height: int,
@@ -57,13 +57,20 @@ pub struct TestApp<S, M, D> {
     priv served: bool,
 }
 
-// The test font if it is where tests run (the repository's root), else
-// std.draw's bitmap font.
+// The test font, looked for at `TEST_FONT` from the working directory up, so
+// that a project inside the repository, whose tests run from its own folder,
+// draws with it too; None (std.draw's bitmap font) where there is none.
 pub fun test_face() -> Option<font.Font> {
-    let Ok(bytes) = fs.read_bytes(TEST_FONT) else {
-        return None
+    var at = fs.read_bytes(TEST_FONT)
+    var dir = fs.current_dir().ok()
+    while at.is_err() {
+        let Some(d) = dir else {
+            return None
+        }
+        at = fs.read_bytes(path_m.join(d, TEST_FONT))
+        dir = path_m.parent(d)
     }
-    return font.parse(bytes, 0).ok()
+    return font.parse(at.unwrap_or([]), 0).ok()
 }
 
 // `model` with `deps` in a window of 320 by 240 points at scale 1, light,
@@ -77,7 +84,7 @@ pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {
     rt.hearing = true
     rt.keep_said = true
     rt.reduce_motion(true)
-    return TestApp { rt: rt, theme: light(), face: face,
+    return TestApp { rt: rt, theme: light(),
                      faces: typeface(face), width: 320, height: 240, scale: 1.0, clock_ms: 0i64, win: window.headless(1, 1, 1.0), bar: system_bar(), served: false }
 }
 
@@ -86,9 +93,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         var t = self
         let px = ((self.width as float) * self.scale) as int
         let py = ((self.height as float) * self.scale) as int
-        // `face` may have been set by itself
-        let tf = self.faces.with_regular(self.face)
-        t.rt = runtime_with(self.rt.model, self.rt.cx.deps, self.theme, tf, px, py, self.scale)
+        t.rt = runtime_with(self.rt.model, self.rt.cx.deps, self.theme, self.faces, px, py, self.scale)
         t.rt.set_lang(self.rt.lang())
         t.rt.hearing = true
         t.rt.keep_said = true
@@ -123,9 +128,25 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // which a program that names none draws with).
     fun typeface(self, tf: Typeface) -> TestApp<S, M, D> {
         var t = self
-        t.face = tf.regular
         t.faces = tf
         return t.remake()
+    }
+
+    // Drawn with the font `f`, and `bold` for bold text (None: bold is
+    // synthesized from `f`).
+    fun face(self, f: font.Font, bold: Option<font.Font> = None) -> TestApp<S, M, D> {
+        return self.typeface(typeface(Some(f), bold))
+    }
+
+    // Drawn with the font of the file `path`, which starts at the working
+    // directory (a `.ttf`, or a `.ttc` whose first face is the regular one).
+    // The test fails if there is none.
+    fun font_file(self, path: str) -> TestApp<S, M, D> {
+        let Some(tf) = file_typeface(path) else {
+            stdtest.fail(f"no font in {path}")
+            return self
+        }
+        return self.typeface(tf)
     }
 
     // Tests a program that asks for this title bar in its options, in a window
@@ -290,15 +311,47 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         await self.rt.publish("")
     }
 
-    // A press and release of the pointer at the centre of the element `q`.
-    async fun press(var self, q: Query) {
+    // The centre of the one element `q` matches, in points, where an action
+    // aims, or why the pointer doesn't reach the element there
+    // (ui/aim.my).
+    priv fun reach(var self, q: Query, how: Aim) -> Result<Point, str> {
         let s = self.find(q)
-        let k = self.scale
-        let x = (s.rect.x + s.rect.width / 2.0) * k
-        let y = (s.rect.y + s.rect.height / 2.0) * k
-        await self.send(Event.PointerMove(x, y))
-        await self.send(Event.PointerButton(Button.Left, true, x, y))
-        await self.send(Event.PointerButton(Button.Left, false, x, y))
+        let c = s.rect.center()
+        let window = rect(0.0, 0.0, self.width as float, self.height as float)
+        return match self.rt.ui.in_the_way(self.rt.nodes, self.nodes(), s, window, how) {
+            Some(why) => Err(f"{q} ({describe(s).trim()}){why}")
+            None => Ok(c)
+        }
+    }
+
+    // `reach`'s point; the test fails, with the tree, where it has none: the
+    // action would do nothing, or something else, silently.
+    priv fun aim(var self, q: Query, how: Aim) -> Point {
+        return match self.reach(q, how) {
+            Ok(p) => p
+            Err(why) => {
+                stdtest.fail(f"{why}, in:\n{self.tree()}")
+                point(0.0, 0.0)
+            }
+        }
+    }
+
+    // A press and release of the pointer at the centre of the element `q`.
+    // As every action of the pointer on an element, it fails the test when
+    // the pointer doesn't reach the element there: when it is outside the
+    // window, scrolled out of view, or behind something else.
+    async fun press(var self, q: Query) {
+        await self.clicks(q, 1)
+    }
+
+    // A press and release at the point `(x, y)` of the window, on whatever
+    // is there: outside an open menu or dialog, for example.
+    async fun press_at(var self, x: float, y: float) {
+        let px = x * self.scale
+        let py = y * self.scale
+        await self.send(Event.PointerMove(px, py))
+        await self.send(Event.PointerButton(Button.Left, true, px, py))
+        await self.send(Event.PointerButton(Button.Left, false, px, py))
     }
 
     // Two presses and releases at the centre of the element `q`, at one time
@@ -313,9 +366,9 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     }
 
     priv async fun clicks(var self, q: Query, n: int) {
-        let s = self.find(q)
-        let x = (s.rect.x + s.rect.width / 2.0) * self.scale
-        let y = (s.rect.y + s.rect.height / 2.0) * self.scale
+        let p = self.aim(q, .Press)
+        let x = p.x * self.scale
+        let y = p.y * self.scale
         await self.send(Event.PointerMove(x, y))
         for i in 0..n {
             await self.send(Event.PointerButton(Button.Left, true, x, y))
@@ -447,8 +500,8 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         var other = self.rt
         other.set_lang(other.lang().with_tags([]))
         other.rebuild()
-        let reference = labels_of(other.nodes, semantics_of(other.nodes, other.ui), self.face)
-        return language_audit_of(self.rt.nodes, semantics_of(self.rt.nodes, self.rt.ui), self.face,
+        let reference = labels_of(other.nodes, semantics_of(other.nodes, other.ui), self.faces.regular)
+        return language_audit_of(self.rt.nodes, semantics_of(self.rt.nodes, self.rt.ui), self.faces.regular,
                                  self.width as float, self.height as float, reference: reference, tag: other.lang_tag())
     }
 
@@ -467,9 +520,9 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     // A press and release of the pointer's secondary button at the centre
     // of the element `q` (a context menu's click).
     async fun secondary_press(var self, q: Query) {
-        let s = self.find(q)
-        let x = (s.rect.x + s.rect.width / 2.0) * self.scale
-        let y = (s.rect.y + s.rect.height / 2.0) * self.scale
+        let p = self.aim(q, .Other)
+        let x = p.x * self.scale
+        let y = p.y * self.scale
         await self.send(Event.PointerMove(x, y))
         await self.send(Event.PointerButton(Button.Right, true, x, y))
         await self.send(Event.PointerButton(Button.Right, false, x, y))
@@ -484,9 +537,9 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
 
     // The pointer pressed on the element `q` and held (`release` lets go).
     async fun press_and_hold(var self, q: Query) {
-        let s = self.find(q)
-        let x = (s.rect.x + s.rect.width / 2.0) * self.scale
-        let y = (s.rect.y + s.rect.height / 2.0) * self.scale
+        let p = self.aim(q, .Press)
+        let x = p.x * self.scale
+        let y = p.y * self.scale
         await self.send(Event.PointerMove(x, y))
         await self.send(Event.PointerButton(Button.Left, true, x, y))
     }
@@ -526,8 +579,8 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
 
     // The pointer moved over the element `q`.
     async fun hover(var self, q: Query) {
-        let s = self.find(q)
-        await self.send(Event.PointerMove((s.rect.x + s.rect.width / 2.0) * self.scale, (s.rect.y + s.rect.height / 2.0) * self.scale))
+        let p = self.aim(q, .Other)
+        await self.send(Event.PointerMove(p.x * self.scale, p.y * self.scale))
     }
 
     // The text `s` typed into the element `q`, which is clicked first.

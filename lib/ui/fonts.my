@@ -89,13 +89,6 @@ impl Typeface {
         return t
     }
 
-    // The same family with another regular face.
-    priv fun with_regular(self, regular: Option<font.Font>) -> Typeface {
-        var t = typeface(regular, self.bold, self.italic, self.bold_italic, self.ligatures)
-        t.packed = self.packed
-        return t
-    }
-
     // Whether the face number `index` is one to decode.
     fun is_packed(self, index: int) -> bool {
         return self.ready(index).is_none() && self.packed_at(index).is_some()
@@ -229,8 +222,6 @@ fun a_packed_face_is_the_family_s_before_it_is_decoded() {
     assert(t.face(1).expect("bold").weight == 700)
     let u = t.unpacked()
     assert(u.bold.is_some() && u.italic.is_some() && u.bold_italic.is_some() && !u.is_packed(1))
-    // another regular face keeps them
-    assert(t.with_regular(None).has(3))
     // a family without them
     let one = typeface(t.regular)
     assert(!one.has(1) && one.styled(true, true).strike && one.styled(true, true).slant)
