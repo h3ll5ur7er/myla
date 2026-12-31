@@ -147,9 +147,20 @@ class _Display:
             time.sleep(0.1)
         return got
 
-    def drag(self, x: int, y: int, dx: int, dy: int) -> None:
-        self.tool("mousemove", x, y, "sleep", 0.2, "mousedown", 1, "sleep", 0.2, "mousemove", x + dx // 2, y + dy // 2,
-                  "sleep", 0.1, "mousemove", x + dx, y + dy, "sleep", 0.2, "mouseup", 1, "sleep", 0.2)
+    def drag(self, wid: str, x: int, y: int, dx: int, dy: int) -> None:
+        """The left button pressed at (x, y), moved and let go. It is held
+        until the window follows: a manager takes the pointer over some time
+        after the program asked it to, and on a busy machine a press let go
+        after a fifth of a second was over by then. (One that moves an outline
+        alone changes nothing before the end.)"""
+        before = self.box(wid)
+        self.tool("mousemove", x, y, "sleep", 0.2, "mousedown", 1, "sleep", 0.2)
+        end = time.monotonic() + 3
+        nudge = 0
+        while self.box(wid) == before and time.monotonic() < end:
+            self.tool("mousemove", x + dx // 2 + nudge, y + dy // 2, "sleep", 0.1)
+            nudge ^= 1
+        self.tool("mousemove", x + dx, y + dy, "sleep", 0.2, "mouseup", 1, "sleep", 0.2)
 
     def prop(self, wid: str, name: str) -> str:
         return subprocess.run(["xprop", "-id", wid, name], env=self.env, capture_output=True, text=True, timeout=30).stdout
@@ -200,10 +211,10 @@ class WindowManagers(unittest.TestCase):
                 self.assertEqual(state, "state can-maximize" if name == "none" else "state can-minimize can-maximize")
                 x, y, w, h = d.box(wid)
                 self.assertEqual((w, h), (200, 120))
-                d.drag(x + 100, y + 15, 60, 40)
+                d.drag(wid, x + 100, y + 15, 60, 40)
                 x, y = x + 60, y + 40
                 self.assertEqual(d.becomes(wid, (x, y, w, h)), (x, y, w, h), "moved")
-                d.drag(x + w - 4, y + h - 4, 40, 30)
+                d.drag(wid, x + w - 4, y + h - 4, 40, 30)
                 w, h = w + 40, h + 30
                 self.assertEqual(d.becomes(wid, (x, y, w, h)), (x, y, w, h), "resized")
                 d.tool("windowfocus", wid, "sleep", 0.3, "key", "m")
@@ -363,10 +374,10 @@ class Windows(unittest.TestCase):
                 time.sleep(0.1)
             time.sleep(1)
             x, y, w, h = d.box(wid)
-            d.drag(x + 100, y + 20, 50, 40)
+            d.drag(wid, x + 100, y + 20, 50, 40)
             x, y = x + 50, y + 40
             self.assertEqual(d.becomes(wid, (x, y, w, h)), (x, y, w, h), "moved by its caption")
-            d.drag(x + 100, y + 1, 0, -20)
+            d.drag(wid, x + 100, y + 1, 0, -20)
             top = d.box(wid)
             self.assertEqual((top[1] + top[3], top[3] > h), (y + h, True), "resized by its top border")
             d.tool("mousemove", x + 100, y + 10, "sleep", 0.2, "click", 1, "sleep", 0.05, "click", 1, "sleep", 1)
