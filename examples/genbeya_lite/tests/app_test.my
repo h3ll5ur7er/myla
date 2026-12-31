@@ -6,7 +6,7 @@
 import std.fs as fs
 import std.path as path
 import ui
-from ui import by, TestApp
+from ui import by, TestApp, Role
 from std.window import Modifiers
 from core.frontmatter import lines_of
 from app.model import App, Msg, app_at
@@ -112,6 +112,74 @@ async fun references_lead_from_a_task_to_a_page_and_back() {
     await t.press(by.id("card-tasks/Editor/DEMO-8.md"))
     await t.press(by.within(by.id("rendered"), by.label("DEMO-99")))
     assert(t.find(by.id("notice")).label == "[[DEMO-99]] names no task, page or file")
+}
+
+// How far below its page's top the heading `s` stands.
+fun below_top(app: TestApp<App, Msg, ()>, s: str) -> float {
+    var t = app
+    return t.find(by.within(by.id("rendered"), by.text(s))).rect.y - t.find(by.id("rendered")).rect.y
+}
+
+// A page higher than the window, its section `Tab` far down, that links to
+// it, to itself and to a heading it doesn't have.
+fun long_page(root: str) {
+    var sb = StringBuilder()
+    sb.append("# Keyboard\n\nTo [[#tab]], [[Guide/Keyboard#tab|there again]], [[#gone]].\n\n")
+    for i in 0..60 {
+        sb.append(if i == 30 { "## Tab\n\n" } else { f"Paragraph {i}.\n\n" })
+    }
+    let w = fs.write_to_file(path.join(root, "docs/Guide/Keyboard.md"), sb.build())
+}
+
+// MYLA-1363.
+#test
+async fun a_reference_to_a_heading_scrolls_to_it() {
+    let root = fixture_copy()
+    long_page(root)
+    var t = app(root)
+    t.post(Msg.OpenPage("Home"))
+    await t.settle()
+    await t.press(by.within(by.id("rendered"), by.label("Guide/Keyboard#tab")))
+    await t.settle()
+    assert(below_top(t, "Tab") == 10.0, f"{below_top(t, "Tab")}")
+    // back shows the page left; forward the heading again
+    await t.key(.Left, Modifiers { shift: false, ctrl: false, alt: true, meta: false })
+    await t.settle()
+    assert(t.model().page.path == "Home")
+    await t.key(.Right, Modifiers { shift: false, ctrl: false, alt: true, meta: false })
+    await t.settle()
+    assert(below_top(t, "Tab") == 10.0)
+    // the page's reference to its own heading, by its name and by `#`,
+    // each time it is followed
+    for label in ["there again", "#tab", "there again", "there again"] {
+        await t.scroll(by.id("rendered"), 0.0, -1000.0)
+        t.fresh()
+        assert(below_top(t, "Keyboard") == 10.0)
+        await t.press(by.within(by.id("rendered"), by.label(label)))
+        await t.settle()
+        assert(below_top(t, "Tab") == 10.0, label)
+    }
+    // a heading the page doesn't have
+    await t.scroll(by.id("rendered"), 0.0, -1000.0)
+    await t.press(by.within(by.id("rendered"), by.label("#gone")))
+    assert(t.find(by.id("notice")).label == "this page has no such heading")
+}
+
+// MYLA-1360: a link says where it leads, or that it leads nowhere.
+#test
+async fun a_link_that_leads_nowhere_says_so_under_the_pointer() {
+    let root = fixture_copy()
+    let page = "To [[Home]], [[DEMO-99|a lost task]], [the site](https://example.org), `[[DEMO-99]]`.\n"
+    let w = fs.write_to_file(path.join(root, "docs/Guide/Keyboard.md"), page)
+    var t = app(root)
+    t.post(Msg.OpenPage("Guide/Keyboard"))
+    await t.settle()
+    for (label, hint) in [("Home", ""), ("a lost task", "[[DEMO-99]] names no task, page or file"), ("the site", "https://example.org")] {
+        assert(t.find(by.within(by.id("rendered"), by.label(label))).hint == hint, label)
+    }
+    await t.hover(by.within(by.id("rendered"), by.label("a lost task")))
+    t.advance(600)
+    assert(t.find(by.role(Role.Tooltip)).label == "[[DEMO-99]] names no task, page or file")
 }
 
 #test
