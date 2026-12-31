@@ -9,7 +9,6 @@ from .driver import own_tests, test_in_own_job
 from .harness_set import harness_set, HarnessSet
 from .interp import TestOptions, TestRun
 from .diag import write_report   // the report, and why it failed (MYLA-1120)
-from .project import program_name
 
 // What a run of several files counted: the cases passed and all of them,
 // the files that have any, and those that didn't compile.
@@ -90,16 +89,10 @@ pub fun count(n: int32, noun: str) -> str {
     return format("{} {}s", n, noun)
 }
 
-// `myla test <file> <file>… [--native]`: each file's cases, loaded as `opts`
-// says but for the program's name, which is each file's; the exit status.
-pub fun cmd_test_files(names: [str], opts: LoadOptions, sel: TestOptions, native: bool, target: Target) -> int32 {
+// `myla test <file> <file>… [--native]`: each file's cases, loaded as its
+// options say; the exit status.
+pub fun cmd_test_files(files: [(str, LoadOptions)], sel: TestOptions, native: bool, target: Target) -> int32 {
     test_in_own_job()
-    var files: [(str, LoadOptions)] = []
-    for name in names {
-        var o = opts
-        o.program = program_name(name, opts.root)
-        files.push((name, o))
-    }
     return match report_files(files, sel, native, target, Counts { passed: 0, total: 0, files: 0, broken: 0 }) {
         Some(c) => report_end(c, sel),
         None => 1,

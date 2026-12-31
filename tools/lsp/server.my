@@ -34,7 +34,8 @@ from .features import Location, identifier_at, identifier_ranges, render, is_mem
 from .workspace import Workspace, Entry, new_workspace
 from .semantic import semantic_tokens_by, tokens_of, def_class, token_types, token_modifiers
 from .resolve import Resolution, Outline, Completion, Def, DefKind, Use, resolve, resolve_at, at_position, same_def, render_local, outline_of, reaches_member, package_at
-from .projects import Context, context_of, manifest_problems, project_manifest
+from .projects import Context, context_of, manifest_problems
+from ...selfhost.project import project_manifest
 from .index import Index, new_index, unparsed_entry, import_lines, fingerprint, def_key, crosses_files
 from .rename import Edit, name_problem, apply, shifted, text_in, units
 from .imports import import_spot, module_candidates, module_exports

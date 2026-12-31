@@ -1,5 +1,5 @@
-// The previews of editing (`myla preview src/views/edit_previews.my
-// --root src`), each in the light and the dark look: a task's file
+// The previews of editing (`myla preview src/views/edit_previews.my`),
+// each in the light and the dark look: a task's file
 // rendered, its source, both side by side, unsaved changes, the banner of
 // a file changed on disk, the question before leaving, the new-task
 // dialog. The states are functions the picture tests use too.

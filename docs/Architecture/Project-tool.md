@@ -237,7 +237,7 @@ A package's modules get the ids they would have if the package directory were `<
 
 ## Commands
 
-`build/myla` runs a command in **project mode** when it is given no file: the first argument after the command doesn't end in `.my`. Project mode looks for `myla.toml` in the current directory and then in its parents, so commands work from any directory of the project ([question 7](#settled-questions)); every path is relative to the directory holding the manifest. With a file, every command works as today ([[Getting started]]). The Python CLI has no project mode (D71).
+`build/myla` runs a command in **project mode** when it is given no file: the first argument after the command doesn't end in `.my`. Project mode looks for `myla.toml` in the current directory and then in its parents, so commands work from any directory of the project ([question 7](#settled-questions)); every path is relative to the directory holding the manifest. With a file, every command loads that file alone, but with the project it belongs to (`file_options` in [[selfhost/project_cmd.my]], [[MYLA-1325]]): the nearest `myla.toml` above the file, wherever the command is run, gives it the project's packages and features, and `src/` is the root of its absolute imports when it lies in `src/` or `tests/` (`file_root` in [[selfhost/project.my]], which the language server uses too); a dependency's file has the dependency's `src/`, any other file its own directory. A project that doesn't load is the command's error. `--root` leaves the project aside: root and packages are then what the flags say. The Python CLI has no project mode (D71).
 
 | Command | Does | Errors |
 | --- | --- | --- |
@@ -311,7 +311,7 @@ These were open while the design was proposed; each was settled as proposed (202
 5. **`myla new` options.** Should it run `git init`, and offer `--lib` (a `src/<name>.my` instead of `src/main.my`)? *Settled:* neither at first; `--lib` came later, at the owner's request ([[MYLA-244]]); `git init` is still left out.
 6. **`myla run`: interpret or build?** cargo builds and runs the binary. *Settled* first as interpret, as `myla run file.my` did; since the owner's decision of 2026-12-02 ([[MYLA-1180]], the proposed D349) `myla run` builds, checked, into `build/run/` and runs the program, as cargo does, and `myla interp` interprets.
 7. **Finding the project.** *Settled:* the current directory and its parents, the nearest `myla.toml` wins. Alternative: the current directory only.
-8. **File mode inside a project.** Should `myla run src/main.my` read the manifest to find the packages? *Settled:* no (D73 (7): commands with a file work as today); `--package` flags work there.
+8. **File mode inside a project.** Should `myla run src/main.my` read the manifest to find the packages? *Settled first:* no (D73 (7)). *Since [[MYLA-1325]]:* yes, for every command that takes a file: an editor's preview panel opens a file, not a project, and the language server read the manifest already. `--root` turns it off.
 9. **Unknown keys.** *Settled:* errors, so typos show. Alternative: warnings, so a manifest written for a newer tool still builds.
 10. **The `version` field.** *Settled:* required, any string. Alternative: optional, or checked for the `MAJOR.MINOR.PATCH` form.
 11. **Tests of nested files.** `myla test` loads every file under `src/` as an entry, so it compiles shared modules once per file. *Settled:* accept it (the checker is fast, [[Architecture/Self-hosted-compiler]]); a later version can link all files into one program.

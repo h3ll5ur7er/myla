@@ -536,6 +536,60 @@ pub fun find_manifest(start: str) -> Option<str> {
     return None
 }
 
+// The manifest of the project the file at the absolute path `path` is loaded
+// with (MYLA-155): a file of a Git checkout,
+// `<root>/.myla/deps/<name>-<commit>/...`, is loaded with the project whose
+// `.myla` holds it, as that project's build resolved it (the checkout's own
+// dependencies are checked out beside it, not inside it); any other file with
+// the nearest `myla.toml` above it.
+pub fun project_manifest(path: str) -> Option<str> {
+    match checkout_root(path) {
+        Some(root) => {
+            let m = root + "/myla.toml"
+            if is_file(m) { return Some(m) }
+        },
+        None => {},
+    }
+    return find_manifest(parent_dir(path))
+}
+
+// The directory whose `.myla/deps/` holds the file at `path`, if one does.
+#test("/w/app/.myla/deps/color-0b1c/src/color.my")[Some("/w/app")]
+#test("/w/app/src/main.my")[None]
+#test("/w/app/.myla/deps")[None]
+fun checkout_root(path: str) -> Option<str> {
+    return match path.find("/.myla/deps/") {
+        Some(i) => Some(path[0:i])
+        None => None
+    }
+}
+
+// The directory the absolute imports of the file at the absolute path `path`,
+// loaded alone with the project `p`, are resolved in: `src/` for the
+// project's files under `src/` and `tests/`, as `myla test` loads both; a
+// dependency's `src/` for a file of its own; "" (the file's directory) for
+// any other.
+#test(root_app(), "/w/app/src/views/list.my")["/w/app/src"]
+#test(root_app(), "/w/app/tests/list_test.my")["/w/app/src"]
+#test(root_app(), "/w/geo/src/geo.my")["/w/geo/src"]
+#test(root_app(), "/w/app/scripts/once.my")[""]
+#test(root_app(), "/w/app/srcs/once.my")[""]
+pub fun file_root(p: Project, path: str) -> str {
+    for pkg in p.deps {
+        if is_inside(pkg.dir + "/src", path) { return pkg.dir + "/src" }
+    }
+    let src = p.root.dir + "/src"
+    if is_inside(src, path) || is_inside(p.root.dir + "/tests", path) { return src }
+    return ""
+}
+
+// A project with a dependency beside it, for the cases above.
+fun root_app() -> Project {
+    let app = Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }
+    let geo = Package { name: "geo", version: "1", dir: "/w/geo", has_program: false, has_library: true, source: Source.Path("/w/geo") }
+    return Project { manifest: "/w/app/myla.toml", root: app, deps: [geo], missing: [], unlocked: [], features: [] }
+}
+
 // --- The manifest ---------------------------------------------------------------
 
 // The manifest in `text` (from the file `path`, for errors), checked.
