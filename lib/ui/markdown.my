@@ -8,17 +8,17 @@
 // blocks (monospaced on a background, not highlighted), lists (bullets and
 // numbers, nested) with task boxes `- [ ]` and `- [x]` that can be ticked,
 // block quotes, rules, tables (columns sized by their content, cells
-// wrapped), links, autolinks, `[[wiki links]]` (their target as written),
-// `[TOC]` (a list of the page's headings), and raw HTML shown as text.
+// wrapped), links, autolinks, `[[wiki links]]` (their target as written, or
+// `[[target|text]]`), `[TOC]` (a list of the page's headings), and raw HTML shown as text.
 // Not: setext headings, indented code blocks, reference links, images,
 // footnotes, HTML rendered.
 
 import std.hash as hash
 from .theme import Color, Font
 from .menu import text_menu
-from .view import View, Action, with_env, vstack, hstack, text, divider, rectangle, circle, empty, toggle_of, no_action
+from .view import View, Kind, view_of, Action, with_env, vstack, hstack, text, divider, rectangle, circle, empty, toggle_of, no_action
 from .controls import ToggleState, checkbox_toggle, mark, MarkShape
-from .richtext import Span, span, rich_text, paragraph_at, document_rows, DocText, table_row, TableSpec, ignore_link
+from .richtext import Span, span, rich_text, paragraph_at, document_rows, DocText, table_row, TableSpec, ignore_link, LinkLook, link_look, PageSpec, RichPart, Went
 
 // ---- the tree ---------------------------------------------------------------
 
@@ -629,10 +629,21 @@ pub fun plain(xs: [Inline]) -> str {
             Strike(ys) => { sb.append(plain(ys)) }
             Code(t) => { sb.append(t) }
             Link(_, ys) => { sb.append(plain(ys)) }
-            Wiki(t) => { sb.append(t) }
+            Wiki(t) => { sb.append(wiki_parts(t).1) }
         }
     }
     return sb.build()
+}
+
+// What `[[t]]` leads to and the text it shows: `target`, or `target|text`.
+#test("MYLA-12")[("MYLA-12", "MYLA-12")]
+#test("Guide#keys|the keys")[("Guide#keys", "the keys")]
+#test("Guide|")[("Guide", "Guide")]
+fun wiki_parts(t: str) -> (str, str) {
+    let parts = t.splitn("|", 2)
+    let target = parts[0].trim()
+    let shown = if parts.len() > 1 { parts[1].trim() } else { t }
+    return (target, if shown.len() > 0 { shown } else { target })
 }
 
 // ---- the tree as text (for tests) -------------------------------------------
@@ -715,33 +726,111 @@ pub fun outline_of(source: str) -> str {
 
 // ---- the view ---------------------------------------------------------------
 
-// What a page shows as one row: a block, a table's row, a list's item at
-// the top level (so a long list or table builds only what shows).
-enum Row {
+// What a page shows as one row (internal): a block, a table's row (the
+// table's number in `PageTree.tables`), a list's item at the top level (so
+// a long list or table builds only what shows).
+pub enum PageRow {
     Whole(Block)
-    TableRow(TableSpec, int, bool)
+    TableRow(int, int)
     ListItem(bool, int, Item)
 }
 
-// Inlines as spans, in the style `st` (bold, italic, strike) and size.
-fun spans_of(xs: [Inline], bold: bool, italic: bool, strike: bool, size: Option<Font>) -> [Span] {
+// A page parsed (internal): its source, what names it (`key`), its rows, its
+// tables (alignments and cells), its headings (level, text, anchor), and the
+// row of the heading with each anchor. The matcher keeps it by the page's
+// element (`RichPart.Page`), so nothing here may depend on anything but the
+// source.
+pub struct PageTree {
+    source: str,
+    key: str,
+    rows: [PageRow],
+    tables: [([int], [[[Inline]]])],
+    headings: [(int, str, str)],
+    anchors: [str: int],
+}
+
+// `source` parsed into the rows of a page.
+pub fun page_tree(source: str) -> PageTree {
+    var rows: [PageRow] = []
+    var tables: [([int], [[[Inline]]])] = []
+    var headings: [(int, str, str)] = []
+    var anchors: [str: int] = [:]
+    for b in parse_markdown(source) {
+        match b {
+            Table(al, rs) => {
+                for i in 0..rs.len() {
+                    rows.push(PageRow.TableRow(tables.len(), i))
+                }
+                tables.push((al, rs))
+            }
+            List(o, first, items) => {
+                for i in 0..items.len() {
+                    rows.push(PageRow.ListItem(o, first + i, items[i]))
+                }
+            }
+            other => {
+                if let Heading(n, xs) = other {
+                    let title = plain(xs)
+                    // a second heading of the same text is `-1`, as GitHub's
+                    var anchor = slug(title)
+                    var again = 1
+                    while anchors.contains(anchor) {
+                        anchor = f"{slug(title)}-{again}"
+                        again += 1
+                    }
+                    anchors[anchor] = rows.len()
+                    headings.push((n, title, anchor))
+                }
+                rows.push(PageRow.Whole(other))
+            }
+        }
+    }
+    return PageTree { source: source, key: f"{source.len()}:{hash.new().add_str(source).finish()}", rows: rows, tables: tables, headings: headings, anchors: anchors }
+}
+
+impl PageTree {
+    // The row of the heading that `anchor` names, as its slug or its text
+    // (-1: none).
+    fun row_of(self, anchor: str) -> int {
+        return match self.anchors.get(anchor) {
+            Some(i) => i
+            None => self.anchors.get_or(slug(anchor), -1)
+        }
+    }
+}
+
+#test
+fun a_heading_is_found_by_its_anchor() {
+    let t = page_tree("intro\n\n# Keys\n\n- a\n- b\n\n## The *keys*\n\n## Keys\n\n## Keys\n")
+    assert(["keys", "the-keys", "keys-1", "keys-2"].map<int>((a) => t.row_of(a)) == [1, 4, 5, 6])
+    // written as the heading's text
+    assert(t.row_of("The keys") == 4)
+    assert(t.row_of("values") == -1 && t.row_of("") == -1)
+}
+
+// Inlines as spans, in the style `st` (bold, italic, strike) and size, a
+// link looking as `look` says of its target.
+fun spans_of(xs: [Inline], look: (str) -> LinkLook, bold: bool = false, italic: bool = false, strike: bool = false, size: Option<Font> = None) -> [Span] {
     var out: [Span] = []
     for x in xs {
         match x {
             Text(t) => { out.push(styled(span(t), bold, italic, strike, size)) }
-            Emph(ys) => { out.extend(spans_of(ys, bold, true, strike, size)) }
-            Strong(ys) => { out.extend(spans_of(ys, true, italic, strike, size)) }
-            Strike(ys) => { out.extend(spans_of(ys, bold, italic, true, size)) }
+            Emph(ys) => { out.extend(spans_of(ys, look, bold, true, strike, size)) }
+            Strong(ys) => { out.extend(spans_of(ys, look, true, italic, strike, size)) }
+            Strike(ys) => { out.extend(spans_of(ys, look, bold, italic, true, size)) }
             // the window's font on its background: on the digits' grid, wide letters
             // (m, w) would overlap in prose in a proportional face; the
             // carried Myla Mono is monospaced, and its ligatures are code's
             Code(t) => { out.push(styled(span(t), bold, italic, strike, size).code().background(Color.Control)) }
             Link(u, ys) => {
-                for s in spans_of(ys, bold, italic, strike, size) {
-                    out.push(s.link(u))
+                for s in spans_of(ys, look, bold, italic, strike, size) {
+                    out.push(s.link(u, look(u)))
                 }
             }
-            Wiki(t) => { out.push(styled(span(t), bold, italic, strike, size).link(t)) }
+            Wiki(t) => {
+                let (target, shown) = wiki_parts(t)
+                out.push(styled(span(shown), bold, italic, strike, size).link(target, look(target)))
+            }
         }
     }
     if out.len() == 0 {
@@ -779,12 +868,13 @@ fun task_box(s: ToggleState) -> View {
     return checkbox_toggle(ToggleState { label: empty(), on: s.on, pressed: s.pressed, hovered: s.hovered, focused: s.focused, enabled: s.enabled })
 }
 
-// The settings a page's views share: the actions, the page's headings
-// (for `[TOC]`).
+// The settings a page's views share: the actions, a link's look by its
+// target, the page parsed.
 struct Page {
     on_link: (str) -> Action,
     on_tick: (int) -> Action,
-    headings: [(int, str)],
+    look: (str) -> LinkLook,
+    tree: PageTree,
 }
 
 fun heading_font(level: int) -> Font {
@@ -799,14 +889,8 @@ impl Page {
     }
 
     // The headings `[TOC]` lists.
-    fun toc(self) -> [(int, str)] {
-        var out: [(int, str)] = []
-        for (level, title) in self.headings {
-            if level >= 2 && level <= 3 {
-                out.push((level, title))
-            }
-        }
-        return out
+    fun toc(self) -> [(int, str, str)] {
+        return self.tree.headings.filter((h) => h.0 >= 2 && h.0 <= 3)
     }
 
     // A block's paragraphs, in the order its view numbers them, each as
@@ -844,7 +928,7 @@ impl Page {
             Html(ls) => [("\n", ls.join("\n"))]
             Toc => {
                 var out: [(str, str)] = []
-                for (_, title) in self.toc() {
+                for (_, title, _) in self.toc() {
                     out.push(("\n", title))
                 }
                 out
@@ -861,18 +945,14 @@ impl Page {
     }
 
     // A row's paragraphs (`block_paras`).
-    fun row_paras(self, r: Row) -> [(str, str)] {
+    fun row_paras(self, r: PageRow) -> [(str, str)] {
         return match r {
             Whole(b) => self.block_paras(b)
-            TableRow(spec, i, _) => {
+            TableRow(t, i) => {
                 var out: [(str, str)] = []
-                let cs = spec.cells[i]
+                let cs = self.tree.tables[t].1[i]
                 for c in 0..cs.len() {
-                    var sb = StringBuilder()
-                    for sp in cs[c] {
-                        sb.append(sp.text)
-                    }
-                    out.push((if c == 0 { "\n" } else { "\t" }, sb.build()))
+                    out.push((if c == 0 { "\n" } else { "\t" }, plain(cs[c])))
                 }
                 out
             }
@@ -885,7 +965,7 @@ impl Page {
     fun block(self, b: Block, row: int, n: int) -> View {
         match b {
             Heading(level, xs) => {
-                let v = self.para(spans_of(xs, true, false, false, Some(heading_font(level))), row, n).accessibility_heading(level)
+                let v = self.para(spans_of(xs, self.look, bold: true, size: Some(heading_font(level))), row, n).accessibility_heading(level)
                 if level <= 2 {
                     return vstack(spacing: 4, alignment: .Leading) {
                         v
@@ -895,7 +975,7 @@ impl Page {
                 }
                 return v.padding(0, top: 6, bottom: 6)
             }
-            Para(xs) => { return self.para(spans_of(xs, false, false, false, None), row, n).padding(0, bottom: 10) }
+            Para(xs) => { return self.para(spans_of(xs, self.look), row, n).padding(0, bottom: 10) }
             Code(_, ls) => {
                 var spans: [Span] = []
                 for i in 0..ls.len() {
@@ -946,8 +1026,8 @@ impl Page {
             Toc => {
                 var kids: [View] = []
                 var at = n
-                for (level, title) in self.toc() {
-                    kids.push(self.para([span(title).link("#" + slug(title))], row, at).padding(0, leading: (level - 2) * 16))
+                for (level, title, anchor) in self.toc() {
+                    kids.push(self.para([span(title).link("#" + anchor)], row, at).padding(0, leading: (level - 2) * 16))
                     at += 1
                 }
                 return vstack(spacing: 2, alignment: .Leading, children: kids).padding(0, bottom: 10)
@@ -963,7 +1043,7 @@ impl Page {
         for b in it.blocks {
             // a list is tight: its paragraphs without a paragraph's space
             body.push(match b {
-                Para(xs) => self.para(spans_of(xs, false, false, false, None), row, at).padding(0, bottom: 4)
+                Para(xs) => self.para(spans_of(xs, self.look), row, at).padding(0, bottom: 4)
                 _ => self.block(b, row, at)
             })
             at += self.block_paras(b).len()
@@ -998,22 +1078,21 @@ impl Page {
     }
 
     fun table(self, al: [int], rows: [[[Inline]]], key: str) -> TableSpec {
-        var cells: [[[Span]]] = []
-        for i in 0..rows.len() {
-            var row: [[Span]] = []
-            for c in rows[i] {
-                row.push(spans_of(c, i == 0, false, false, None))
-            }
-            cells.push(row)
-        }
-        return TableSpec { key: key, cells: cells, aligns: al, on_link: self.on_link }
+        let look = self.look
+        // a row's spans are made when it shows
+        let cells = (i: int) => rows[i].map<[Span]>((c) => spans_of(c, look, bold: i == 0))
+        return TableSpec { key: key, count: rows.len(), cells: cells, aligns: al, on_link: self.on_link }
     }
 
     // The page's row `i`, `r`.
-    fun row(self, r: Row, i: int) -> View {
+    fun row(self, r: PageRow, i: int) -> View {
         let v = match r {
             Whole(b) => self.block(b, i, 0)
-            TableRow(spec, t, last) => if last { table_row(spec, t, doc_row: i).padding(0, bottom: 10) } else { table_row(spec, t, doc_row: i) }
+            TableRow(t, j) => {
+                let (al, rows) = self.tree.tables[t]
+                let shown = table_row(self.table(al, rows, f"{self.tree.key}/{t}"), j, doc_row: i)
+                if j + 1 == rows.len() { shown.padding(0, bottom: 10) } else { shown }
+            }
             ListItem(o, n, it) => self.item(o, n, it, i, 0)
         }
         return v.padding(0, h: 16).fill_width(alignment: .Leading)
@@ -1025,7 +1104,7 @@ fun ignore_tick(line: int) -> Action {
 }
 
 // A row's height before it is measured, at the width `w`.
-fun estimate(r: Row, w: float) -> float {
+fun estimate(r: PageRow, w: float) -> float {
     let per_line = ((w - 32.0) / 7.5).max(10.0)
     let lines = (n: int) => ((n as float) / per_line).ceil().max(1.0)
     return match r {
@@ -1040,47 +1119,38 @@ fun estimate(r: Row, w: float) -> float {
             Html(ls) => (ls.len() as float) * 19.0 + 10.0
             Toc => 120.0
         }
-        TableRow(_, _, _) => 27.0
+        TableRow(_, _) => 27.0
         ListItem(_, _, it) => 20.0 * (it.blocks.len() as float).max(1.0)
     }
 }
 
+fun usual_look(target: str) -> LinkLook {
+    return link_look()
+}
+
 // A Markdown page that scrolls. A click on a link does `on_link(target)`, on a
-// task box `on_tick(line)`, with the line's number from 1.
-pub fun markdown(source: str, on_link: (str) -> Action = ignore_link, on_tick: (int) -> Action = ignore_tick) -> View {
-    let blocks = parse_markdown(source)
-    var headings: [(int, str)] = []
-    for b in blocks {
-        if let Heading(n, xs) = b {
-            headings.push((n, plain(xs)))
+// task box `on_tick(line)`, with the line's number from 1. A link to a heading
+// of the page (`#keys`, or one of `[TOC]`'s) scrolls to it by itself.
+// `link_style(target)` says how a link looks: its colour, struck through, a
+// tooltip. `anchor` names a heading to scroll to, once each time it changes:
+// `"keys"` for `## Keys`.
+pub fun markdown(source: str, on_link: (str) -> Action = ignore_link, on_tick: (int) -> Action = ignore_tick, link_style: (str) -> LinkLook = usual_look, anchor: str = "") -> View {
+    let make = (tree: PageTree, went: Went, go: (int) -> Action) => {
+        // a link to a heading of the page is the page's own
+        let follow = (target: str) => {
+            let row = if target.starts_with("#") { tree.row_of(target[1:]) } else { -1 }
+            return if row >= 0 { go(row) } else { on_link(target) }
         }
+        let page = Page { on_link: follow, on_tick: on_tick, look: link_style, tree: tree }
+        let rows = tree.rows
+        // the page's text by rows, from the tree: a selection over rows not
+        // built knows its text (MYLA-1333)
+        let doc = DocText { count: rows.len(), paras: (i: int) => page.row_paras(rows[i]) }
+        let there = [(anchor, tree.row_of(anchor)), (if went.times > 0 { f"{went.times}" } else { "" }, went.row)]
+        let shown = document_rows(rows.len(), tree.key, (i: int, w: float) => estimate(rows[i], w), (i: int) => page.row(rows[i], i), doc, there)
+        // its context menu copies what is selected (MYLA-1215)
+        return with_env((e) => text_menu(shown, e.edit, false))
     }
-    let page = Page { on_link: on_link, on_tick: on_tick, headings: headings }
-    let key = f"{source.len()}:{hash.new().add_str(source).finish()}"
-    var rows: [Row] = []
-    var tables = 0
-    for b in blocks {
-        match b {
-            Table(al, rs) => {
-                let spec = page.table(al, rs, f"{key}/{tables}")
-                tables += 1
-                for i in 0..rs.len() {
-                    rows.push(Row.TableRow(spec, i, i + 1 == rs.len()))
-                }
-            }
-            List(o, first, items) => {
-                for i in 0..items.len() {
-                    rows.push(Row.ListItem(o, first + i, items[i]))
-                }
-            }
-            other => { rows.push(Row.Whole(other)) }
-        }
-    }
-    // the page's text by rows, from the tree: a selection over rows not
-    // built knows its text (MYLA-1333)
-    let doc = DocText { count: rows.len(), paras: (i: int) => page.row_paras(rows[i]) }
-    let shown = document_rows(rows.len(), key, (i: int, w: float) => estimate(rows[i], w), (i: int) => page.row(rows[i], i), doc)
-    // its context menu copies what is selected (MYLA-1215)
-    return with_env((e) => text_menu(shown, e.edit, false))
+    return view_of(Kind.Rich(RichPart.Page(PageSpec { source: source, parse: page_tree, make: make }), []))
         .padding(0, top: 8)
 }

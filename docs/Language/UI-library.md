@@ -377,13 +377,68 @@ view hint() {
 }
 ```
 
-The methods of a `Span`: `bold()`, `italic()`, `underline()`, `strike()`, `monospaced()`, `code()`, `font(f: Font)`, `color(c: Color)`, `background(c: Color)`, `link(target: str)`. A click on a link fires `on_link(target)`.
+The methods of a `Span`: `bold()`, `italic()`, `underline()`, `strike()`, `monospaced()`, `code()`, `font(f: Font)`, `color(c: Color)`, `background(c: Color)`, `link(target: str, look: LinkLook)`. A click on a link fires `on_link(target)`.
+
+The look of a link can be left out: it is then in the accent colour. `link_look()` makes one, and its methods change it: `color(c: Color)`, `strike()`, and `tooltip(text)` (a `str` or a message), shown when the pointer rests on the link and read by a screen reader.
+
+```myla
+from ui import View, rich_text, span, link_look
+
+view broken() {
+    body {
+        rich_text([
+            span("See "),
+            span("the old page").link("old", link_look().color(.SecondaryText).strike().tooltip("This page is gone")),
+        ])
+    }
+}
+```
 
 The user can select and copy rich text. `.selectable(false)` switches that off; `.selectable()` on a plain `text` switches it on.
 
 ### Markdown
 
-`markdown(source: str, on_link: (str) -> Action, on_tick: (int) -> Action) -> View` shows a whole page that scrolls: headings, lists, tables, code, quotes, links. A click on a link fires `on_link(target)`; a click on a task box (`- [ ]`) fires `on_tick(line)`, with the number of its line. Both can be left out.
+`markdown(source: str, on_link: (str) -> Action, on_tick: (int) -> Action, link_style: (str) -> LinkLook, anchor: str) -> View` shows a whole page that scrolls: headings, lists, tables, code, quotes, links. Everything but the source can be left out.
+
+- A click on a link fires `on_link(target)`; a click on a task box (`- [ ]`) fires `on_tick(line)`, with the number of its line.
+- A link to a heading of the page scrolls to it by itself, and `on_link` isn't called: `[the keys](#the-keys)`, `[[#The keys]]` and the links of `[TOC]`. The heading's name after `#` is its text in lower case, with `-` for each space and without other punctuation; a second heading with the same text gets `-1`, a third `-2`. `on_link` gets a `#` target that names no heading.
+- `[[target]]` and `[[target|text]]` are links to `target`.
+- `link_style(target)` says how a link looks, as a `LinkLook`.
+- `anchor` is the name of a heading to scroll to, without the `#`, for opening a page at a section. The page goes there each time `anchor` changes, so the reader can scroll away afterwards.
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, LinkLook, link_look, markdown
+
+struct Guide {
+    opened: str,
+}
+
+fun look(target: str) -> LinkLook {
+    return if target.contains("://") { link_look().tooltip(target) } else { link_look() }
+}
+
+impl Model<str, ()> for Guide {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.opened = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        let source = "# Guide\n\nSee [the site](https://example.org).\n\n## Keys\n\nEnter saves."
+        return markdown(source, on_link: (target) => cx.send(target), link_style: look, anchor: "keys")
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Guide { opened: "" }, ())
+    await app.press(by.label("the site"))
+    print(app.model().opened)
+}
+// output:
+// https://example.org
+```
 
 `parse_markdown(source: str) -> [Block]` gives the page as data: a `Block` is `Heading(level, inlines)`, `Para(inlines)`, `Code(language, lines)`, `Quote(blocks)`, `List(ordered, start, items)`, `Rule`, `Table(aligns, rows)`, `Html(lines)` or `Toc`; an `Inline` is `Text`, `Emph`, `Strong`, `Strike`, `Code`, `Link` or `Wiki`; an `Item` of a list has `task`, `line` and `blocks`.
 
@@ -391,7 +446,7 @@ The user can select and copy rich text. `.selectable(false)` switches that off; 
 
 `measured_rows(count: int, key: str, estimate: (int, float) -> float, build: (int) -> View, spacing: int = 0) -> View` scrolls through `count` rows of any height and builds only those in sight. `estimate(i, width)` guesses the height of a row that wasn't built yet. A new `key` means "other rows".
 
-To let the user select text across such rows, use, from `ui.richtext`, `document_rows(count, key, estimate, build, doc: DocText)`, which works the same way, and make the paragraphs with `paragraph_at(spans, on_link, row: int, para: int)`. A `DocText` gives the text of each row (`count`, and `paras(i)`: pairs of separator and text). A `TextPos` is a place in such a document (`row`, `para`, `at`), made by `text_pos`; `pos_less` compares two; `doc_between(d, a, b, limit)` gives the text between them.
+To let the user select text across such rows, use, from `ui.richtext`, `document_rows(count, key, estimate, build, doc: DocText, go: [(str, int)])`, which works the same way (`go` can be left out: each entry is a name and a row, and the row is brought to the top each time the name changes), and make the paragraphs with `paragraph_at(spans, on_link, row: int, para: int)`. A `DocText` gives the text of each row (`count`, and `paras(i)`: pairs of separator and text). A `TextPos` is a place in such a document (`row`, `para`, `at`), made by `text_pos`; `pos_less` compares two; `doc_between(d, a, b, limit)` gives the text between them.
 
 ## Buttons and other controls
 
@@ -1287,7 +1342,7 @@ Leave `ui.atspi` and `ui.uia` on in every program other people use: people who d
 | `ui.controls` | the other controls, their states and styles, `label`, `link`, `mark`, `track`, `focus_ring`, `faded` |
 | `ui.scroll`, `ui.list`, `ui.containers` | `scroll_view`, `ScrollAxes`; `list`, `grid`, `grid_list`; `split`, `SplitKeep`, `tabs`, `tab`, `TabItem`, `TabState`, `underlined_tab`, `tree` |
 | `ui.textfield`, `ui.textarea` | `caret_x`, `offset_at`, `BLINK_NS`; `text_editor`, `framed_editor`, `plain_editor`, `TextEditorState` |
-| `ui.richtext`, `ui.markdown` | `Span`, `span`, `rich_text`, `measured_rows`; `markdown`, `parse_markdown`, `Block`, `Inline`, `Item` |
+| `ui.richtext`, `ui.markdown` | `Span`, `span`, `LinkLook`, `link_look`, `rich_text`, `measured_rows`; `markdown`, `parse_markdown`, `Block`, `Inline`, `Item` |
 | `ui.overlay`, `ui.menu` | `Placement`, `ButtonRole`, `AlertButton`, `alert_button`, `TOOLTIP_NS`; `item`, `separator`, `submenu`, `menu_button`, `menu_picker`, `glyph`, `GlyphShape` |
 | `ui.shortcuts`, `ui.palette` | `Chord`, `Command`, `command`, `menu_from`, `parse_chord`, `chord_text`; `fuzzy_score` |
 | `ui.motion` | `Animation`, `Transition`, `Edge`, `MotionSetting`, `with_animation` |

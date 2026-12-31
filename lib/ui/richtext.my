@@ -30,6 +30,11 @@ from .paint import Painter
 from .scroll import ScrollAxes, ScrollInfo, fresh_state, clamped
 from .textarea import cell_layout, ligatures_on, bounded, TextWorld
 from .words import word_at
+from .heights import RowIndex, index_from
+from .lang import Label, Labelled
+from .local import slot_write
+from std.data.json import Json, ToJson, FromJson
+from .markdown import PageTree
 from .events import Interaction, hit, find, EditCommand
 from .fonts import is_monospaced
 
@@ -43,12 +48,12 @@ from .fonts import is_monospaced
 // box in points.
 #derive(Eq)
 pub struct GlyphRun {
-    priv text: str,
+    text: str,
     layout: font.TextLayout,
     priv x: float,
     y: float,
     priv scale: float,
-    priv color: image.Color,
+    color: image.Color,
     priv face: int,
     priv bold: float,
     priv slant: float,
@@ -133,10 +138,47 @@ impl Painter {
 
 // ---- spans -------------------------------------------------------------
 
+// How a link looks: its colour (None: the accent's), whether it is struck
+// through, and the text shown when the pointer rests on it. Make one with
+// `link_look()` and its methods.
+#derive(Eq)
+pub struct LinkLook {
+    color: Option<Color>,
+    strike: bool,
+    tooltip: Label,
+}
+
+// A link's usual look; its methods give changed copies.
+pub fun link_look() -> LinkLook {
+    return LinkLook { color: None, strike: false, tooltip: Label.Plain("") }
+}
+
+impl LinkLook {
+    fun color(self, c: Color) -> LinkLook {
+        var l = self
+        l.color = Some(c)
+        return l
+    }
+
+    fun strike(self, yes: bool = true) -> LinkLook {
+        var l = self
+        l.strike = yes
+        return l
+    }
+
+    // Shown when the pointer rests on the link, and read by a screen reader
+    // after the link's text.
+    fun tooltip<L: Labelled>(self, text: L) -> LinkLook {
+        var l = self
+        l.tooltip = text.label()
+        return l
+    }
+}
+
 // A piece of text with one look, for `rich_text`: its size, bold, italic,
-// code and so on, its colours, and the target of a link ("" for none). A
-// size or colour of None is that of the text around it. Make one with
-// `span("text")` and its methods.
+// code and so on, its colours, and the target of a link ("" for none) with
+// the link's look. A size or colour of None is that of the text around it.
+// Make one with `span("text")` and its methods.
 #derive(Eq)
 pub struct Span {
     text: str,
@@ -150,12 +192,13 @@ pub struct Span {
     strike: bool,
     underline: bool,
     link: str,
+    look: LinkLook,
 }
 
 // A span of plain text; its methods give styled copies.
 pub fun span(text: str) -> Span {
     return Span { text: text, size: None, bold: false, italic: false, mono: false, code: false, color: None, background: None,
-                  strike: false, underline: false, link: "" }
+                  strike: false, underline: false, link: "", look: link_look() }
 }
 
 impl Span {
@@ -220,9 +263,10 @@ impl Span {
 
     // A link to `target`: the pointer and the keys fire the paragraph's
     // `on_link` with it.
-    fun link(self, target: str) -> Span {
+    fun link(self, target: str, look: LinkLook = link_look()) -> Span {
         var s = self
         s.link = target
+        s.look = look
         return s
     }
 }
@@ -258,12 +302,33 @@ pub fun paragraph_at(spans: [Span], on_link: (str) -> Action, row: int, para: in
 
 // The parts of styled text (`Kind.Rich`, internal): a paragraph, a piece
 // of one of its links (the first piece, or the rest when it wraps), rows
-// of measured heights that scroll, and a table's row.
+// of measured heights that scroll, a table's row, and a page made of a
+// source parsed once.
 pub enum RichPart {
     Para(ParaSpec)
     LinkPart(int, int)
     Rows(RowsSpec)
     Cells(TableSpec, int)
+    Page(PageSpec)
+}
+
+// A Markdown page (internal): its source, how that is parsed, and the view
+// made of the tree, of where the reader went in the page (`Went`) and of
+// the action that goes somewhere. The matcher keeps the tree by the page's
+// element while the source stays the same.
+pub struct PageSpec {
+    source: str,
+    parse: (str) -> PageTree,
+    make: (PageTree, Went, (int) -> Action) -> View,
+}
+
+// Which row the reader last went to by a link inside the page, and how
+// many times one was followed (0: never), so that the same one twice is
+// two.
+#derive(Eq, Json)
+pub struct Went {
+    times: int,
+    row: int,
 }
 
 pub fun rich_tag(r: RichPart) -> str {
@@ -272,6 +337,8 @@ pub fun rich_tag(r: RichPart) -> str {
         LinkPart(_, _) => "link"
         Rows(_) => "rows"
         Cells(_, _) => "table_row"
+        // a slot of the page's own, which the semantic tree passes over
+        Page(_) => "local:markdown"
     }
 }
 
@@ -622,7 +689,7 @@ impl Engine {
                     }
                     let col = match sp.color {
                         Some(c) => th.color(on_tint(c, e))
-                        None => if sp.link.len() > 0 { th.color(on_tint(Color.Accent, e)) } else { fg }
+                        None => if sp.link.len() > 0 { th.color(on_tint(sp.look.color.unwrap_or(Color.Accent), e)) } else { fg }
                     }
                     if piece.trim().len() > 0 {
                         var g = glyph_run(piece, l, x, base - asc, k, col)
@@ -639,7 +706,7 @@ impl Engine {
                     if sp.underline || sp.link.len() > 0 {
                         ops.push(Op.Fill(Outline { rect: rect(x, ((base + desc * 0.35) * k).round() / k, p.width, thin), radius: 0.0, oval: false }, col))
                     }
-                    if sp.strike {
+                    if sp.strike || (sp.link.len() > 0 && sp.look.strike) {
                         ops.push(Op.Fill(Outline { rect: rect(x, ((base - asc * 0.32) * k).round() / k, p.width, thin), radius: 0.0, oval: false }, col))
                     }
                 }
@@ -668,7 +735,7 @@ impl Engine {
         bgs.extend(ops)
         ops = bgs
         for kid in kids {
-            if let Rich(LinkPart(i, piece), _) = kid.kind {
+            if let Some((i, piece)) = link_part(kid) {
                 // the link's pieces: the first, or the rest together
                 var boxes: [Rect] = []
                 for line in pl.lines {
@@ -689,7 +756,9 @@ impl Engine {
                 }
                 let ri = self.nodes.len()
                 self.place(kid, e, box, index, depth + 1, clip)
-                var n = self.nodes[ri]
+                // (inside its tooltip's anchor, where it has one)
+                let li = if kid.children().len() > 0 { ri + 1 } else { ri }
+                var n = self.nodes[li]
                 let sp = spec.spans[i]
                 let f = spec.on_link
                 n.role = Role.Link
@@ -708,13 +777,23 @@ impl Engine {
                         n.pre.push(Op.Stroke(Outline { rect: box.outset(1.5), radius: 3.0, oval: false }, 2.0, accent))
                     }
                 }
-                self.nodes[ri] = n
+                self.nodes[li] = n
                 if n.eid > 0 {
                     self.scroll.text.link_owner[n.eid] = (eid, i)
                 }
             }
         }
         return RichPlaced { pre: ops, post: [], role: Role.Text, label: full, value: "", handler: Handler.Inert, focusable: false }
+    }
+}
+
+// The link's span and piece that a paragraph's child is, alone or inside
+// its tooltip's anchor.
+fun link_part(kid: View) -> Option<(int, int)> {
+    return match kid.kind {
+        Rich(LinkPart(i, piece), _) => Some((i, piece))
+        Layer(_, inner) => if inner.len() > 0 { link_part(inner[0]) } else { None }
+        _ => None
     }
 }
 
@@ -736,85 +815,98 @@ pub struct RowsSpec {
     // the rows' text, for a selection across them (a `markdown` page's;
     // None: each paragraph inside is a selection of its own)
     priv doc: Option<DocText>,
+    // what brings a row to the top: each time an entry's name changes, its
+    // row (-1: none) goes there
+    priv go: [(str, int)],
 }
 
-// What rows of measured heights keep by element (internal): the heights
-// measured (-1: not yet), at the width `width`, for the rows `key`.
+// What rows of measured heights keep by element (internal): the rows'
+// index (ui/heights.my) at the width `width` for the rows `key`, a row
+// not measured in it at its own estimate; the names of `RowsSpec.go` acted
+// on, the row still to be brought to the top (-1: none), and `shift`, the
+// corrections made to the offset while rows above the view were measured
+// (the pixels didn't move for them: the blit's offset is the offset less
+// this).
 pub struct DocState {
     priv key: str,
     priv width: float,
-    priv heights: [float],
+    priv count: int,
+    priv index: RowIndex,
+    priv gone_to: [str],
+    priv pending: int,
+    priv shift: float,
 }
 
 // Rows of any height that scroll; only those in sight are built. `estimate(i,
 // width)` guesses the height of a row not yet shown. Another `key` means other
 // rows.
 pub fun measured_rows(count: int, key: str, estimate: (int, float) -> float, build: (int) -> View, spacing: int = 0) -> View {
-    return view_of(Kind.Rich(RichPart.Rows(RowsSpec { count: count, build: build, estimate: estimate, key: key, spacing: spacing, first: 0, doc: None }), []))
+    return view_of(Kind.Rich(RichPart.Rows(RowsSpec { count: count, build: build, estimate: estimate, key: key, spacing: spacing, first: 0, doc: None, go: [] }), []))
 }
 
 // Like `measured_rows`, for rows whose text can be selected across: `doc`
-// gives the text of every row.
-pub fun document_rows(count: int, key: str, estimate: (int, float) -> float, build: (int) -> View, doc: DocText) -> View {
-    return view_of(Kind.Rich(RichPart.Rows(RowsSpec { count: count, build: build, estimate: estimate, key: key, spacing: 0, first: 0, doc: Some(doc) }), []))
+// gives the text of every row. `go` names rows to bring to the top: an entry
+// `(name, row)` acts each time its name is another.
+pub fun document_rows(count: int, key: str, estimate: (int, float) -> float, build: (int) -> View, doc: DocText, go: [(str, int)] = []) -> View {
+    return view_of(Kind.Rich(RichPart.Rows(RowsSpec { count: count, build: build, estimate: estimate, key: key, spacing: 0, first: 0, doc: Some(doc), go: go }), []))
 }
 
 // Rows built beyond each edge of the viewport.
 const ROWS_MARGIN: int = 2
 
 fun fresh_doc(spec: RowsSpec, w: float) -> DocState {
-    return DocState { key: spec.key, width: w, heights: list_m.filled(spec.count, -1.0) }
+    var at: [float] = []
+    for i in 0..spec.count {
+        at.push((spec.estimate)(i, w).round() + (spec.spacing as float))
+    }
+    return DocState { key: spec.key, width: w, count: spec.count, index: index_from(at, 0.0, 1.0), gone_to: spec.go.map<str>((g) => ""), pending: -1, shift: 0.0 }
 }
 
 impl DocState {
-    fun height(self, spec: RowsSpec, i: int) -> float {
-        let h = self.heights[i]
-        return if h >= 0.0 { h } else { spec.estimate(i, self.width) }
-    }
-
-    // Row `i`'s top, from the first row's.
-    fun top(self, spec: RowsSpec, i: int) -> float {
-        var y = 0.0
-        for j in 0..i {
-            y += self.height(spec, j) + (spec.spacing as float)
+    // The state for the rows `spec` at the width `w` where the offset is `y`,
+    // and the offset there. Other rows, or another width, are all to be
+    // measured again: the row at the top stays there, as far into it.
+    fun fitted(self, spec: RowsSpec, w: float, y: float) -> (DocState, float) {
+        if self.key == spec.key && self.count == spec.count && self.width == w {
+            return (self, y)
         }
-        return y
-    }
-
-    // The row at `y`, from the first row's top (the last for one past them).
-    fun row_at(self, spec: RowsSpec, y: float) -> int {
-        var acc = 0.0
-        for j in 0..spec.count {
-            acc += self.height(spec, j) + (spec.spacing as float)
-            if acc > y {
-                return j
-            }
+        var st = fresh_doc(spec, w)
+        st.gone_to = self.gone_to
+        st.shift = self.shift
+        if spec.count == 0 || self.count == 0 {
+            return (st, y)
         }
-        return (spec.count - 1).max(0)
+        let a = self.index.row_at(y)
+        let high = self.index.height(a)
+        let into = y - self.index.top(a)
+        let b = a.min(spec.count - 1)
+        if self.width == w {
+            // most likely the same row as before: as high until it is measured
+            st.index.set(b, high)
+        }
+        let ny = st.index.top(b) + (into / high.max(1.0)).clamp(0.0, 1.0) * st.index.height(b)
+        st.shift += ny - y
+        return (st, ny)
     }
 
     // The rows to build for a viewport `h` points high at `y`.
-    fun shown(self, spec: RowsSpec, y: float, h: float) -> (int, int) {
-        if spec.count == 0 {
-            return (0, 0)
-        }
-        if h <= 0.0 {
-            return (0, spec.count.min(2 * ROWS_MARGIN + 4))
-        }
-        let a = self.row_at(spec, y)
-        let b = self.row_at(spec, y + h)
-        return ((a - ROWS_MARGIN).max(0), (b + 1 + ROWS_MARGIN).min(spec.count))
+    fun shown(self, y: float, h: float) -> (int, int) {
+        let a = self.index.row_at(y)
+        let b = self.index.row_at(y + h)
+        return ((a - ROWS_MARGIN).max(0), (b + 1 + ROWS_MARGIN).min(self.count))
     }
 }
 
 // ---- tables ---------------------------------------------------------------------
 
-// A table (internal): its cells' spans by row and column (the first row is
-// the header), the columns' alignment (-1 left, 0 centre, 1 right), and
-// what it is (`key`: its widths are kept by it).
+// A table (internal): how many rows it has, a row's cells' spans (the first
+// row is the header), the columns' alignment (-1 left, 0 centre, 1 right),
+// and what it is (`key`: its widths are kept by it, so another text or
+// size in a cell is another key).
 pub struct TableSpec {
     priv key: str,
-    priv cells: [[[Span]]],
+    priv count: int,
+    priv cells: (int) -> [[Span]],
     priv aligns: [int],
     priv on_link: (str) -> Action,
 }
@@ -862,7 +954,7 @@ pub fun fitted(ideal: [float], room: float) -> [float] {
 // the paragraphs `first` on of the row `doc_row`).
 pub fun table_row(spec: TableSpec, row: int, doc_row: int = 0, first: int = 0) -> View {
     var cells: [View] = []
-    let cs = spec.cells[row]
+    let cs = (spec.cells)(row)
     for c in 0..cs.len() {
         cells.push(paragraph_at(cs[c], spec.on_link, doc_row, first + c))
     }
@@ -880,7 +972,8 @@ impl Engine {
         for c in 0..spec.aligns.len() {
             ideal.push(COLUMN_MIN)
         }
-        for row in spec.cells {
+        for i in 0..spec.count {
+            let row = (spec.cells)(i)
             for c in 0..row.len().min(ideal.len()) {
                 let pl = self.para_layout(row[c], e, None)
                 ideal[c] = ideal[c].max(pl.width + 2.0 * CELL_H + 1.0)
@@ -931,6 +1024,7 @@ impl Engine {
                 }
                 return size(tw, h + 2.0 * CELL_V)
             }
+            Page(_) => { return self.look_size(kids, e, p) }
             _ => { return size(0.0, 0.0) }
         }
     }
@@ -965,49 +1059,67 @@ impl Engine {
                 }
                 return RichPlaced { pre: ops, post: [], role: Role.Row, label: "", value: "", handler: Handler.Inert, focusable: false }
             }
+            Page(_) => {
+                for kid in kids {
+                    self.place(kid, e, cur, index, depth + 1, clip)
+                }
+                return plain_part(Role.Group)
+            }
             _ => { return plain_part(Role.Group) }
         }
     }
 
     // Rows of measured heights (element `eid`) in `cur`: the rows built
     // measured at its width, the first row shown kept where it was while
-    // the rows above it are measured, the rows placed, the content's height
+    // the rows above it are measured (a page at its end kept at its end), a
+    // row to go to brought to the top, the rows placed, the content's height
     // the heights measured and the others estimated.
     priv fun place_rows(var self, eid: int, spec: RowsSpec, kids: [View], e: Env, cur: Rect, index: int, depth: int, clip: Rect) -> RichPlaced {
         let k = e.scale
-        var st = match self.scroll.text.docs.get(eid) {
-            Some(known) => known
-            None => fresh_doc(spec, cur.width)
-        }
-        if st.key != spec.key || st.heights.len() != spec.count || st.width != cur.width {
-            st = fresh_doc(spec, cur.width)
-        }
+        let px = 1.0 / k
+        let gap = spec.spacing as float
         var ss = self.scroll.states.get(eid).unwrap_or(fresh_state(ScrollAxes.Vertical))
         ss.axes = ScrollAxes.Vertical
+        let at_end = ss.y > 0.0 && ss.y >= ss.content.height - ss.view.height - px / 2.0
         ss.view = cur
+        let known = self.scroll.text.docs.get(eid).unwrap_or(fresh_doc(spec, cur.width))
+        // (taken out of the world while the heights change, so that they
+        // have one owner: shared, the first change would copy them)
+        self.scroll.text.docs.remove(eid)
+        var (st, y) = known.fitted(spec, cur.width, ss.y)
         // the row at the top and how far into it, before measuring
-        let anchor = st.row_at(spec, ss.y)
-        let into = ss.y - st.top(spec, anchor)
+        let anchor = st.index.row_at(y)
+        let into = if spec.count > 0 { y - st.index.top(anchor) } else { 0.0 }
         for j in 0..kids.len() {
             let i = spec.first + j
             if i < spec.count {
-                st.heights[i] = self.size_of(kids[j], e, Proposal { width: Some(cur.width), height: None }).height
+                st.index.set(i, self.size_of(kids[j], e, Proposal { width: Some(cur.width), height: None }).height + gap)
             }
         }
         if spec.count > 0 {
-            ss.y = st.top(spec, anchor.min(spec.count - 1)) + into
+            let ny = st.index.top(anchor) + into.min(st.index.height(anchor) - px).max(0.0)
+            st.shift += ny - y
+            y = ny
+            for g in 0..spec.go.len() {
+                let (name, row) = spec.go[g]
+                if name != st.gone_to[g] {
+                    st.gone_to[g] = name
+                    st.pending = row
+                }
+            }
         }
-        let gap = spec.spacing as float
-        var total = 0.0
-        for i in 0..spec.count {
-            total += st.height(spec, i) + (if i + 1 < spec.count { gap } else { 0.0 })
+        ss.content = size(cur.width, (st.index.content() - gap).max(0.0))
+        if st.pending >= 0 {
+            // a jump, not a correction: the pixels move
+            y = st.index.top(st.pending.min(spec.count - 1))
+        } else if at_end {
+            y = ss.content.height - cur.height
         }
-        ss.content = size(cur.width, total)
-        let (x0, y0) = clamped(ss, ss.x, ss.y, k)
+        let (x0, y0) = clamped(ss, ss.x, y, k)
         ss.x = x0
         ss.y = y0
         let inner = clip.intersect(cur)
-        var y = cur.y - ss.y + st.top(spec, spec.first)
+        var top = cur.y - ss.y + st.index.top(spec.first.min(spec.count))
         // a document's paragraphs are one selection's, kept by this element
         let outer = self.scroll.text.scope
         if let Some(d) = spec.doc {
@@ -1019,24 +1131,29 @@ impl Engine {
             if i >= spec.count {
                 break
             }
-            let h = st.height(spec, i)
-            self.place(kids[j], e, rect(cur.x, y, cur.width, h), index, depth + 1, inner)
-            y += h + gap
+            let h = st.index.height(i)
+            self.place(kids[j], e, rect(cur.x, top, cur.width, h - gap), index, depth + 1, inner)
+            top += h
         }
         self.scroll.text.scope = outer
         // the rows built don't cover what is shown: lay out again (the rows
         // seen, without `shown`'s margin, which stops at the last row)
         if spec.count > 0 {
-            let seen_b = st.row_at(spec, ss.y + cur.height - 1.0 / k) + 1
-            if st.row_at(spec, ss.y) < spec.first || seen_b > spec.first + kids.len() {
+            let seen_b = st.index.row_at(ss.y + cur.height - px) + 1
+            if st.index.row_at(ss.y) < spec.first || seen_b > spec.first + kids.len() {
                 self.scroll.again = true
+            } else {
+                st.pending = -1
             }
         }
         self.scroll.states[eid] = ss
+        let shift = st.shift
         self.scroll.text.docs[eid] = st
+        // the blit's offset: the offset less the corrections, which moved no
+        // pixels
         return RichPlaced { pre: [Op.PushClip(Outline { rect: cur, radius: 0.0, oval: false })], post: self.bars(eid, ss, true, e, inner),
                             role: Role.ScrollView, label: "", value: f"{num(ss.x)},{num(ss.y)}",
-                            handler: Handler.Scroller(ScrollInfo { eid: eid, x: ss.x, y: ss.y, axes: ScrollAxes.Vertical, view: cur }), focusable: true }
+                            handler: Handler.Scroller(ScrollInfo { eid: eid, x: ss.x, y: ss.y - shift, axes: ScrollAxes.Vertical, view: cur }), focusable: true }
     }
 }
 
@@ -1046,7 +1163,7 @@ impl Matcher {
     // A rich text part (element `eid`): a paragraph gets a node for each
     // piece of its links and learns which link the pointer is over; rows
     // get the rows their viewport shows.
-    priv fun rich_resolve(self, v: View, r: RichPart, eid: int, e: Env) -> View {
+    priv fun rich_resolve(var self, v: View, r: RichPart, eid: int, e: Env) -> View {
         match r {
             Para(spec) => {
                 var kids: [View] = []
@@ -1054,6 +1171,9 @@ impl Matcher {
                     if spec.spans[i].link.len() > 0 {
                         for piece in [0, 1] {
                             var p = view_of(Kind.Rich(RichPart.LinkPart(i, piece), []))
+                            if spec.spans[i].look.tooltip != Label.Plain("") {
+                                p = p.accessibility_hint(spec.spans[i].look.tooltip).tooltip(spec.spans[i].look.tooltip)
+                            }
                             p.key = f"{i}/{piece}"
                             kids.push(p)
                         }
@@ -1073,11 +1193,15 @@ impl Matcher {
                     Some(s) => (s.y, s.view.height)
                     None => (0.0, 0.0)
                 }
-                let st = match self.scroll.text.docs.get(eid) {
-                    Some(known) => if known.key == spec.key && known.heights.len() == spec.count { known } else { fresh_doc(spec, known.width) }
-                    None => fresh_doc(spec, 0.0)
+                // before the first layout, as many rows as may show
+                var range = (0, spec.count.min(2 * ROWS_MARGIN + 4))
+                if let Some(known) = self.scroll.text.docs.get(eid) {
+                    if h > 0.0 {
+                        let (st, at) = known.fitted(spec, known.width, y)
+                        range = st.shown(at, h)
+                    }
                 }
-                let (first, last) = st.shown(spec, y, h)
+                let (first, last) = range
                 var kids: [View] = []
                 for i in first..last {
                     var row = zstack(alignment: .TopLeading, children: [spec.build(i)])
@@ -1089,6 +1213,22 @@ impl Matcher {
                 var out = v
                 out.kind = Kind.Rich(RichPart.Rows(s), kids)
                 return out
+            }
+            Page(spec) => {
+                let tree = match self.pages.get(eid) {
+                    Some(known) if known.source == spec.source => known
+                    _ => (spec.parse)(spec.source)
+                }
+                self.pages[eid] = tree
+                let first = Went { times: 0, row: -1 }
+                self.locals[eid] = first.to_json()
+                let went = match self.slots.get(eid) {
+                    Some(j) => Went.from_json(j).unwrap_or(first)
+                    None => first
+                }
+                let q = self.slot_queue
+                let go = (row: int) => slot_write(q, eid, Went { times: went.times + 1, row: row }.to_json())
+                return v.with_children([self.made((spec.make)(tree, went, go), e)])
             }
             _ => { return v }
         }

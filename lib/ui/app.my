@@ -931,6 +931,8 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             m.overlay = self.ui.overlay // lane O
             m.slots = self.ui.slots
             m.slot_queue = self.ui.slot_queue
+            m.pages = self.ui.pages
+            self.ui.pages = [:]
             m.cats = self.cats
             self.cats = [:]
             let (rv, el) = m.resolve(shown, self.env, self.element)
@@ -949,6 +951,8 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             m.overlay = overlay_world()
             m.slots = [:]
             self.ui.locals = m.locals
+            self.ui.pages = m.pages
+            m.pages = [:]
             // what gone elements kept goes with them (D392)
             self.ui.forget(m.gone)
             // the engine and the worlds it changes taken out while it lays

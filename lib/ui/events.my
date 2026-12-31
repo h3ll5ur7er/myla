@@ -19,6 +19,7 @@ from .textfield import dots, printable
 from .textarea import bounded
 from std.data.json import Json
 from .local import SlotQueue, is_local_tag, is_view_tag
+from .markdown import PageTree
 from std.i18n import Message
 from .titlebar import FrameWorld, frame_world, edge_cursor, is_window_button, MOVES_TAG, WINDOW_BUTTON_TAG, MAXIMIZE_TAG
 
@@ -58,6 +59,8 @@ pub struct Interaction {
     slots: [int: Json],
     priv slot_queue: SlotQueue,
     priv locals: [int: Json],
+    // the Markdown pages' trees by their element (ui/richtext.my)
+    priv pages: [int: PageTree],
     // the window's own frame, where the program draws it (ui/titlebar.my)
     frame: FrameWorld,
     // the field or the editor an input method composes in (0: none)
@@ -67,7 +70,7 @@ pub struct Interaction {
 pub fun interaction() -> Interaction {
     return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world(), overlay: overlay_world(),
                          clicks: 0, click_at: 0i64, click_x: 0.0, click_y: 0.0, by: 1, by_lo: 0, by_hi: 0,
-                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow, slots: [:], slot_queue: None, locals: [:], frame: frame_world(), composer: 0 }.with_edits()
+                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow, slots: [:], slot_queue: None, locals: [:], pages: [:], frame: frame_world(), composer: 0 }.with_edits()
 }
 
 // The editing commands a text view takes, for a program's menu or palette
@@ -169,7 +172,7 @@ impl Interaction {
             .concat(t.can.keys()).concat(t.cursors.keys()).concat(s.panes.splits.keys()).concat(s.panes.grips.keys())
             .concat(s.panes.trees.keys()).concat(s.panes.expanded.keys()).concat(s.dnd.sources.keys())
             .concat(s.dnd.targets.keys()).concat(self.overlay.open.keys()).concat(self.overlay.triggers.keys())
-            .concat(self.slots.keys())
+            .concat(self.slots.keys()).concat(self.pages.keys())
     }
 
     priv fun forget(var self, gone: [int]) {
@@ -218,6 +221,9 @@ impl Interaction {
             }
             if self.slots.contains(k) {
                 self.slots.remove(k)
+            }
+            if self.pages.contains(k) {
+                self.pages.remove(k)
             }
         }
     }
@@ -1323,11 +1329,13 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> Picked) -> [S
         if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == FOCUS_TAG || n.tag == HOOK_TAG || n.tag == MENU_SCROLL_TAG || n.tag == EDIT_MENU_TAG || n.tag == MOVES_TAG || n.tag == WINDOW_BUTTON_TAG || n.tag == MAXIMIZE_TAG || is_local_tag(n.tag) {
             // `.on_double_click`'s wrapper, a text's own menu and a slot
             // (`local`) aren't elements of their own here: an id set on
-            // them is their first child's (the view they wrap)
+            // them is their first child's (the view they wrap), through
+            // any of them inside
             depth_of[i] = d - 1
             owner[i] = up
-            if n.id.len() > 0 {
-                carried[i + 1] = n.id
+            let given = if n.id.len() > 0 { n.id } else { carried.get_or(i, "") }
+            if given.len() > 0 {
+                carried[i + 1] = given
             }
             if around.len() > 0 {
                 told[i] = around

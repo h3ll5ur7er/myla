@@ -27,7 +27,7 @@ pub from .remote import RemoteApp, launch
 pub import .by as by
 pub from .preview import Preview, preview, preview_with, preview_view
 pub from .textarea import text_editor, framed_editor, plain_editor, TextEditorState
-pub from .richtext import Span, span, rich_text, measured_rows
+pub from .richtext import Span, span, rich_text, LinkLook, link_look, measured_rows
 pub from .markdown import markdown, parse_markdown, Block, Inline, Item
 pub from .dnd import DragPayload, DropInfo, DragState, DropState, drag_payload, drag_source, drop_zone, dimmed_while_dragged, ringed_while_over
 pub from .containers import SplitKeep, TabState, TabItem, split, tab, tabs, tree, underlined_tab
