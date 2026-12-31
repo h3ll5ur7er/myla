@@ -427,6 +427,8 @@
     "test:unit": "node --experimental-strip-types --test \"test/unit/*.test.ts\"",
     "pretest:browser": "npm run build",
     "test:browser": "node --experimental-strip-types --test test/browser/preview.browser.mjs",
+    "pretest:e2e": "npm run build",
+    "test:e2e": "node test/e2e/run.mjs",
     "package": "vsce package"
   },
   "dependencies": {
