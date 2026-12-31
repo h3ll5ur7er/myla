@@ -26,7 +26,7 @@ fun main() {
 // DONE!
 ```
 
-- Parameters have types; the result type follows `->`. Without it, the function gives nothing back.
+- Parameters have types, and names that differ; the result type follows `->`. Without it, the function gives nothing back.
 - A result is always handed back with `return`.
 - Functions stand at the top level of a file, in any order, and can call themselves and each other.
 - Arguments are passed by value: a function can't change its caller's variables. Parameters can't be changed; copy one into a `var` to work on it. To change a value in place, use a method with `var self` ([[Language/Methods-and-traits]]).

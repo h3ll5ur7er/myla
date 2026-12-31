@@ -1,0 +1,11 @@
+//~ type error: shift amount 40 is out of range for 'int32' (valid range is 0..31)
+//~ span: BITS
+// A const is worked out while the program is checked, so a shift by the width
+// or more is an error there, as an overflow is: it has no run to stop.
+const BITS: int32 = 40
+const PAST: int32 = 1 << BITS
+
+#main
+fun main() {
+    print(PAST)
+}

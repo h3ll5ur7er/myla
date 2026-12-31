@@ -242,7 +242,7 @@ pub fun completion_keywords() -> [str] {
 // where no attribute's name can stand.
 #test("  #")[Some(["test", "main", "derive", "allow", "track_caller", "preview"])]
 #test("#de")[Some(["test", "main", "derive", "allow", "track_caller", "preview"])]
-#test("#derive(Eq, H")[Some(["Eq", "Hash", "Json", "Toml"])]
+#test("#derive(Eq, H")[Some(["Eq", "Hash", "Ord", "Json", "Toml"])]
 #test("#allow(")[Some(["primitive", "reentrancy", "unused_result", "early_defer"])]
 #test("#test(")[None]
 #test("#derive(Eq) ")[None]

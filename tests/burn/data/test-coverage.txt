@@ -251,7 +251,7 @@ selfhost/ast.my 43 44
 selfhost/astcache.my 53 57
 selfhost/builtins.my 19 19
 selfhost/check_main.my 1 2
-selfhost/checker.my 573 740
+selfhost/checker.my 607 773
 selfhost/codegen.my 217 250
 selfhost/diag.my 20 21
 selfhost/driver.my 21 45

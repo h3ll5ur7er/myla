@@ -202,7 +202,7 @@ fun main() {
 // myla 40
 ```
 
-A `const` is a named value for the whole file, or for others with `pub`. Its type is required. It must be a number, `bool`, `char` or `str` that can be computed before the program runs, from literals, other constants and operators. Lists, structs and function calls don't work; write a function that returns the value.
+A `const` is a named value for the whole file, or for others with `pub`. Its type is required. It must be a number, `bool`, `char` or `str` that can be computed before the program runs, from literals, other constants and operators. Lists, structs and function calls don't work; write a function that returns the value. A number that doesn't fit the type, a division by zero and a shift by the type's width or more are errors when the program is checked.
 
 There are no global variables. Pass values as arguments, or keep them in a struct.
 

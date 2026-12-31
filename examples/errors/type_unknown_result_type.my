@@ -1,0 +1,12 @@
+//~ type error: unknown type 'Nope'
+//~ errors: 1
+// The result's type had its error: that the function doesn't return one is
+// no second one.
+fun f() -> Nope {
+    print(1)
+}
+
+#main
+fun main() {
+    print(2)
+}

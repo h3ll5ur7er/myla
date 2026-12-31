@@ -1,0 +1,10 @@
+type error: duplicate parameter 'n'
+  --> examples/errors/type_duplicate_parameter.my:7:19
+  |
+7 | fun twice(n: int, n: str) -> int {
+  |                   ^^^^^^
+note: 'n' is first declared here
+  --> examples/errors/type_duplicate_parameter.my:7:11
+  |
+7 | fun twice(n: int, n: str) -> int {
+  |           ^^^^^^
