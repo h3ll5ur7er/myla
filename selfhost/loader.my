@@ -2368,6 +2368,7 @@ impl Loader {
             match imp.kind {
                 DeclKind.ImportDecl(p, items, alias, isp) => {
                     let target = self.resolve(path, p)?
+                    self.one_path(path, p, target)?
                     let own = self.own_library(target)
                     if own != "" { return Err(at(path, p.line, p.col, p.sp, format("cannot import '{}': a folder or file named '{}' at the program's root is refused, as '{}' is {} (rename it)", dotted(p), own, own, library_words(own)))) }
                     self.guard(path, p, target)?
@@ -2380,6 +2381,26 @@ impl Loader {
         m.targets = targets
         self.modules[idx] = m
         return Ok(idx)
+    }
+
+    // An error where the import `p` of the module `importer`, which is the
+    // file `target`, ends in a folder's name twice: `std.image.image` is
+    // `std.image`, and a module has one path (D987, MYLA-2171). Not where
+    // the shorter path is no way to the file: `x.x` for `x/x/x.my`, or for
+    // `x/x.my` beside an `x.my`, which makes `x` ambiguous.
+    #test(loader_on(["/l/std/image/image.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["std", "image", "image"] }, "/l/std/image/image.my")[Err(at("/p/a.my", 1, 6, no_span(), "cannot import 'std.image.image': the module's path is 'std.image'"))]
+    #test(loader_on(["/d/dep.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["dep", "dep"] }, "/d/dep.my")[Err(at("/p/a.my", 1, 6, no_span(), "cannot import 'dep.dep': the module's path is 'dep'"))]
+    #test(loader_on(["/p/x/x.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 1, segments: ["x", "x"] }, "/p/x/x.my")[Err(at("/p/a.my", 1, 6, no_span(), "cannot import '.x.x': the module's path is '.x'"))]
+    #test(loader_on(["/p/x/x/x.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["x", "x"] }, "/p/x/x/x.my")[Ok(0)]
+    #test(loader_on(["/p/x/x.my", "/p/x.my"]), "/p/a.my", ImportPath { line: 1, col: 6, sp: no_span(), dots: 0, segments: ["x", "x"] }, "/p/x/x.my")[Ok(0)]
+    fun one_path(self, importer: str, p: ImportPath, target: str) -> Result<int32, Report> {
+        let n = p.segments.len()
+        if n < 2 || p.segments[n - 1] != p.segments[n - 2] { return Ok(0) }
+        let short = ImportPath { line: p.line, col: p.col, sp: p.sp, dots: p.dots, segments: p.segments[:n - 1] }
+        return match self.resolve(importer, short) {
+            Ok(file) => if file == target { Err(at(importer, p.line, p.col, p.sp, format("cannot import '{}': the module's path is '{}'", dotted(p), dotted(short)))) } else { Ok(0) },
+            Err(e) => Ok(0),
+        }
     }
 
     // An error where the import `p` of the module `importer` enters another
