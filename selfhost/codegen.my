@@ -221,6 +221,7 @@ pub struct CodeGen {
     // by name (the first of a name), the enums' names, the variants' names
     // and those without a payload, and each interned string's index.
     func_ix: [str: int32],
+    const_ix: [str: int32],         // the constants' declarations by name, in `decls` (MYLA-2420)
     struct_ix: [str: int32],
     enum_ix: [str: int32],
     enum_names: [str: bool],
@@ -313,6 +314,14 @@ pub struct CodeGen {
     scan_args: [ScanArg],           // MYLA-127: the calls found by the scan
     owning: [str: bool],            // MYLA-127: the functions with an owned parameter
     no_owned: [bool],
+    // MYLA-1390: the methods that keep their `self` as a whole value, whose
+    // calls may hand the receiver over (`Lower.moves_self`); while scanning,
+    // the methods each returns a call of on its `self` (`note_passed`), and
+    // whether a body has a `become`
+    takes_self: [str: bool],
+    scan_passed: [str],
+    scan_ends: [str],
+    scan_becomes: bool,
     // MYLA-128, D87: per function, the parameters a `become` hands a value
     // over to (owned), as the checker found them
     handed: [str: [int32]],
@@ -497,14 +506,16 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         i = i + 1
     }
     var enum_names: [str: bool] = [:]
-    for d in c.decls {
-        match d.kind {
+    var const_ix: [str: int32] = [:]
+    for k in 0..c.decls.len() {
+        match c.decls[k].kind {
             DeclKind.EnumDecl(en, variants, attrs, tps, isp) => { enum_names[en] = true },
+            DeclKind.ConstDecl(cn, ty, value, attrs, isp) => { const_ix[cn] = k },
             _ => {},
         }
     }
     return CodeGen {
-        func_ix: func_ix, struct_ix: struct_ix, enum_ix: enum_ix, enum_names: enum_names,
+        func_ix: func_ix, const_ix: const_ix, struct_ix: struct_ix, enum_ix: enum_ix, enum_names: enum_names,
         variant_names: variant_names, nullary_names: nullary_names, str_ix: [:],
         decls: c.decls,
         bcodes: c.bcodes,
@@ -534,7 +545,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         dbg_fn_end: "", dbg_mark: "", dbg_n: 0, dbg_script: "",
         keep_ir: false, wants_ftoa: false, inlining: true, inl_bodies: [:], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: [], compiling: nobody(), trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
         pend_store: "", pend_temp: -1, ext_at: -1, temp_uses: [], temp_remat: [], temp_fconst: [:], fconst_labels: [:], temp_src: [], temp_imm: [], temp_frame: [], temp_mem: [], temp_off: [],
-        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, passes_frames: c.passes_frames, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, second: c.second_entries(), fn_links: c.fn_links, comes_back: [], with_entry: [:], plain_envs: [], composes: [], tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls, objects: object_tables(c),
+        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, passes_frames: c.passes_frames, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], takes_self: [:], scan_passed: [], scan_ends: [], scan_becomes: false, handed: handed, second: c.second_entries(), fn_links: c.fn_links, comes_back: [], with_entry: [:], plain_envs: [], composes: [], tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls, objects: object_tables(c),
     }
 }
 
@@ -1394,6 +1405,10 @@ impl CodeGen {
     // parameter a `become` hands a heap value over to is owned (nothing
     // would keep the value alive; D87).
     fun find_kept_params(var self) {
+        // the methods that return another's result on their own `self`, and
+        // of these which end in that call
+        var passes: [str: [str]] = [:]
+        var ends: [str: [str]] = [:]
         for sig in self.funcs {
             if !sig.has_decl { continue }
             // a body of the standard library that nothing called neither
@@ -1401,6 +1416,9 @@ impl CodeGen {
             // is built mustn't depend on which were (MYLA-552)
             if self.unmarked.contains(sig.name) { continue }
             self.scan_kept = []
+            self.scan_passed = []
+            self.scan_ends = []
+            self.scan_becomes = false
             match sig.decl.body {
                 Some(b) => { self.scan_block(b) },
                 None => {},
@@ -1412,8 +1430,31 @@ impl CodeGen {
                 flags.push(k)
                 if k { any = true }
             }
+            // (a `become` would have to leave by a second entry where the
+            // ordinary one jumps with what its caller holds; what makes a
+            // frame owns its `self` as it is)
+            if sig.decl.receiver == Some("self") && !sig.decl.is_async && !self.scan_becomes {
+                if list_has_str(self.scan_kept, "self") { self.takes_self[sig.name] = true }
+                if self.scan_passed.len() > 0 { passes[sig.name] = self.scan_passed }
+                if self.scan_ends.len() > 0 { ends[sig.name] = self.scan_ends }
+            }
             self.kept_params[sig.name] = flags
             if any { self.keeping[method_part(sig.name)] = true }
+        }
+        // a recursion that ends in such calls runs in one frame, each call a
+        // jump (MYLA-126) while the caller holds the `self` it passes on; in an
+        // entry that owns it, it is in the frame, so these have none
+        for name in ends { if leads_to(ends, name, name) { let _ = self.takes_self.remove(name); let _ = passes.remove(name) } }
+        // a method that returns another's result on its own `self` keeps it
+        // as that one does
+        var more = passes.len() > 0
+        while more {
+            more = false
+            for name in passes {
+                if self.takes_self.contains(name) || !passes[name].any((c) => self.takes_self.contains(c)) { continue }
+                self.takes_self[name] = true
+                more = true
+            }
         }
         // the arguments passed to the functions that keep one, counted by
         // the name a call uses (methods of one name on different types vote
@@ -1488,8 +1529,10 @@ impl CodeGen {
                 self.scan_expr(value, false)
             },
             StmtKind.ReturnS(ov, tail) => {
+                if tail { self.scan_becomes = true }
                 match ov {
                     Some(e) => {
+                        if !tail { self.note_passed(e, true) }
                         self.keep_name(e)
                         self.scan_expr(e, true)
                     },
@@ -1525,6 +1568,23 @@ impl CodeGen {
         match e.kind {
             ExprKind.Name(n) => { self.scan_kept.push(n) },
             _ => {},
+        }
+    }
+
+    // `scan_passed` gets the method that the method calls `e` is made of start
+    // with, when they start from `self`; `scan_ends` too when that is the only
+    // one of a returned `e` (`ends`).
+    fun note_passed(var self, e: Expr, ends: bool) {
+        let ExprKind.Call(callee, _, _) = e.kind else { return }
+        let ExprKind.GetField(recv, m) = callee.kind else { return }
+        match recv.kind {
+            ExprKind.Name(n) => {
+                if n != "self" { return }
+                let name = format("{}.{}", self.type_key(self.type_of(recv.id)), m)
+                self.scan_passed.push(name)
+                if ends { self.scan_ends.push(name) }
+            }
+            _ => { self.note_passed(recv, false) }
         }
     }
 
@@ -3370,30 +3430,29 @@ impl CodeGen {
 
     // -- expressions ------------------------------------------------------
 
+    // The expression that the constant `name` is declared as.
     #test(codegen_on("[int]"), "H")[None]
     fun const_value_expr(self, name: str) -> Option<Expr> {
-        for d in self.decls {
-            match d.kind {
-                DeclKind.ConstDecl(cn, ty, value, attrs, isp) => {
-                    if cn == name { return Some(value) }
-                },
-                _ => {},
-            }
+        return match self.decls[self.const_ix.get(name)?].kind {
+            DeclKind.ConstDecl(cn, ty, value, attrs, isp) => Some(value)
+            _ => None
         }
-        return None
+    }
+
+    #test(codegen_on("const A: int = 1\nfun f() {}\nconst B: int = 23"), "A")["1"]
+    #test(codegen_on("const A: int = 1\nfun f() {}\nconst B: int = 23"), "B")["23"]
+    #test(codegen_on("const A: int = 1\nfun f() {}\nconst B: int = 23"), "f")["-"]
+    fun const_value_text(self, name: str) -> str {
+        return match self.const_value_expr(name).map((e: Expr) => e.kind) { Some(ExprKind.IntLit(v, _, _, _)) => f"{v}", _ => "-" }
     }
 
     // `op` (`-`, `~` or `!`) on the value in %rax, whose result has type `t`
     // (shared with the IR backend, MYLA-103).
     fun emit_unary(var self, op: str, t: Type) {
         if op == "-" && is_tfloat(t) {
-            self.uses_float = true
-            // the sign bit
-            if is_tfloat32(t) { self.emit("xorl $-2147483648, %eax") }
-            else {
-                self.emit("movabsq $-9223372036854775808, %rcx")
-                self.emit("xorq %rcx, %rax")
-            }
+            // the sign bit (one that is in or goes to an %xmm register:
+            // `emit_float_neg`)
+            if is_tfloat32(t) { self.emit("xorl $-2147483648, %eax") } else { self.emit("btcq $63, %rax") }
         } else if op == "-" {
             self.emit("negq %rax")
             self.wrap(t)
@@ -3551,10 +3610,6 @@ impl CodeGen {
             self.emit("movq %xmm0, %rax")
             return
         }
-        if is_tfloat(src) {
-            self.float_to_int(src, tgt)
-            return
-        }
         // a register holds a value extended from its type's width, so
         // widening an unsigned one, or a signed one to a signed type, keeps
         // it as it is (MYLA-162)
@@ -3569,51 +3624,62 @@ impl CodeGen {
         self.wrap(tgt)
     }
 
-    // The float in %rax, of type `src`, `as t`: truncate toward zero, clamp
-    // to the range of `t`, NaN gives 0 (D59). cvttsd2si alone returns 2^63
-    // for anything outside the int64 range.
-    fun float_to_int(var self, src: Type, t: Type) {
-        self.uses_float = true
+    // The float64 in %xmm0 `as t`, in %rax: truncated toward zero, clamped to
+    // the range of `t`, NaN gives 0 (D59). cvttsd2si alone gives -2^63 for NaN
+    // and anything outside the int64 range. What it gives is the answer when
+    // it fits in `t` (for an int64, when it isn't -2^63), nearly always; else
+    // the value was a NaN or is clamped. A uint64's upper half needs a
+    // conversion of its own.
+    fun float_to_int(var self, t: Type) {
         let w = int_width_cg(t)
         let signed = int_signed(t)
         var top = w                                  // the clamp bounds: high + 1 = 2^top
         var low: int64 = 0
-        var low_bits: int64 = 0
         if signed {
             top = w - 1
             low = -(1i64 << (top as int64))
-            low_bits = pow2_bits(top, true)
         }
         var high: int64 = -1                         // all ones for uint64
         if top < 64 { high = (1i64 << (top as int64)) - 1 }
         let done = self.label()
-        self.float_in_xmm(src, "%rax", "%xmm0")
+        let wide = w == 64 && !signed
+        if !wide {
+            self.emit("cvttsd2si %xmm0, %rax")
+            if w == 64 {
+                // (only -2^63 less one overflows)
+                self.emit("cmpq $1, %rax")
+                self.emit(format("jno {}", done))
+            } else {
+                self.emit("movq %rax, %rcx")
+                self.wrap(t)
+                self.emit("cmpq %rcx, %rax")
+                self.emit(format("je {}", done))
+            }
+        }
         self.emit("xorl %eax, %eax")
         self.emit("ucomisd %xmm0, %xmm0")
         self.emit(format("jp {}", done))             // NaN -> 0
-        self.emit(format("movabsq ${}, %rcx", pow2_bits(top, false)))
-        self.emit("movq %rcx, %xmm1")
         self.emit(format("movabsq ${}, %rax", high))
-        self.emit("ucomisd %xmm1, %xmm0")
+        self.emit(format("ucomisd {}(%rip), %xmm0", self.fconst_label(pow2_bits(top, false))))
         self.emit(format("jae {}", done))            // x >= high + 1 -> high
-        self.emit(format("movabsq ${}, %rcx", low_bits))
-        self.emit("movq %rcx, %xmm1")
         self.emit(format("movabsq ${}, %rax", low))
-        self.emit("ucomisd %xmm1, %xmm0")
-        self.emit(format("jbe {}", done))            // x <= low -> low
-        if w == 64 && !signed {
-            // 2^63 <= x < 2^64: convert x - 2^63, then set the top bit
-            let small = self.label()
-            self.emit(format("movabsq ${}, %rcx", pow2_bits(63, false)))
-            self.emit("movq %rcx, %xmm1")
-            self.emit("ucomisd %xmm1, %xmm0")
-            self.emit(format("jb {}", small))
-            self.emit("subsd %xmm1, %xmm0")
-            self.emit("cvttsd2si %xmm0, %rax")
-            self.emit("btcq $63, %rax")
-            self.emit(format("jmp {}", done))
-            self.emit(format("{}:", small))
+        if !wide {
+            self.emit(format("{}:", done))           // all that is left is below low
+            return
         }
+        self.emit("xorpd %xmm1, %xmm1")
+        self.emit("ucomisd %xmm1, %xmm0")
+        self.emit(format("jbe {}", done))            // x <= 0 -> 0
+        // 2^63 <= x < 2^64: convert x - 2^63, then set the top bit
+        let small = self.label()
+        let half = self.fconst_label(pow2_bits(63, false)) + "(%rip)"
+        self.emit(format("ucomisd {}, %xmm0", half))
+        self.emit(format("jb {}", small))
+        self.emit(format("subsd {}, %xmm0", half))
+        self.emit("cvttsd2si %xmm0, %rax")
+        self.emit("btcq $63, %rax")
+        self.emit(format("jmp {}", done))
+        self.emit(format("{}:", small))
         self.emit("cvttsd2si %xmm0, %rax")
         self.emit(format("{}:", done))
     }
@@ -4710,6 +4776,24 @@ fun is_new_value(e: Expr) -> bool {
         ExprKind.MapLit(entries) => true,
         _ => false,
     }
+}
+
+// Whether going from `start` along `ends` comes to `to`.
+#test(["f": ["g"], "g": ["h", "f"]], "f", "f")[true]
+#test(["f": ["f"]], "f", "f")[true]
+#test(["f": ["g"], "g": ["g"]], "f", "f")[false]
+fun leads_to(ends: [str: [str]], start: str, to: str) -> bool {
+    var seen: [str: bool] = [:]
+    var work = [start]
+    while work.len() > 0 {
+        for next in ends.get_or(work.pop(), []) {
+            if next == to { return true }
+            if seen.contains(next) { continue }
+            seen[next] = true
+            work.push(next)
+        }
+    }
+    return false
 }
 
 // A call the scan found (`find_kept_params`): the function's name (a

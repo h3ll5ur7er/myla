@@ -56,11 +56,25 @@ def assembly(source: str) -> str:
         return subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True, check=True).stdout
 
 
-def cells_left(source: str) -> tuple[int, str]:
-    """How many cells of the heap the x86-64 program `source` still holds as
-    it ends (at most 200), and what it wrote to stderr: its assembly with a
-    count of the runtime's allocations and releases, given as its status. On
-    one worker: another may be freeing one as the program ends."""
+# a released cell, whose size is 16 bytes before it, filled with 0x5a: what
+# still reads it finds no value of the program's, and an address there is none
+SPOILED = """\tpushq %rax
+\tpushq %rcx
+\tpushq %rdi
+\tmovq -16(%rdi), %rcx
+\tmovb $0x5a, %al
+\trep stosb
+\tpopq %rdi
+\tpopq %rcx
+\tpopq %rax
+"""
+
+
+def counted_run(source: str) -> subprocess.CompletedProcess:
+    """A run of the x86-64 program `source` whose status is how many cells of
+    the heap it still holds as it ends (at most 200): its assembly with a count
+    of the runtime's allocations and releases, each cell spoiled as it is
+    released. On one worker: another may be freeing one as the program ends."""
     asm = assembly(source)
     with tempfile.TemporaryDirectory() as tmp:
         # (with tasks: `alloc_drained` ends in a second `alloc_tasks`)
@@ -71,7 +85,7 @@ def cells_left(source: str) -> tuple[int, str]:
         for name, op in counted.items():
             label = f"\nmyla_std$rt${name}:\n"
             assert asm.count(label) == 1, name
-            asm = asm.replace(label, f"{label}\tlock {op} __test_cells(%rip)\n")
+            asm = asm.replace(label, f"{label}\tlock {op} __test_cells(%rip)\n" + (SPOILED if name.startswith("free") else ""))
         label = "\nmyla_std$rt$exit_program:\n"
         assert asm.count(label) == 1
         asm = asm.replace(label, label + "\tmovq __test_cells(%rip), %rdi\n\tcmpq $200, %rdi\n\tjbe .Ltest_few\n"
@@ -81,8 +95,14 @@ def cells_left(source: str) -> tuple[int, str]:
         with open(binary + ".s", "w", encoding="utf-8") as fh:
             fh.write(asm)
         assemble(binary + ".s", binary)
-        run = subprocess.run([binary], capture_output=True, text=True, timeout=120, env=dict(os.environ, MYLA_THREADS="1"))
-        return run.returncode, run.stderr
+        return subprocess.run([binary], capture_output=True, text=True, errors="replace", timeout=120, env=dict(os.environ, MYLA_THREADS="1"))
+
+
+def cells_left(source: str) -> tuple[int, str]:
+    """How many cells `source` still holds as it ends (`counted_run`), and what
+    it wrote to stderr."""
+    run = counted_run(source)
+    return run.returncode, run.stderr
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)

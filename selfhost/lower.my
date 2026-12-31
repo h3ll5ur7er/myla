@@ -44,7 +44,7 @@ from .ir_util import is_char_type
 from .vector_ops import is_vector, VECTOR_BYTES
 import .vectors as vectors  // `vec` and what it needs, methods of Lower
 import .int_ops as int_ops  // `int_op`, a method of Lower
-from .second_entry import ComposeJob, changes_self, compose_job, is_second, KEPT, OWNED  // and `second_call`, `become_value`, `own_params`, methods of Lower
+from .second_entry import ComposeJob, changes_self, compose_job, is_second, self_renamed, KEPT, MOVED, OWNED  // and `second_call`, `become_value`, `own_params`, `moves_self`, methods of Lower
 from .object_code import ObjectUse, call_inst, is_plain_spec, is_taken, is_awaiting, TAKEN, ANY_FORMAT  // and `into_object`, `object_call`, `object_format`, methods of Lower
 from .objects import is_object
 from .parser import fused_compound
@@ -95,12 +95,14 @@ struct LoopTarget { cont: int32, brk: int32, owners: int32, temps: int32 }
 // vector type's `width()`, each its constant (MYLA-2242). `objects`: the
 // values it puts into trait objects and the traits whose methods it calls
 // through them (`ObjectUse`). `at`: the statement (or the lambda's expression)
-// being lowered, once `err` is set the one that can't be. `received`: the
+// being lowered, once `err` is set the one that can't be. `last_use`: the node
+// of the variable that the method calls being lowered start from and nothing
+// reads after them (`note_last_use`), or -1. `received`: the
 // argument words that a named function's ordinary entry gets (-1: a lambda),
 // `room` those that this entry got (`second_entry.my`), `base` the function's name
 // without its entry's, `keeps_self`: this entry owns the `self` it changes,
 // `composes`: the compositions with functions of their own.
-pub struct Lower { f: IrFunc, cur: int32, scopes: [[Local]], scope_ids: [int32], owners: [[int32]], temps: [[int32]], loops: [LoopTarget], sret: int32, arm_binds: [Local], err: str, lams: [LamJob], partials: [PartialJob], fnvals: [str], holder: [int32], into: int32, placed: [bool], tail: bool, tailed: bool, frame_fn: bool, result: int32, tasks: [TaskSlot], actor_self: int32, actor_off: int32, deep_res: bool, narrow: [int32: int32], wants: [Want], defers: [LDefer], received: int32, refused: [CheckErr], fn_name: str, by_addr: [int32: Type], env_lends: bool, room: int32, base: str, keeps_self: bool, composes: [ComposeJob], resized: [str], scanned: bool, below: [LenFact], len_lets: [LenFact], nonneg: [int32], checked: bool, fused: int32, fused_val: int32, caller: int32, cut: bool, widths: [int32: int64], objects: [ObjectUse], at: Site }
+pub struct Lower { f: IrFunc, cur: int32, scopes: [[Local]], scope_ids: [int32], owners: [[int32]], temps: [[int32]], loops: [LoopTarget], sret: int32, arm_binds: [Local], err: str, lams: [LamJob], partials: [PartialJob], fnvals: [str], holder: [int32], into: int32, placed: [bool], tail: bool, tailed: bool, frame_fn: bool, result: int32, tasks: [TaskSlot], actor_self: int32, actor_off: int32, deep_res: bool, narrow: [int32: int32], wants: [Want], defers: [LDefer], received: int32, refused: [CheckErr], fn_name: str, by_addr: [int32: Type], env_lends: bool, room: int32, base: str, keeps_self: bool, composes: [ComposeJob], resized: [str], scanned: bool, below: [LenFact], len_lets: [LenFact], nonneg: [int32], checked: bool, fused: int32, fused_val: int32, caller: int32, cut: bool, widths: [int32: int64], objects: [ObjectUse], at: Site, last_use: int32 }
 
 // A per-type routine a routine built as IR calls, for the code generator to
 // emit (MYLA-162): `kind` 0 a cell's deep copy, 1 an inline value's deep
@@ -233,7 +235,7 @@ struct LDefer { depth: int32, nscopes: int32, nnames: int32, body: Block, cg: Co
 // entry block, the receiver of `#test` cases of the lowering's methods
 // (MYLA-184), with a code generator from `codegen_on` as their `cg`.
 pub fun lower_on() -> Lower {
-    var lw = Lower { f: IrFunc { name: "test", ret: None, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: [:], env_lends: false, room: -1, base: "", keeps_self: false, composes: [], resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [], at: nowhere() }
+    var lw = Lower { f: IrFunc { name: "test", ret: None, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: [:], env_lends: false, room: -1, base: "", keeps_self: false, composes: [], resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [], at: nowhere(), last_use: -1 }
     lw.start(lw.new_block())
     return lw
 }
@@ -257,7 +259,7 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
     match fd.body { Some(b) => { if is_unread_body(b) { return Err(unlowered("its body was never read")) } }, None => {} }
     let sig = cg.sig_of(fd.name)
     let ret = opt_subst_type(sig.ret, cg.subst)
-    var lw = Lower { f: IrFunc { name: mangled, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: [:], env_lends: false, room: -1, base: "", keeps_self: false, composes: [], resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [], at: nowhere() }
+    var lw = Lower { f: IrFunc { name: mangled, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: [:], env_lends: false, room: -1, base: "", keeps_self: false, composes: [], resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [], at: nowhere(), last_use: -1 }
     lw.fn_name = fd.name
     lw.base = mangled
     lw.checked = cg.checked && checked_code(mangled)
@@ -291,6 +293,7 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
     // a second entry owns every argument (`second_entry.my`), one in a trait's
     // tables the object too (D945); a `var self` receiver is the caller's
     // variable, or in a partial application a value of its own
+    var body = fd.body
     let taken = is_taken(mangled)
     lw.keeps_self = mangled.ends_with(KEPT)
     let changes = match fd.receiver { Some(r) => r == "var self", None => false }
@@ -308,6 +311,20 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
         lw.room = 0
         let entry = if taken { TAKEN } else if lw.keeps_self { KEPT } else { OWNED }
         lw.base = mangled[:mangled.len() - entry.len()]
+    }
+    // an entry that owns its receiver alone (MYLA-1390)
+    if mangled.ends_with(MOVED) {
+        let t = subst_type(sig.params[0], cg.subst)
+        if !lowerable(cg, t) { return Err(unlowered("a parameter's type")) }
+        // (under -g both names are there to look at)
+        let renamed = if cg.debug { None } else { self_renamed(fd) }
+        if let Some((name, rest)) = renamed {
+            lw.moved_self(cg, t, word, name)
+            body = Some(rest)
+        } else { lw.moved_self(cg, t, word, "self") }
+        lw.base = mangled[:mangled.len() - MOVED.len()]
+        word += 1
+        i = 1
     }
     // the function as a partial application's (MYLA-2494): what was given
     // beforehand is read from the environment, which the caller holds as it
@@ -400,7 +417,7 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
     }
     // an actor's async method holds the actor while it runs (D92); what awaits
     // one for a table doesn't
-    let actor_method = cg.frames && !is_awaiting(mangled) && fd.params.len() > 0 && has_receiver(fd) && is_actor_t(lw.f.slots[lw.lookup(fd.params[0].name)].ty)
+    let actor_method = cg.frames && !is_awaiting(mangled) && fd.params.len() > 0 && has_receiver(fd) && is_actor_t(subst_type(sig.params[0], cg.subst))
     if frame && actor_method {
         lw.actor_self = lw.lookup(fd.params[0].name)
         lw.actor_off = actor_record_offset(cg, lw.f.slots[lw.actor_self].ty)
@@ -412,7 +429,7 @@ pub fun lower_function(cg: CodeGen, fd: FunData, mangled: str) -> Result<Lowered
     if frame && actor_method {
         lw.deep_res = match ret { Some(t) => copied_across(cg, t), None => false }
     }
-    match fd.body {
+    match body {
         Some(b) => {
             lw.resized = resized_in_block(b, [])
             lw.scanned = true
@@ -458,7 +475,7 @@ pub fun copied_across(cg: CodeGen, t: Type) -> bool {
 // until it ends.
 pub fun lower_lambda(cg: CodeGen, job: LamJob, second: bool) -> Result<Lowered, Unlowered> {
     let ret = opt_subst_type(tfunc_ret(job.ftype), cg.subst)
-    var lw = Lower { f: IrFunc { name: if second { job.lifted + OWNED } else { job.lifted }, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: [:], env_lends: false, room: -1, base: "", keeps_self: false, composes: [], resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [], at: nowhere() }
+    var lw = Lower { f: IrFunc { name: if second { job.lifted + OWNED } else { job.lifted }, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: [:], env_lends: false, room: -1, base: "", keeps_self: false, composes: [], resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [], at: nowhere(), last_use: -1 }
     lw.checked = cg.checked && checked_code(job.lifted)
     lw.base = job.lifted
     // an async lambda, when tasks take turns: a frame function, as an async
@@ -602,6 +619,36 @@ fun field_root(e: Expr) -> str {
         ExprKind.GetField(t, f) => field_root(t),
         ExprKind.TupleIndex(t, i) => field_root(t),
         _ => "",
+    }
+}
+
+// The variable that the method calls `e` is made of start from (`v` of
+// `v.with(1).with(n)`), "" for another expression and where an argument names
+// the variable too.
+#test(expr_of("v.with(1).with(n)"))["v"]
+#test(expr_of("v.with(1).with(v.n)"))[""]
+#test(expr_of("v"))[""]
+#test(expr_of("f(v)"))[""]
+fun call_root(e: Expr) -> str {
+    return match e.kind {
+        ExprKind.Call(c, args, _) => match c.kind {
+            ExprKind.GetField(recv, _) => {
+                let x = match recv.kind { ExprKind.Name(n) => n, _ => call_root(recv) }
+                if mentions_any(args, x) { "" } else { x }
+            },
+            _ => "",
+        },
+        _ => "",
+    }
+}
+
+// The node of the variable `call_root` names; -1 for none.
+#test(expr_of("f(v)"))[-1]
+fun call_root_id(e: Expr) -> int32 {
+    return match e.kind {
+        ExprKind.Call(c, _, _) => match c.kind { ExprKind.GetField(recv, _) => call_root_id(recv), _ => -1 },
+        ExprKind.Name(_) => e.id,
+        _ => -1,
     }
 }
 
@@ -2013,6 +2060,7 @@ impl Lower {
     // `return e`: the value with references of its own (into the result's
     // storage for an aggregate), then every temporary and owner dropped.
     fun ret_value(var self, cg: CodeGen, e: Expr) {
+        self.note_last_use(e)
         let t = cg.type_of(e.id)
         if self.sret >= 0 {
             // built in the caller's storage when it can be
@@ -3180,6 +3228,7 @@ impl Lower {
         }
         if local >= 0 && !self.by_addr.contains(local) && (self.f.slots[local].owns || !is_aggregate(t)) {
             // a variable: nothing is evaluated between the value and the store
+            if match target.kind { ExprKind.Name(n) => n == call_root(value), _ => false } { self.note_last_use(value) }
             if is_aggregate(t) {
                 let src = self.addr(cg, value)
                 if self.took(cg, t, src) {
@@ -3215,6 +3264,17 @@ impl Lower {
         }
         if cg.owns_heap(t) { self.add(Inst.DropAt(t, dst)) }
         self.store_staged(cg, t, dst, staged)
+    }
+
+    // `value` is the last to read the variable that its method calls start
+    // from (it is returned, or that variable's new value), when no argument
+    // of theirs names it: the receiver may be handed over (`moves_self`).
+    fun note_last_use(var self, value: Expr) {
+        let x = call_root(value)
+        if x == "" { return }
+        let slot = self.lookup(x)
+        if slot < 0 || !self.f.slots[slot].owns { return }
+        self.last_use = call_root_id(value)
     }
 
     // The value of type `t` at `dst` (not a member's box) released, and the
@@ -5100,7 +5160,7 @@ impl Lower {
     // `become`: an object's method always by its second entry (D945), another
     // where it has to be (`needs_second`).
     fun call_with(var self, cg: CodeGen, e: Expr, sig: FuncSig, ct: CallTarget, argv0: [Expr], into: int32, tail: bool, stride: int32, table: int32) -> int32 {
-        let target = ct.name
+        var target = ct.name
         let params = ct.params
         let ret = ct.ret
         for p in params {
@@ -5118,6 +5178,20 @@ impl Lower {
         }
         if tail && (table >= 0 || self.needs_second(cg, e, sig, params, ret, argv0)) { return if self.err == "" { self.second_call(cg, e, sig, target, params, argv0, table) } else { -1 } }
         if self.err != "" { return -1 }
+        // the method's entry that owns its receiver (MYLA-1390), asked for
+        // before the arguments are lowered, which ask for instances too
+        let moves = !tail && table < 0 && stride == 0 && argv0.len() > 0 && self.moves_self(cg, sig, params[0], argv0[0])
+        if moves {
+            // (the instance that `call_target` asked for, by this entry; none
+            // where it refused one)
+            let k = self.f.instances.len() - 1
+            if sig.type_params.len() == 0 { self.f.instances.push(Instance { orig: sig.name, targs: [], entry: MOVED }) }
+            else if k >= 0 && self.f.instances[k].orig == sig.name { self.f.instances[k].entry = MOVED }
+            target += MOVED
+        }
+        // a variable's last use is passed where it is, with one reference more
+        // than the variable then lets go of (`part_moves` takes out the two)
+        let gives = if moves && argv0[0].id == self.last_use { self.lookup(place_root(argv0[0])) } else { -1 }
         // a method writing its receiver gets a copy of an argument read from
         // the same variable (passed by address or owning heap memory), taken
         // before the call (MYLA-123, MYLA-129): its writes would change or
@@ -5183,6 +5257,12 @@ impl Lower {
                     vals.push(self.slot_addr(cell))
                 } else { vals.push(at) }
             }
+            else if i == 0 && gives >= 0 { vals.push(self.lent(gives)) }
+            else if i == 0 && moves {
+                let staged = self.stage(cg, params[0], argv[0])
+                handed.push(staged.0)
+                vals.push(staged.1)
+            }
             else if i > 0 && root != "" && place_root(argv[i]) == root && (is_aggregate(params[i]) || cg.owns_heap(params[i])) {
                 let staged = self.stage(cg, params[i], argv[i])
                 if owned { handed.push(staged.0) }
@@ -5208,6 +5288,7 @@ impl Lower {
             i = i + 1
         }
         for slot in handed { self.moved(slot) }
+        if gives >= 0 { self.retain(cg, params[0], vals[0]) }
         if stride > 0 { vals.push(self.konst(Type.TInt(64, true), stride as int64)) }
         // a `#track_caller` function's hidden last argument (MYLA-435)
         if sig.has_decl && tracks_caller(sig.decl) { vals.push(self.caller_position(Pos { line: e.line, col: e.col, file: 0 })) }
@@ -7146,7 +7227,7 @@ fun calls_nothing(e: Expr) -> bool {
 // An empty lowering of the routine `name` with result type `ret`, its entry
 // block started.
 pub fun routine(name: str, ret: Option<Type>) -> Lower {
-    var lw = Lower { f: IrFunc { name: name, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: [:], env_lends: false, room: -1, base: "", keeps_self: false, composes: [], resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [], at: nowhere() }
+    var lw = Lower { f: IrFunc { name: name, ret: ret, slots: [], temps: [], blocks: [], order: [], instances: [], frame: false, scope_parent: [-1] }, cur: 0, scopes: [[]], scope_ids: [0], owners: [[]], temps: [], loops: [], sret: -1, arm_binds: [], err: "", lams: [], partials: [], fnvals: [], holder: [], into: -1, placed: [], tail: false, tailed: false, frame_fn: false, result: -1, tasks: [], actor_self: -1, actor_off: 0, deep_res: false, narrow: [:], wants: [], defers: [], received: -1, refused: [], fn_name: "", by_addr: [:], env_lends: false, room: -1, base: "", keeps_self: false, composes: [], resized: [], scanned: false, below: [], len_lets: [], nonneg: [], checked: false, fused: -1, fused_val: -1, caller: -1, cut: false, widths: [:], objects: [], at: nowhere(), last_use: -1 }
     let entry = lw.new_block()
     lw.start(entry)
     return lw
