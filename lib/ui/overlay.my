@@ -43,7 +43,7 @@ from .binding import Binding
 from .layout import Engine, Node, Op, Outline, Handler
 from .element import Matcher, matcher, no_marks, no_element
 from .events import Interaction, hit, find, next_focus
-from .controls import Part, part, bordered, Hook
+from .controls import Part, part, bordered, Hook, Styles, styled
 from .menu import MenuSpec, ItemSpec, GlyphShape, Opened, opened_by_pointer, heads_for, HEADING_NS, is_menu_key, type_ahead, TYPE_AHEAD_NS
 from .shortcuts import Shortcut, KeyEntry
 from .palette import PaletteSpec
@@ -254,11 +254,41 @@ fun one(kids: [View], spacing: int) -> View {
     return vstack(spacing: spacing, children: kids)
 }
 
-// A panel's look around `v`: the surface, a hairline border, rounded as the
-// theme's cards. No shadow: a small one costs a menu 14 ms a frame at scale
-// 2.
-pub fun panel(v: View) -> View {
-    return with_env((e) => v.background(Color.Surface).border(Color.Border).corner_radius(e.theme.radius.card))
+// What a panel holds: what opens above the window's content.
+#derive(Eq, Hash)
+pub enum PanelKind { Popover, Dialog, Sheet, Alert, Palette, Menu }
+
+// What a panel's style is given: what is in it, with its padding, and what
+// it is.
+pub struct PanelState {
+    content: View,
+    kind: PanelKind,
+}
+
+// A panel around `v`, in the look of the environment's style.
+pub fun panel(v: View, kind: PanelKind) -> View {
+    return with_env((e) => {
+        let draw = e.styles.panel.unwrap_or(standard_panel)
+        return draw(PanelState { content: v, kind: kind })
+    })
+}
+
+// The usual panel: the surface, a hairline border, rounded as the theme's
+// cards. No shadow: a small one costs a menu 14 ms a frame at scale 2.
+pub fun standard_panel(s: PanelState) -> View {
+    return with_env((e) => s.content.background(Color.Surface).border(Color.Border).corner_radius(e.theme.radius.card))
+}
+
+impl View {
+    // How popovers, dialogs, sheets, alerts, menus and the command palette
+    // inside the view are framed.
+    fun panel_style(self, f: (PanelState) -> View) -> View {
+        return styled(self, (s: Styles) => {
+            var o = s
+            o.panel = Some(f)
+            return o
+        })
+    }
 }
 
 // The anchor `anchor` with the content `content` presented while `b` is
@@ -280,7 +310,7 @@ impl View {
     // outside does what it does besides closing it.
     fun popover(self, is_presented: Binding<bool>, placement: Placement = Placement.Below, takes_focus: bool = true, content: [View] = []) -> View {
         let p = Presented { kind: if takes_focus { LayerKind.Popover } else { LayerKind.Quiet }, dismiss: is_presented.set(false), placement: placement, modal: false, initial: Label.Plain(""), cancel: None, accept: None }
-        return presented(self, is_presented, p, panel(one(content, 8)))
+        return presented(self, is_presented, p, panel(one(content, 8), .Popover))
     }
 
     // `content` in a panel at the window's centre while the binding is
@@ -288,13 +318,13 @@ impl View {
     // Escape sets it to false.
     fun dialog(self, is_presented: Binding<bool>, content: [View] = []) -> View {
         let p = Presented { kind: LayerKind.Dialog, dismiss: is_presented.set(false), placement: Placement.Center, modal: true, initial: Label.Plain(""), cancel: None, accept: None }
-        return presented(self, is_presented, p, panel(one(content, 8)))
+        return presented(self, is_presented, p, panel(one(content, 8), .Dialog))
     }
 
     // A dialog at the top of the window, centred across.
     fun sheet(self, is_presented: Binding<bool>, content: [View] = []) -> View {
         let p = Presented { kind: LayerKind.Sheet, dismiss: is_presented.set(false), placement: Placement.Top, modal: true, initial: Label.Plain(""), cancel: None, accept: None }
-        return presented(self, is_presented, p, panel(one(content, 8)))
+        return presented(self, is_presented, p, panel(one(content, 8), .Sheet))
     }
 
     // A question in the middle of the window while the binding is true, its
@@ -348,7 +378,7 @@ impl View {
         .frame(width: ALERT_WIDTH)
         let p = Presented { kind: LayerKind.Alert, dismiss: close, placement: Placement.Center, modal: true,
                             initial: if def >= 0 { given[def].title } else { Label.Plain("") }, cancel: cancel, accept: accept }
-        return presented(self, is_presented, p, panel(content))
+        return presented(self, is_presented, p, panel(content, .Alert))
     }
 }
 

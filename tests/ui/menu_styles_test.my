@@ -1,0 +1,124 @@
+// The looks of menus, panels and the command palette as styles of the
+// environment (MYLA-1341, D357): a program's own function gets the item's
+// or the panel's state and draws it; they go down the tree as the controls'
+// do. The usual look keeps a check mark's room in a menu alone. On both
+// runners.
+
+import std.test as t
+import ui
+from ui import by, Model, Context, Job, View, Role, Binding, MenuItemState, PanelState, PanelKind, constant
+from ui import vstack, hstack, text, button, menu_button, item, submenu, separator, command, no_action
+
+struct Styled { own: bool, palette: bool, popover: bool }
+
+// An item as words.
+fun worded(s: MenuItemState) -> View {
+    let flags = [(s.checked, "checked"), (s.checks, "room"), (s.submenu, "sub"), (s.highlighted, "lit"), (!s.enabled, "off")]
+    return text(f"{s.label.text_content()}<{s.shortcut}> {flags.filter((x) => x.0).map((x) => x.1).join(" ")}".trim())
+}
+
+fun row(s: MenuItemState) -> View {
+    return text(f"row {s.label.text_content()}<{s.shortcut}>{if s.highlighted { " lit" } else { "" }}")
+}
+
+fun framed(s: PanelState) -> View {
+    let name = match s.kind {
+        Menu => "a menu"
+        Popover => "a popover"
+        Palette => "a palette"
+        _ => "another"
+    }
+    return vstack {
+        text(name)
+        s.content
+    }
+}
+
+impl Model<(), ()> for Styled {
+    fun update(var self, msg: (), cx: Context<(), ()>) -> [Job] { return [] }
+
+    fun body(self, cx: Context<(), ()>) -> View {
+        let v = vstack(alignment: .Leading) {
+            menu_button("Menu") {
+                item("Wrap", no_action()).checked().shortcut("ctrl+w")
+                item("Lock", no_action()).disabled()
+                submenu("More") { item("Deep", no_action()) }
+            }
+            button("Anchor", no_action())
+                .popover(is_presented: constant(self.popover)) { item("Offer", no_action()) }
+        }
+        .command_palette(is_presented: constant(self.palette), commands: [command("a", "Alpha", no_action()).shortcut("ctrl+o"), command("b", "Beta", no_action())])
+        .fill(alignment: .TopLeading)
+        return if self.own { v.menu_item_style(worded).palette_row_style(row).panel_style(framed) } else { v }
+    }
+}
+
+fun app(own: bool, palette: bool, popover: bool) -> ui.TestApp<Styled, (), ()> {
+    return ui.test(Styled { own: own, palette: palette, popover: popover }, ()).size(480, 300)
+}
+
+// The texts drawn, those inside items and buttons too.
+fun texts(app: ui.TestApp<Styled, (), ()>) -> [str] {
+    var a = app
+    a.fresh()
+    return a.rt.nodes.filter((n) => n.role == Role.Text && n.label.len() > 0).map((n) => n.label)
+}
+
+fun has(app: ui.TestApp<Styled, (), ()>, s: str) {
+    let all = texts(app)
+    if !all.contains(s) {
+        t.fail(f"no text \"{s}\" among: {all.join(" | ")}")
+    }
+}
+
+#test
+async fun a_program_draws_the_items_and_the_panel() {
+    var a = app(true, false, false)
+    await a.press(by.label("Menu"))
+    has(a, "a menu")
+    has(a, "Wrap<Ctrl+W> checked room")
+    has(a, "Lock<> room off")
+    await a.hover(by.label("More"))
+    // open, its item stays highlighted
+    has(a, "More<> room sub lit")
+    has(a, "Deep<> room")
+    // still an item to the tree
+    t.expect(a.find(by.label("Wrap")).has(ui.AccessState.Checked))
+}
+
+#test
+fun a_popover_s_item_and_a_palette_s_row_have_no_room_for_a_mark() {
+    let pop = app(true, false, true)
+    has(pop, "a popover")
+    // (an ordinary popover takes the focus)
+    has(pop, "Offer<> lit")
+    let palette = app(true, true, false)
+    has(palette, "a palette")
+    has(palette, "row Alpha<Ctrl+O> lit")
+    has(palette, "row Beta<>")
+}
+
+// How far the title of the item `label` is from its left edge.
+fun inset(app: ui.TestApp<Styled, (), ()>, label: str) -> float {
+    var a = app
+    let r = a.find(by.within(by.role(Role.Menu), by.label(label))).rect
+    for n in a.rt.nodes {
+        if n.role == Role.Text && n.label == label && n.rect.y >= r.y && n.rect.max_y() <= r.max_y() {
+            return n.rect.x - r.x
+        }
+    }
+    return -1.0
+}
+
+#test
+async fun the_usual_look_keeps_the_mark_s_room_in_a_menu_alone() {
+    var a = app(false, false, false)
+    await a.press(by.label("Menu"))
+    t.expect_eq(inset(a, "Wrap"), 24.0)
+    t.expect_eq(inset(a, "Lock"), 24.0)
+    var p = app(false, true, false)
+    let r = p.find(by.label("Alpha")).rect
+    p.fresh()
+    let title = p.rt.nodes.find((n) => n.role == Role.Text && n.label == "Alpha").expect("the title")
+    t.expect_eq(title.rect.x - r.x, 8.0)
+}

@@ -599,6 +599,7 @@ view file_menu() {
 | --- | --- |
 | `menu_button(label) { … }` | a button that opens a menu |
 | `.context_menu() { … }` | a menu for a secondary click on the view (also the menu key, or shift+F10) |
+| `.context_menu_of(() => [ … ])` | the same, its entries made only when it opens: for the rows of a long list. The keys of its entries are shown, but work only if a [shortcut](#keys-and-commands) says so too |
 | `item(title, action: Action)` | an entry; `.checked(yes)` puts a check mark before it, `.disabled()` fades it |
 | `separator()`, `submenu(title) { … }` | a line; an entry that opens another menu |
 
@@ -944,6 +945,9 @@ view choices() {
 | `progress_style(f)` | `ProgressState`: `label`, `fraction` (`None` when unknown), `phase` | `bar_progress` |
 | `link_style(f)` | `LinkState`: like a button's | `underlined_link` |
 | `tab_style(f)` | `TabState`: `title`, `selected`, `hovered`, `pressed`, `focused` | `underlined_tab` |
+| `menu_item_style(f)` | `MenuItemState`: `label`, `shortcut` (its keys as text), `checked`, `checks` (whether entries here keep room for a check mark), `submenu`, `highlighted`, `enabled` | `standard_menu_item` |
+| `palette_row_style(f)` | the same, for a row of the command palette | `standard_menu_item` |
+| `panel_style(f)` | `PanelState`: `content`, `kind` (`PanelKind`: `Popover`, `Dialog`, `Sheet`, `Alert`, `Palette`, `Menu`) | `standard_panel` |
 
 Parts to build styles from:
 
@@ -1322,7 +1326,7 @@ Leave `ui.atspi` and `ui.uia` on in every program other people use: people who d
 | `ui.scroll`, `ui.list`, `ui.containers` | `scroll_view`, `ScrollAxes`; `list`, `grid`, `grid_list`; `split`, `SplitKeep`, `tabs`, `tab`, `TabItem`, `TabState`, `underlined_tab`, `tree` |
 | `ui.textfield`, `ui.textarea` | `caret_x`, `offset_at`, `BLINK_NS`; `text_editor`, `framed_editor`, `plain_editor`, `TextEditorState` |
 | `ui.richtext`, `ui.markdown` | `Span`, `span`, `rich_text`, `measured_rows`; `markdown`, `parse_markdown`, `Block`, `Inline`, `Item` |
-| `ui.overlay`, `ui.menu` | `Placement`, `ButtonRole`, `AlertButton`, `alert_button`, `TOOLTIP_NS`; `item`, `separator`, `submenu`, `menu_button`, `menu_picker`, `glyph`, `GlyphShape` |
+| `ui.overlay`, `ui.menu` | `Placement`, `ButtonRole`, `AlertButton`, `alert_button`, `TOOLTIP_NS`, `PanelKind`, `PanelState`, `standard_panel`; `item`, `separator`, `submenu`, `menu_button`, `menu_picker`, `glyph`, `GlyphShape`, `MenuItemState`, `standard_menu_item` |
 | `ui.shortcuts`, `ui.palette` | `Chord`, `Command`, `command`, `menu_from`, `parse_chord`, `chord_text`; `fuzzy_score` |
 | `ui.motion` | `Animation`, `Transition`, `Edge`, `MotionSetting`, `with_animation` |
 | `ui.binding`, `ui.local`, `ui.dnd` | `Binding`, `constant`; `local`; the types and functions of drag and drop |
