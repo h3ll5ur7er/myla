@@ -46,7 +46,7 @@ fun main() {
 
 - Imports stand at the top level, usually at the start of the file, each on its own line.
 - A path without leading dots is looked up beside the main file first, then in the packages, then in the libraries that come with Myla (`std`, `ui`).
-- A folder is a package. Its main module has the folder's name: `import shapes` reads `shapes/shapes.my`.
+- A folder is a package. Its main module has the folder's name: `import shapes` reads `shapes/shapes.my`. That is its only path: `import shapes.shapes` is the error `cannot import 'shapes.shapes': the module's path is 'shapes'`.
 - Two names that collide are an error; rename one with `as`.
 - Modules may import each other in a circle.
 

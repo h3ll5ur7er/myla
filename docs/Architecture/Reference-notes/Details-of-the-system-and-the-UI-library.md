@@ -58,7 +58,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass over the s
 - `Window`: `close(var self)`: The window closed: `next_event` gives `None` from then on, `present` `Closed`
 - `Window`: `set_clock(var self, now_ns: () -> int64)`, `now() -> int64`: The frame clock injected: `Frame` events carry its time. By default the system's monotonic clock, and a headless window's virtual one
 - `FRAME_NS: int64`: A frame's length, 16,666,667 ns
-- `CLIPBOARD_WAIT_MS: int`: How long `clipboard()` waits for the clipboard's owner, 2,000 ms ([[Language/Standard-library/Window]])
+- `CLIPBOARD_WAIT_MS: int`: How long `clipboard()` waits for a sign of the clipboard's owner, 2,000 ms ([[Language/Standard-library/Window]])
 - A `Window` is a struct the program owns, changed by `var self` methods, as a `TcpStream` is. A copy reaches the same connection but keeps its own size, title and queue: keep one, in one task.
 - **None is lost**, on any number of workers: a `wake()` that lands while the window's task is between "nothing pending" and "start waiting" still ends that wait. The window listens to its waker's notifier before it looks at anything, as `task.Notifier`'s `listen()` is meant to be used.
 - **Wakes coalesce.** Several `wake()`s before the window looks give one `Wake`; there are never more `Wake`s than `wake()`s, and never a `Wake` without one.
@@ -72,7 +72,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass over the s
 - `struct FrameColors { dark: bool, caption: Option<Color>, text: Option<Color>, border: Option<Color> }`, `no_frame_colors()`: The colours asked for; the frame as it comes (light, the system's colours). `Eq`
 - `Window`: `protocol_errors(var self) -> int`: How many errors the display server reported for requests nobody waited for, after a round trip (X11: a cursor it couldn't make, a property it refused); 0 elsewhere. For tests
 - `clipboard()` and `set_clipboard` are `async` because another program may have to answer first. Call them in the task that reads the window's events, for example when the user presses Ctrl+V. Events that arrive meanwhile are kept. A program that doesn't answer is given up after `CLIPBOARD_WAIT_MS`.
-- **Text only, for now.** UTF-8 in and out. Other formats (images, file lists, rich text) would come as `set_clipboard_data(format: str, data: [uint8])` and `clipboard_data(format) -> Result<Option<[uint8]>, WindowError>` with MIME names, beside `clipboard_formats()`; X11 names its targets by MIME type already, Windows registers formats by name.
+- **Text, and formats by MIME name** ([[MYLA-1435]]). `clipboard()` is UTF-8 in and out; `set_clipboard_data`, `clipboard_data` and `clipboard_formats` carry pictures, HTML and file lists on X11 and Wayland, and only the text on Windows and in a page yet ([[MYLA-2662]]).
 - `Close`: The close button, or the window manager closing the window. The program decides: `close()` ends it: `close`
 - `Resize(int, int, float)`: The size in pixels and the display's scale (2 on a screen of twice the usual density). The first event of every window: `resize 640 480 2`
 - `Key(Key, Modifiers, bool)`: A key pressed (true) or released, by its meaning in the keyboard's layout: `key ctrl+shift+a down`

@@ -12,6 +12,7 @@
 
 from .checker import Type, type_name
 from .vector_ops import is_vector, vector_op, fits_kind, kind_type, VecSig, VECTOR_BYTES
+from .ir_text import ir_of, ir_changes  // for #test cases
 
 // A source position: of a statement (`Loc`), or where a runtime error is
 // reported (a division's divisor). `file`: 0 for the file that declares the
@@ -344,6 +345,7 @@ fun render_bin(d: int32, op: str, t: Type, rt: Type, a: int32, b: int32, pos: Po
 }
 
 #test(Type.TEnum("List", []), Type.TEnum("List", []))[true]
+#test(Type.TInt(32, true), Type.TInt(32, false))[false]
 fun type_eq_names(a: Type, b: Type) -> bool {
     return type_name(a) == type_name(b)
 }
@@ -357,6 +359,7 @@ fun render_call(d: int32, name: str, args: [int32]) -> str {
 
 // `what`, an operation, on the words `args`, its result in `d`.
 #test(2, "rt __alloc", [1])["%t2 = rt __alloc(%t1)"]
+#test(0, "rt f", [])["%t0 = rt f()"]
 #test(-1, "rt __free", [])["rt __free()"]
 fun render_words(d: int32, what: str, args: [int32]) -> str {
     var sb = StringBuilder()
@@ -725,6 +728,7 @@ pub fun is_rc_atomic(op: Intrinsic) -> bool {
     }
 }
 
+#test(0, Intrinsic.Pause, [])["%t0 = intr pause()"]
 #test(1, Intrinsic.Cas64, [2, 3, 4])["%t1 = intr cas64(%t2, %t3, %t4)"]
 #test(-1, Intrinsic.RcInc, [5])["intr rc_inc(%t5)"]
 fun render_intr(d: int32, op: Intrinsic, args: [int32]) -> str {
@@ -766,6 +770,7 @@ pub fun render_term(t: Term) -> str {
 
 // `s` as a double-quoted string with `"`, `\` and control characters escaped.
 #test("a\"b\n")["\"a\\\"b\\n\""]
+#test("\\\t")["\"\\\\\\t\""]
 fun quoted(s: str) -> str {
     var sb = StringBuilder()
     sb.append("\"")
@@ -1312,9 +1317,9 @@ fun step(f: IrFunc, inst: Inst, addr_of: [int32], live: [int32]) -> str {
 
 // Whether the last instruction of a block is a call of a function or a
 // function value (what `become` makes in place of the function).
-#test([Inst.Frame(27), Inst.Load(28, 4), Inst.Call(-1, "__wait", [28, 27])])[true]
-#test([Inst.Frame(37), Inst.Load(38, 7), Inst.Call(-1, "__wait", [38, 37])])[true]
-#test([Inst.Frame(84), Inst.Load(85, 16), Inst.Call(-1, "__wait", [85, 84])])[true]
+#test([])[false]
+#test([Inst.Frame(27), Inst.Call(-1, "__wait", [27])])[true]
+#test([Inst.Call(-1, "f", []), Inst.Frame(27)])[false] // the last one counts
 pub fun ends_in_call(insts: [Inst]) -> bool {
     if insts.len() == 0 { return false }
     return match insts[insts.len() - 1] {
@@ -1346,6 +1351,7 @@ pub fun successors(t: Term) -> [int32] {
 #test(Inst.Copy(1, 2, 8))[[1, 2]]
 #test(Inst.CallIndSret(3, 4, [5, 5]))[[3, 4, 5, 5]]
 #test(Inst.CallTable(-1, 3, 32, 4, [5]))[[3, 4, 5]]
+#test(Inst.CallTable(-1, 3, 32, 0, [5]))[[3, 0, 5]]
 #test(Inst.CallTable(6, 3, 32, -1, [5]))[[3, 5]]
 #test(Inst.Const(0, Type.TBool, 1))[[]]
 pub fun inst_uses(inst: Inst) -> [int32] {
@@ -1462,6 +1468,7 @@ pub fun inst_defs(inst: Inst) -> [int32] {
 #test(Inst.Load(6, 0), 2)[false]
 fun writes_temp(inst: Inst, t: int32) -> bool {
     return match inst {
+        Inst.Frame(d) => d == t
         Inst.Const(d, ty, v) => d == t
         Inst.Str(d, text) => d == t
         Inst.Load(d, s) => d == t
@@ -1492,8 +1499,7 @@ fun writes_temp(inst: Inst, t: int32) -> bool {
 }
 
 #test(-1)[[]]
-#test(38)[[38]]
-#test(156)[[156]]
+#test(0)[[0]]
 fun result_temp(d: int32) -> [int32] {
     if d < 0 { return [] }
     return [d]
@@ -1678,8 +1684,10 @@ fun retained_slot(f: IrFunc, insts: [Inst], at: int32) -> int32 {
 // The slot the temporary `t` was last set to the value of (`load $s`) before
 // `insts[at]`, in this block; -1 when it wasn't, or was set otherwise.
 #test([Inst.Loc(Pos { line: 31, col: 5, file: 0 }), Inst.Load(20, 2), Inst.RetainVal(Type.TList(Type.TInt(32, true)), 20), Inst.DropSlot(Type.TList(Type.TInt(32, true)), 2)], 2, 20)[2]
-#test([Inst.Loc(Pos { line: 34, col: 5, file: 0 }), Inst.Load(20, 2), Inst.RetainVal(Type.TList(Type.TInt(32, true)), 20), Inst.DropSlot(Type.TList(Type.TInt(32, true)), 2)], 2, 20)[2]
-#test([Inst.Loc(Pos { line: 45, col: 5, file: 0 }), Inst.Load(20, 1), Inst.RetainVal(Type.TList(Type.TInt(32, true)), 20), Inst.DropSlot(Type.TList(Type.TInt(32, true)), 1)], 2, 20)[1]
+#test([Inst.Load(20, 2), Inst.Load(20, 1), Inst.Load(21, 3), Inst.RetainVal(Type.TStr, 20)], 3, 20)[1] // the last one before
+#test([Inst.Load(20, 2), Inst.RetainVal(Type.TStr, 20)], 1, 20)[2]
+#test([Inst.Load(20, 2), Inst.Load(21, 3), Inst.RetainVal(Type.TStr, 20)], 2, 20)[2] // another between
+#test([Inst.Load(20, 2), Inst.Str(20, "x"), Inst.RetainVal(Type.TStr, 20)], 2, 20)[-1]
 fun defining_load(insts: [Inst], at: int32, t: int32) -> int32 {
     var j = at - 1
     while j >= 0 {
@@ -1695,8 +1703,10 @@ fun defining_load(insts: [Inst], at: int32, t: int32) -> int32 {
 }
 
 // Likewise for a slot's address (`addr $s`).
-#test([Inst.Load(6, 0), Inst.Copy(6, 2, 16), Inst.Retain(Type.TEnum("Result", [Type.TInt(32, true), Type.TStr]), 6), Inst.DropSlot(Type.TEnum("Result", [Type.TInt(32, true), Type.TStr]), 5)], 1, 2)[-1]
-#test([Inst.Load(14, 0), Inst.Copy(14, 10, 16), Inst.Retain(Type.TEnum("Result", [Type.TInt(32, true), Type.TStr]), 14), Inst.DropSlot(Type.TEnum("Result", [Type.TInt(32, true), Type.TStr]), 7)], 1, 10)[-1]
+#test([Inst.Addr(6, 3), Inst.Addr(5, 2), Inst.Copy(7, 6, 16)], 2, 6)[3]
+#test([Inst.Addr(6, 3), Inst.Copy(7, 6, 16)], 1, 6)[3]
+#test([Inst.Addr(6, 3), Inst.Load(6, 2), Inst.Copy(7, 6, 16)], 2, 6)[-1] // set to something else since
+#test([Inst.Addr(6, 3), Inst.Copy(7, 6, 16)], 0, 6)[-1] // not yet
 fun defining_addr(insts: [Inst], at: int32, t: int32) -> int32 {
     var j = at - 1
     while j >= 0 {
@@ -2060,3 +2070,236 @@ pub fun is_ptr(t: Type) -> bool {
         _ => false,
     }
 }
+
+// --- Every instruction ------------------------------------------------------
+
+// One instruction of each kind, no temporary and no slot twice in one, for
+// `#test` cases that ask a question of all of them.
+pub fun every_inst() -> [Inst] {
+    let int = Type.TInt(32, true)
+    let list = Type.TList(int)
+    let here = Pos { line: 1, col: 2, file: 0 }
+    return [
+        Inst.Const(9, int, 1), Inst.Str(9, "a"), Inst.Load(9, 1), Inst.Store(1, 2), Inst.Addr(9, 1), Inst.Offset(9, 2, 8), Inst.LoadAt(9, 2, 8, 4),
+        Inst.StoreAt(2, 8, 3, 4), Inst.Mov(9, 2), Inst.Copy(2, 3, 16), Inst.Bin(9, "+", int, int, 2, 3, here), Inst.Cmp(9, "<", int, 2, 3), Inst.Un(9, "-", int, 2),
+        Inst.Cast(9, int, Type.TBool, 2), Inst.Call(9, "f", [2, 3]), Inst.CallSret("f", 2, [3]), Inst.Rt(9, "f", [2]), Inst.Intr(9, Intrinsic.Cas64, [2, 3, 4]),
+        Inst.Intr(9, Intrinsic.Fits("+", true), [2, 3]), Inst.RetainVal(list, 2), Inst.Retain(list, 2), Inst.DropSlot(list, 1), Inst.DropVal(list, 2), Inst.DropAt(list, 2),
+        Inst.Deep(list, 2), Inst.CloneDeep(list, 2), Inst.Init(1), Inst.Elem(9, 2, 3, 4, false, true, here), Inst.Load8(9, 2), Inst.Cow(9, list, 2),
+        Inst.Append(9, 2, 3, 4), Inst.Pop(9, 2, 4, here), Inst.Check(2, "shift", here), Inst.SbAppend(2, 3), Inst.SbAppendRange(2, 3, 4, 5, here), Inst.SbAppendByte(2, 3),
+        Inst.SbBuild(9, 2), Inst.Global(9, "g", 8), Inst.Exit(2), Inst.Moved(1), Inst.Label(9, "l"), Inst.Position(9, here), Inst.CallInd(9, 2, [3]),
+        Inst.CallIndSret(2, 3, [4]), Inst.CallTable(9, 2, 8, -1, [3]), Inst.CallTable(-1, 2, 8, 3, [4]), Inst.Print(int, 2), Inst.Loc(here), Inst.Bind("x", 1),
+        Inst.Scope(true), Inst.Scope(false), Inst.Frame(9),
+    ]
+}
+
+// The temporaries (`mark` is `%t`) or slots (`$`) that `text` names.
+#test("%t9 = + int32 %t2, %t31", "%t")[[9, 2, 31]]
+#test("store $1, %t2", "$")[[1]]
+fun named_in(text: str, mark: str) -> [int32] {
+    var out: [int32] = []
+    for i in 0..text.len() {
+        if text[i:i + mark.len()] != mark { continue }
+        var n = 0
+        var j = i + mark.len()
+        while j < text.len() && text[j] >= '0' && text[j] <= '9' {
+            n = n * 10 + (text[j] - '0') as int32
+            j += 1
+        }
+        out.push(n)
+    }
+    return out
+}
+
+// The instructions whose text names other temporaries or slots than what
+// says which they read, write and use: a temporary before the `=` is written,
+// any other read, in any order.
+#test()[[]]
+fun misread() -> [str] {
+    var out: [str] = []
+    for inst in every_inst() {
+        let text = render_inst(inst)
+        let writes = text.starts_with("%t9 = ")
+        var reads = named_in(if writes { text[6:] } else { text }, "%t")
+        var uses = inst_uses(inst)
+        reads.sort()
+        uses.sort()
+        if uses != reads { out.push("inst_uses: " + text) }
+        if inst_defs(inst) != (if writes { [9] } else { [] }) { out.push("inst_defs: " + text) }
+        for t in [2, 9] { if writes_temp(inst, t) != (writes && t == 9) { out.push("writes_temp: " + text) } }
+        let slots = named_in(text, "$")
+        if named_slot(inst) != (if slots.len() == 0 { -1 } else { slots[0] }) { out.push("named_slot: " + text) }
+        // (`bind` is the debugger's)
+        for s in [1, 2] { if touches_slot(inst, s) != (slots == [s] && !text.starts_with("bind")) { out.push("touches_slot: " + text) } }
+    }
+    return out
+}
+
+// The instructions for which `what` holds.
+#test("only_reads")["%t9 = const int32 1; %t9 = load $1; %t9 = %t2 + 8; %t9 = load.4 [%t2 + 8]; %t9 = %t2; %t9 = + int32 %t2, %t3 @1:2; %t9 = cmp < int32 %t2, %t3; %t9 = - int32 %t2; %t9 = cast int32 -> bool %t2; %t9 = intr fits + int64(%t2, %t3); %t9 = elem %t2[%t3] 4 @1:2; %t9 = load8 [%t2]; loc 1 2"]
+#test("ends_in_call")["%t9 = call myla_f(%t2, %t3); call myla_f(%t3) sret %t2; %t9 = call myla_[%t2](%t3); call myla_[%t2](%t4) sret %t3; %t9 = calltable [%t2 + 8](%t3); calltable [%t2 + 8](%t4) sret %t3"]
+#test("slot_read")["%t9 = load $1 of $1; %t9 = load.4 [%t2 + 8] of $5; copy 16 [%t2], [%t3] of $6; %t9 = call myla_f(%t2, %t3) of $5; call myla_f(%t3) sret %t2 of $6; %t9 = rt f(%t2) of $5; %t9 = intr cas64(%t2, %t3, %t4) of $5; %t9 = intr fits + int64(%t2, %t3) of $5; retain [int32] [%t2] of $5; drop [int32] $1 of $1; drop [int32] [%t2] of $5; %t9 = load8 [%t2] of $5; %t9 = cow [int32] [%t2] of $5; %t9 = append [%t2] %t3 4 of $5; moved $1 of $1; %t9 = call myla_[%t2](%t3) of $6; call myla_[%t2](%t4) sret %t3 of $7; %t9 = calltable [%t2 + 8](%t3) of $6; calltable [%t2 + 8](%t4) sret %t3 of $7"]
+#test("slot_written")["store $1, %t2 of $1; store.4 [%t2 + 8], %t3 of $5; copy 16 [%t2], [%t3] of $5; call myla_f(%t3) sret %t2 of $5; init $1 of $1; call myla_[%t2](%t4) sret %t3 of $6; calltable [%t2 + 8](%t4) sret %t3 of $6"]
+fun insts_that(what: str) -> str {
+    var out: [str] = []
+    // %t2 is the address of the slot $5, %t3 of $6, %t4 of $7
+    let at = [-1, -1, 5, 6, 7, -1, -1, -1, -1, -1]
+    for inst in every_inst() {
+        let slot = if what == "slot_read" { slot_read(inst, at) } else if what == "slot_written" { slot_written(inst, at) } else { -1 }
+        let holds = match what {
+            "only_reads" => only_reads(inst)
+            "ends_in_call" => ends_in_call([Inst.Init(1), inst])
+            _ => slot >= 0
+        }
+        if holds { out.push(render_inst(inst) + (if slot >= 0 { f" of ${slot}" } else { "" })) }
+    }
+    return out.join("; ")
+}
+
+// The intrinsics for which `what` holds.
+#test("is_word_atomic")["cas64, xchg64, fetch_add64, load_acq64, store_rel64"]
+#test("is_atomic_at")["cas64, xchg64, fetch_add64, load_acq64, store_rel64"]
+#test("gives nothing")["store_rel64, pause, rc_inc, rc_inc_atomic, run_frame"]
+#test("is_arithmetic")["sqrt, f64_round, f64_bits, f64_from_bits, rotl 32, swap_bytes 64, leading_zeros 64, trailing_zeros 32, count_ones, mul_high uint64, bsr64, fits - int64, select, vec add float32x4"]
+#test("is_xchg")["xchg64"]
+#test("is_fits")["fits - int64"]
+#test("is_select")["select"]
+#test("is_cas")["cas64"]
+#test("is_rc_dec")["rc_dec, rc_dec_atomic"]
+#test("is_rc_atomic")["rc_inc_atomic, rc_dec_atomic"]
+fun intrinsics_that(what: str) -> str {
+    var out: [str] = []
+    for op in every_intrinsic() {
+        let holds = match what {
+            "is_word_atomic" => is_word_atomic(op)
+            "is_atomic_at" => is_atomic_at(op)
+            "gives nothing" => !intrinsic_gives(op)
+            "is_arithmetic" => is_arithmetic(op)
+            "is_xchg" => is_xchg(op)
+            "is_fits" => is_fits(op)
+            "is_select" => is_select(op)
+            "is_cas" => is_cas(op)
+            "is_rc_dec" => is_rc_dec(op)
+            _ => is_rc_atomic(op)
+        }
+        if holds { out.push(intrinsic_name(op)) }
+    }
+    return out.join(", ")
+}
+
+fun every_intrinsic() -> [Intrinsic] {
+    return [
+        Intrinsic.Sqrt, Intrinsic.F64Round, Intrinsic.F64Bits, Intrinsic.F64FromBits, Intrinsic.Rotl(32), Intrinsic.SwapBytes(64), Intrinsic.LeadingZeros(64),
+        Intrinsic.TrailingZeros(32), Intrinsic.CountOnes, Intrinsic.MulHigh(false), Intrinsic.Bsr64, Intrinsic.Cas64, Intrinsic.Xchg64, Intrinsic.FetchAdd64,
+        Intrinsic.LoadAcq64, Intrinsic.StoreRel64, Intrinsic.Pause, Intrinsic.RcInc, Intrinsic.RcIncAtomic, Intrinsic.RcDec, Intrinsic.RcDecAtomic,
+        Intrinsic.Unique("c"), Intrinsic.RtAddr("a"), Intrinsic.RtWaddr("a"), Intrinsic.RunFrame, Intrinsic.CallCode, Intrinsic.Fits("-", true), Intrinsic.Select,
+        Intrinsic.Vec("add", "float32x4", 0),
+    ]
+}
+
+// Neither list has one twice, which would hide one that is missing.
+#test
+fun each_once() {
+    var seen: [str: bool] = [:]
+    for inst in every_inst() {
+        let text = render_inst(inst)
+        assert(!seen.contains(text), text)
+        seen[text] = true
+    }
+    for op in every_intrinsic() {
+        let text = "intrinsic " + intrinsic_name(op)
+        assert(!seen.contains(text), text)
+        seen[text] = true
+    }
+}
+
+// The primitives of the runtime's code whose intrinsic has another name, or
+// none.
+#test()[["__rotl: rotl 64", "__alloc: none"]]
+fun other_names() -> [str] {
+    var out: [str] = []
+    for name in ["__sqrt", "__f64_round", "__f64_bits", "__f64_from_bits", "__rotl", "__bsr64", "__cas64", "__xchg64", "__fetch_add64", "__load_acq64", "__store_rel64", "__pause", "__run_frame", "__call_code", "__alloc"] {
+        match primitive_intrinsic(name) {
+            Some(op) => { if "__" + intrinsic_name(op) != name { out.push(f"{name}: {intrinsic_name(op)}") } },
+            None => { out.push(name + ": none") },
+        }
+    }
+    return out
+}
+
+// --- Last uses --------------------------------------------------------------
+
+// What `moves` changes in `src`, a block and the `ret` after it: $0 is an
+// owning string, $1 one that borrows, $2 a struct that owns, $3 another
+// owning string.
+#test("%t0 = load $0; retain str %t0; call keep(%t0); drop str $0")["L0: retain str %t0; call myla_keep(%t0); drop str $0 => call myla_keep(%t0); moved $0"]
+#test("%t0 = load $0; retain str %t0; drop str $0; call keep(%t0)")["L0: retain str %t0; drop str $0 => moved $0"] // taken behind the drop
+#test("%t0 = load $0; retain str %t0; call keep(%t0); drop str $0; call keep(%t0)")[""] // taken twice
+#test("%t0 = load $0; call f(%t0); retain str %t0; call keep(%t0); drop str $0")["L0: retain str %t0; call myla_keep(%t0); drop str $0 => call myla_keep(%t0); moved $0"] // read before the retain
+#test("%t0 = load $0; retain str %t0; call keep(%t0); %t1 = load $0; drop str $0")[""] // read once it was taken: its taker may have changed it
+#test("%t0 = load $0; retain str %t0; %t1 = load $0; %t2 = load8 [%t1]; call keep(%t0); drop str $0; print int %t2")["L0: retain str %t0; %t1 = load $0; %t2 = load8 [%t1]; call myla_keep(%t0); drop str $0 => %t1 = load $0; %t2 = load8 [%t1]; call myla_keep(%t0); moved $0"] // read before that, a byte of it kept
+#test("%t0 = load $0; retain str %t0; %t1 = load $0; call keep(%t0); drop str $0; call f(%t1)")[""] // the value itself kept
+#test("%t0 = load $0; retain str %t0; %t1 = load $0; call f(%t1); call keep(%t0); drop str $0")[""] // a call may keep it
+#test("%t0 = load $0; %t3: str = load [%t0 + 8]; retain str %t0; call keep(%t0); drop str $0; call f(%t3)")[""] // what was in it
+#test("%t0 = load $0; %t3: str = load [%t0 + 8]; %t3 = str \"b\"; retain str %t0; call keep(%t0); drop str $0; call f(%t3)")["L0: retain str %t0; call myla_keep(%t0); drop str $0 => call myla_keep(%t0); moved $0"] // no longer from it
+#test("%t0 = load $0; store $3, %t0; retain str %t0; %t1 = load $0; %t2 = load8 [%t1]; drop str $0")[""] // taken before the retain
+#test("%t2 = addr $0; %t0 = load $0; retain str %t0; call f(%t2); call keep(%t0); drop str $0")[""] // through its address
+#test("%t0 = load $0; retain str %t0; call keep(%t0); store $0, %t9; drop str $0")[""] // another value dropped
+#test("%t0 = load $0; retain str %t0; call keep(%t0); drop str $0; store $0, %t9; drop str $0")[""]
+#test("%t0 = load $0; retain str %t0; call keep(%t0); drop str $3")[""] // another slot
+#test("%t0 = load $0; retain str %t0; call keep(%t0); drop str $3; drop str $0")["L0: retain str %t0; call myla_keep(%t0); drop str $3; drop str $0 => call myla_keep(%t0); drop str $3; moved $0"]
+#test("%t0 = load $0; store $1, %t0; %t1 = load $0; retain str %t1; call keep(%t1); drop str $0")[""] // $1 borrows it
+#test("%t0 = load $1; retain str %t0; call keep(%t0); drop str $0")[""] // the borrower's
+#test("%t0 = load $0; retain str %t0; %t1 = load $0; retain str %t1; call keep(%t0, %t1); drop str $0")[""] // one reference for two takers
+#test("%t0 = addr $2; copy 16 [%t1], [%t0]; retain P [%t1]; drop P $2")["L0: retain P [%t1]; drop P $2 => moved $2"] // a struct's bytes
+#test("%t0 = addr $2; copy 16 [%t1], [%t0]; retain str [%t1]; drop P $2")[""] // a part of it
+#test("%t0 = addr $2; copy 16 [%t1], [%t0]; retain P [%t3]; drop P $2")[""] // another copy
+#test("%t0 = addr $2; copy 16 [%t1], [%t0]; retain P [%t1]; %t4 = load [%t0 + 8]; drop P $2")["L0: retain P [%t1]; %t4 = load [%t0 + 8]; drop P $2 => %t4 = load [%t0 + 8]; moved $2"]
+fun block_moves(src: str) -> str {
+    let f = ir_of(f"$0 str owns; $1 str; $2 P size 16 owns; $3 str owns; L0: {src}; ret")
+    return ir_changes(f, moves(f))
+}
+
+// The same with `end` in the place of the `ret`.
+#test("drop str $0; ret %t0")["L0: retain str %t0; drop str $0 => moved $0"] // the caller takes it
+#test("drop str $0; ret %t1")[""] // the caller takes what isn't its own
+#test("jmp L1; L1: drop str $0; ret")[""] // the drop is another block's
+fun end_moves(end: str) -> str {
+    let f = ir_of(f"$0 str owns; L0: %t1 = load $0; %t0 = load $0; retain str %t0; {end}")
+    return ir_changes(f, moves(f))
+}
+
+// The owning slots that something borrows from in `src`: $0 and $2 are
+// structs that own, $1 a string and $3 a struct that don't.
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; store $1, %t1; ret")[[true, false, false, false]] // a member
+#test("%t0 = addr $0; %t2 = %t0 + 8; %t1: str = load [%t2 + 0]; store $1, %t1; ret")[[true, false, false, false]]
+#test("%t0 = load $2; %t1 = elem %t0[%t9] 8; %t2: str = load [%t1 + 0]; store $1, %t2; ret")[[false, false, true, false]] // an element's
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; %t3 = addr $2; ret")[[false, false, false, false]]
+#test("%t0 = addr $0; %t3 = addr $3; copy 16 [%t3], [%t0]; ret")[[true, false, false, false]] // a copy
+#test("%t0 = addr $0; %t3 = addr $3; copy 16 [%t3], [%t0]; retain P [%t3]; ret")[[false, false, false, false]] // with references of its own
+#test("%t0 = addr $0; %t3 = addr $3; copy 16 [%t3], [%t0]; retain P [%t0]; ret")[[true, false, false, false]] // those are another's
+#test("%t0 = addr $0; %t3 = addr $2; copy 16 [%t3], [%t0]; ret")[[false, false, false, false]] // into one that owns
+#test("%t0 = load $0; jmp L1; L1: %t9 = load $1; store $1, %t0; ret")[[false, false, false, false]] // (not followed into another block)
+fun borrowed_in(src: str) -> [bool] { return borrowed_slots(ir_of("$0 P size 16 owns; $1 str; $2 P size 16 owns; $3 P size 16; L0: " + src)) }
+
+// What `verify_scopes` says of `src`, whose first scope holds $0 and the
+// second, in it, $1; the third, beside it, $2.
+#test("scope open; %t0 = addr $0; scope close; ret %t0")["L0: $0 (x) used outside its scope: ret %t0"] // the end of a block
+#test("scope open; %t0 = addr $0; ret %t0")[""]
+#test("scope open; %t0 = addr $0; %t1 = %t0 + 8; scope close; %t2 = load [%t1 + 0]; ret")["L0: $0 (x) used outside its scope: %t2 = load [%t1 + 0]"] // a part of it
+#test("scope open; %t0 = addr $0; %t1 = %t0; scope close; %t2 = load [%t1 + 0]; ret")["L0: $0 (x) used outside its scope: %t2 = load [%t1 + 0]"]
+#test("scope open; scope open; store $0, %t0; store $1, %t0; scope close; store $0, %t0; scope close; ret")[""] // around the one open
+#test("scope open; scope open; scope close; store $1, %t0; scope close; ret")["L0: $1 (x) used outside its scope: store $1, %t0"]
+#test("scope open; scope open; scope close; scope close; scope open; store $0, %t0; scope close; ret")["L0: $0 (x) used outside its scope: store $0, %t0"]
+#test("scope open; jmp L1; L1: store $0, %t0; scope close; jmp L2; L2: store $0, %t0; ret")["L2: $0 (x) used outside its scope: store $0, %t0"] // over blocks
+fun scopes_say(src: str) -> str { return verify_scopes(ir_of("$0 int scope 1; $1 int scope 2; $2 int scope 3; $3 int; scopes -1 0 1 0; L0: " + src)) }
+
+// What is wrong when the function that a trait object's table holds puts its
+// result into $0, which owns, once `before` ran.
+#test("")[""]
+#test("call f() sret %t1; ")["L0: store into $0 (x), which still holds a value"]
+#test("calltable [%t2 + 8](%t3) sret %t1; ")["L0: store into $0 (x), which still holds a value"]
+#test("call myla_[%t2](%t3) sret %t1; ")["L0: store into $0 (x), which still holds a value"]
+#test("copy 16 [%t1], [%t2]; ")["L0: store into $0 (x), which still holds a value"]
+#test("init $0; ")["L0: store into $0 (x), which still holds a value"]
+#test("calltable [%t2 + 8](%t3); ")[""] // its result goes nowhere
+fun stored_twice(before: str) -> str { return verify(ir_of(f"$0 P size 16 owns; L0: %t1 = addr $0; {before}calltable [%t2 + 8](%t3) sret %t1; drop P $0; ret")) }

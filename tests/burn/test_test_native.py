@@ -905,7 +905,7 @@ class TestNative(unittest.TestCase):
         # `myla test lib/std/<m>.my` with the library the tools carry loads
         # the file's own library, as `--stdlib lib` does: one copy of each
         # module (std.data.yaml's `.json` and std.data.json were two, a type error)
-        for name in ("data/yaml", "option", "bench", "log", "net", "time"):
+        for name in ("data/yaml", "option", "bench", "log", "net", "time/time"):
             with self.subTest(module=name):
                 rel = os.path.join("lib", "std", *(name + ".my").split("/"))
                 plain = _tool(["test", rel], _REPO)

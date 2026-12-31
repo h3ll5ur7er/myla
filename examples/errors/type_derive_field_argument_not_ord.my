@@ -1,4 +1,4 @@
-//~ type error: cannot derive Eq for struct 'Q': field 'w' has type 'W<S>', which isn't Eq: 'S' isn't Ord (it needs 'impl Ord for S')
+//~ type error: cannot derive Eq for struct 'Q': field 'w' has type 'W<S>', which isn't Eq: 'S' isn't Ord (it needs 'impl Ord for S' or '#derive(Eq, Ord)')
 // A field's generic type is `Eq` only where its impl's bounds are met:
 // `W<S>` needs `S: Ord`. The derive checked only that `W` and `S` are `Eq`,
 // and the interpreter failed inside itself comparing two `Q`s (MYLA-507).

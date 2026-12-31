@@ -2400,6 +2400,12 @@ pub fun window_set_cursor(w: int64, id: int64) -> int64 {
     return -UNSUPPORTED
 }
 
+// The program's picture as the pointer over the window `w`: `width` by
+// `height` pixels RGBA, which point with (`x`, `y`). 0, or minus the cause.
+pub fun window_set_cursor_picture(w: int64, rgba: [uint8], width: int64, height: int64, x: int64, y: int64) -> int64 {
+    return -UNSUPPORTED
+}
+
 // `text` on the system's clipboard, the window `w` its owner: 0, minus
 // WOULD_BLOCK when another program holds it (to try again), or minus the
 // cause.

@@ -16,6 +16,7 @@
 from std.io import write, eprintln
 from std.fs import exists, is_dir, list_dir, make_dir_all, write_to_file, current_dir, remove_dir_all, read_to_string
 from std.process import args, command
+from std.path import is_absolute
 from std.test import run_code
 from .loader import LoadOptions
 from .target import Target, Names
@@ -26,7 +27,7 @@ from .stdroot import EMBEDDED_ROOT
 from .run_cmd import cmd_run
 from .test_files import Counts, report_files, report_end, count
 from .test_programs import test_program_of, test_program_report
-from .project import find_manifest, project_manifest, file_root, absolute_path, program_name, loader_packages, relative_path, parent_dir, name_error, Project, Package, Source
+from .project import slashed, find_manifest, project_manifest, file_root, absolute_path, program_name, loader_packages, relative_path, parent_dir, name_error, Project, Package, Source
 from .fetch import checked_out_project, fetch
 from .i18n_cmd import check_project
 
@@ -79,6 +80,15 @@ fun shown(h: Here, path: str) -> str {
     return relative_path(h.cwd, path)
 }
 
+// The project root `root` (absolute) as the file `file` is written: an editor
+// gives a whole path, and beside a root from the working directory a module
+// imported both ways was two.
+#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [], features: [] } }, "src/main.my", "/w/app/src")["src"]
+#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [], features: [] } }, "/w/app/src/main.my", "/w/app/src")["/w/app/src"]
+fun root_for(h: Here, file: str, root: str) -> str {
+    return if is_absolute(slashed(file)) { root } else { shown(h, root) }
+}
+
 // The load options of a build of the project: those of the command line (the
 // standard library, extra `--package` flags) with the project's packages
 // first and `src/` as the project root.
@@ -113,7 +123,7 @@ pub fun file_options(file: str, base: LoadOptions) -> Result<LoadOptions, str> {
     let h = Here { cwd: cwd, project: checked_out_project(manifest)? }
     var opts = options(h, base)
     let root = file_root(h.project, path)
-    opts.root = if root == "" { "" } else { shown(h, root) }
+    opts.root = if root == "" { "" } else { root_for(h, file, root) }
     return Ok(opts)
 }
 
