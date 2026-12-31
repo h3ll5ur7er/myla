@@ -4,9 +4,7 @@
 // frame, a wheel's notch, a card selected).
 
 import std.fs as fs
-import std.path as path
 import std.image.png as png
-import std.font as font
 import std.time as time
 import std.window as window
 import ui
@@ -15,20 +13,6 @@ from core.store import load_board
 from core.workflow import Verdict, can_move
 from app.model import App, Msg, app_at, app_of
 import views.sidebar as sidebar
-
-// The test font of this repository, looked for from the working directory
-// up (`ui.test` finds it only from the repository's root: MYLA-1321).
-pub fun test_font() -> Option<font.Font> {
-    var dir = "."
-    for _ in 0..6 {
-        let p = path.join(dir, ui.TEST_FONT)
-        if fs.is_file(p) {
-            return font.parse(fs.read_bytes(p).unwrap_or([]), 0).ok()
-        }
-        dir = path.join(dir, "..")
-    }
-    return None
-}
 
 // The board at `root` in a headless window of `w` by `h` points, loaded by
 // the app's own job: the summary of what it shows.
@@ -43,20 +27,16 @@ pub async fun summary(root: str, w: int, h: int) -> str {
 }
 
 // The driver over the board at `root`, loaded, the task in the file
-// `open` opened ("" for none), at `w` by `h` points and scale `k`, with the
-// test font where it is found. (A card is opened in the model, not by a
-// press: a list builds only the cards it shows.)
+// `open` opened ("" for none), at `w` by `h` points and scale `k`. (A card is
+// opened in the model, not by a press: a list builds only the cards it
+// shows.)
 pub fun driver(root: str, open: str, w: int, h: int, k: float) -> Result<TestApp<App, Msg, ()>, str> {
     let b = load_board(root)?
     var a = app_of(b)
     if open.len() > 0 {
         a.open_task(open)
     }
-    var t = ui.test(a, ())
-    if let Some(f) = test_font() {
-        t.face = Some(f)
-    }
-    return Ok(t.size(w, h).scale(k))
+    return Ok(ui.test(a, ()).size(w, h).scale(k))
 }
 
 // A picture of the window written to `out`, the task in the file `open`
@@ -87,7 +67,10 @@ pub async fun picture(root: str, open: str, what: str, dark: bool, test_font: bo
         await t.type_into(by.id("filter-text"), parts[0])
         if parts.len() > 1 {
             await t.press(by.id("filter-labels"))
-            await t.press(by.within(by.role(ui.Role.Menu), by.label(parts[1])))
+            // (a board has more labels than the menu shows at once)
+            let label = by.within(by.role(ui.Role.Menu), by.label(parts[1]))
+            await t.act(label, .ScrollIntoView)
+            await t.press(label)
         }
         if parts.len() > 2 {
             await t.press(by.id("filter-type"))
@@ -104,7 +87,7 @@ pub async fun picture(root: str, open: str, what: str, dark: bool, test_font: bo
     // the rules ask about, then dropped (the alert)
     if let Some(kind) = what.strip_prefix("drag:") {
         let want_ask = kind == "ask"
-        let (source, to, notches) = if want_ask { ("review", "done", 20.0) } else { ("todo", "review", 7.0) }
+        let (source, to, notches) = if want_ask { ("review", "done", 20.0) } else { ("todo", "review", 10.0) }
         let m = t.model()
         let Some(i) = m.board.columns.position((c) => c.status == source) else {
             return Err(f"no {source} column")

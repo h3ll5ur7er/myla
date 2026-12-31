@@ -9,7 +9,6 @@ import ui
 from std.window import Event
 from ui import TestApp
 from app.model import App, Msg
-from app.headless import test_font
 import views.editor as editor
 from core.edit import NewTask
 from views.edit_previews import app_editing, app_dirty, app_conflict, app_asking, app_new_task
@@ -26,10 +25,7 @@ fun pinned(name: str) -> str {
 async fun window(a: App, dark: bool) -> TestApp<App, Msg, ()> {
     var x = a
     x.sidebar.dark = dark
-    var t = ui.test(x, ())
-    t.face = test_font()
-    t = t.size(1280, 800).scale(2.0)
-    return t
+    return ui.test(x, ()).size(1280, 800).scale(2.0)
 }
 
 #test
