@@ -45,6 +45,19 @@ const hoverText = async (doc: vscode.TextDocument, at: vscode.Position) =>
     .flatMap((h) => h.contents.map((c) => (typeof c === "string" ? c : c.value)))
     .join("\n");
 
+/** The extension host's own processes that run the program `name`. */
+function childrenNamed(name: string): number[] {
+  return fs.readdirSync("/proc").filter((pid) => /^\d+$/.test(pid)).map(Number).filter((pid) => {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const [state, parent] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      return state !== "Z" && Number(parent) === process.pid && path.basename(fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0")[0]) === name;
+    } catch {
+      return false; // ended meanwhile
+    }
+  });
+}
+
 // --- the preview ------------------------------------------------------------------
 
 /** The `myla preview` processes on a file of the workspace, and the programs they run. */
@@ -63,12 +76,12 @@ const preview = () => PreviewPage.find(env.E2E_PROFILE, window);
 
 const showing = () => PreviewPage.showing(env.E2E_PROFILE, window);
 
-/** The picture once it is other than `old` and has stopped changing. */
-async function changed(p: PreviewPage, old: Picture, what: string): Promise<Picture> {
+/** The picture once its rows `y0` to `y1` are other than `old`'s and it has stopped changing. */
+async function changed(p: PreviewPage, old: Picture, what: string, y0 = 0, y1 = old.height): Promise<Picture> {
   let last = old;
   return until(what, async () => {
     const now = await p.picture();
-    const settled = !now.same(old) && now.same(last);
+    const settled = !now.part(y0, y1).same(old.part(y0, y1)) && now.same(last);
     last = now;
     await sleep(100);
     return settled ? now : undefined;
@@ -170,6 +183,21 @@ test("the server started again answers again", async () => {
   await until("no error", () => !errors(editor.document.uri).length);
 });
 
+test("a server that hangs is ended and started again", async () => {
+  const { document } = await show(inWork("shapes.my"));
+  await until("the server", async () => (await hoverText(document, place(document, "print(describe(", "describe"))) !== "");
+  const [hung, ...more] = childrenNamed("myla-lsp");
+  assert.deepEqual(more, []);
+  process.kill(hung, "SIGSTOP");
+  try {
+    await vscode.commands.executeCommand("myla.restartLanguageServer");
+    assert.match(await hoverText(document, place(document, "print(describe(", "describe")), /fun describe/);
+    await until("the end of the one that hung", () => !childrenNamed("myla-lsp").includes(hung));
+  } finally {
+    if (childrenNamed("myla-lsp").includes(hung)) process.kill(hung, "SIGKILL");
+  }
+});
+
 test("a #preview has a lens, which opens the panel beside it with a picture", async () => {
   await vscode.commands.executeCommand("workbench.action.closeAllEditors");
   const editor = await show(inWork("ui_counter.my"));
@@ -194,10 +222,9 @@ test("a click in the preview is answered", async () => {
   const p = await showing();
   const zero = await p.picture();
   await p.click(145, 95); // "+"
-  const one = await changed(p, zero, "the click's frame");
-  assert.ok(!one.part(0, 60).same(zero.part(0, 60)), "the number changed");
+  const one = await changed(p, zero, "another number", 0, 60);
   await p.click(95, 95); // "-"
-  const back = await changed(p, one, "the second click's frame");
+  const back = await changed(p, one, "the number before", 0, 60);
   assert.ok(back.part(0, 60).same(zero.part(0, 60)), "and is 0 again");
 });
 
@@ -210,12 +237,12 @@ test("a save shows the new program without a blank picture in between", async ()
   await editor.document.save();
   await until("the build", async () => (await p.recorded()).states.includes("building"), 60_000);
   await showing();
-  await changed(p, old, "the new number");
+  await changed(p, old, "the new number", 0, 60);
   const seen = await p.recorded();
   assert.deepEqual(seen.states.filter((s) => s === "error" || s === "stopped"), []);
   assert.equal(seen.blank, 0, `${seen.blank} of ${seen.samples} animation frames had no picture`);
   assert.ok(seen.samples > 10, `${seen.samples} samples`);
-  assert.equal(previewProcesses().length, 1, "the old process ended");
+  await until("the old process's end", () => previewProcesses().length === 1);
 });
 
 test("an error is shown over the last picture, and its link goes to the line", async () => {
@@ -249,11 +276,9 @@ test("Ctrl+P in the preview opens Quick Open, once", async () => {
 
 test("a panel hidden and shown again has its picture, the program going on", async () => {
   const p = await showing();
+  const first = await p.picture();
   await p.click(145, 95);
-  await sleep(300);
-  await p.click(10, 170);
-  await sleep(300);
-  const before = await p.picture();
+  const before = await changed(p, first, "another number", 0, 60);
   const processes = previewProcesses();
   await show(inWork("shapes.my"), vscode.ViewColumn.Two);
   await until("the page gone", async () => !(await preview()));
@@ -286,8 +311,7 @@ test("the language picker shows the program's words in another language", async 
   const own = await p.picture();
   assert.deepEqual((await p.eval<string>(`[...document.getElementById("locale").options].map((o) => o.value).join()`)).split(",").slice(0, 3), ["", "qps", "de-CH"]);
   await p.pick("locale", "de-CH");
-  const german = await changed(p, own, "the German word");
-  assert.ok(!german.part(10, 30).same(own.part(10, 30)));
+  const german = await changed(p, own, "the German word", 10, 30);
   await p.pick("locale", "");
   assert.ok((await changed(p, german, "the own word")).same(own));
 });
@@ -296,7 +320,7 @@ test("Ctrl+C and Ctrl+V in the preview are VS Code's clipboard", async () => {
   const p = await showing();
   /** The line that shows the name the program has. */
   const name = async () => (await p.picture()).part(85, 115);
-  const settled = async (old: Picture, what: string) => (await changed(p, old, what)).part(85, 115);
+  const settled = async (old: Picture, what: string) => (await changed(p, old, what, 85, 115)).part(85, 115);
   const empty = await p.picture();
   await p.click(60, 55);
   for (const c of "abc") await window.press(c, `Key${c.toUpperCase()}`, c.toUpperCase().charCodeAt(0));
@@ -317,7 +341,7 @@ test("Ctrl+C and Ctrl+V in the preview are VS Code's clipboard", async () => {
   await window.press("a", "KeyA", 65, true);
   await window.press("x", "KeyX", 88, true);
   await until("the cut", async () => (await vscode.env.clipboard.readText()) === "xy");
-  await changed(p, before, "the cut's frame");
+  await changed(p, before, "the cut's frame", 85, 115);
   for (const c of "xy") await window.press(c, `Key${c.toUpperCase()}`, c.toUpperCase().charCodeAt(0));
   await until("the text by hand", async () => (await name()).same(xy));
   assert.ok(!abc.same(xy));

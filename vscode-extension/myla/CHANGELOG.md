@@ -7,6 +7,7 @@
 - The `myla` CLI is found as `build/myla.exe` (and `myla.exe` on PATH) on Windows, and a `myla.cliPath` with backslashes is a path.
 - The language server: a quick fix writes the methods an `impl` lacks, `async` where the trait's are; signature help shows the method of the receiver's type. `any` is coloured as a keyword only before a trait's name (MYLA-2499).
 - The language server: hover, definition, completion and rename know the type of a lambda's parameter, of the variables of a loop over pairs, and of an `if`'s or a `match`'s value (MYLA-1291), and read a type where it is declared (MYLA-2580); signatures show their parameters' defaults (MYLA-1090); attributes complete after `#` (MYLA-1296); the files of a project's `tests/` resolve what they import from `src/` (MYLA-2638).
+- *Restart Language Server* starts a new server also when the old one hangs: it ended with an error and left none (MYLA-1298).
 - `vscode-languageclient` 12 with `minimatch` 11, which mends four advisories of `minimatch` 10 (MYLA-2151).
 - `<`, `>` and the arrow of `=>` are no brackets any more: VS Code showed them red, as brackets without a partner (MYLA-1298).
 
