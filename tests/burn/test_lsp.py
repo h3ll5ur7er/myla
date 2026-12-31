@@ -319,6 +319,62 @@ class TestMylaLspLimits(LspRequestHelpers, unittest.TestCase):
                                                                           "type": 2}]})
         self.timed("textDocument/references", uri, 2, 12, 3.0, context={"includeDeclaration": True})
 
+    def cpu(self) -> float:
+        """The processor time the server has used, in seconds."""
+        with open(f"/proc/{self.client.proc.pid}/stat", encoding="ascii") as fh:
+            fields = fh.read().rsplit(")", 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+    def settled(self) -> float:
+        """Wait until the server does nothing; the processor time it used."""
+        last, end = -1.0, time.monotonic() + 120
+        while self.cpu() != last:
+            self.assertLess(time.monotonic(), end, "the server never came to rest")
+            last = self.cpu()
+            time.sleep(0.5)
+        return last
+
+    def chain(self, count):
+        """`count` files, each importing the one before and with 40 functions;
+        a document that uses the first, and the position of that use."""
+        for i in range(count):
+            prev = f"from .w{i - 1} import f{i - 1}\n" if i else ""
+            call = f"f{i - 1}() + 1" if i else "0"
+            self.write(f"w{i}.my", prev + f"pub fun f{i}() -> int {{\n    let k = {i}\n    return {call} + k\n}}\n" + "".join(
+                f"fun g{j}(a: int, b: int) -> int {{\n    let c = a * {j} + b\n    return c + a - b\n}}\n" for j in range(40)))
+        return "from .w0 import f0\nfun main() {\n    let v = f0()\n    print(v)\n}\n", 2, 12
+
+    @linux_only("reads the server's processor time in /proc")
+    def test_the_index_is_built_while_nothing_waits(self):
+        # MYLA-1290: the first references request finds the index ready: it
+        # takes a small part of the processor time that building it took
+        text, line, character = self.chain(300)
+        uri = self.open(text)
+        self.client.diagnostics(1)
+        before = self.settled()
+        result = self.timed("textDocument/references", uri, line, character, 5.0, context={"includeDeclaration": True})
+        self.assertEqual(len(result), 5)
+        first = self.cpu() - before
+        self.assertLess(first, before / 5, f"building took {before:.2f} s, the first request {first:.2f} s")
+        # an edit that changes what an import means is indexed the same way,
+        # and a rest is a rest: nothing runs without a message
+        self.assertEqual(self.settled(), self.settled())
+
+    @linux_only("reads the server's processor time in /proc")
+    def test_a_change_is_checked_before_the_index_goes_on(self):
+        # the index gives way: the diagnostics of an edit and a hover come
+        # while most of the index is still to be built
+        text, line, character = self.chain(300)
+        uri = self.open(text)
+        self.client.diagnostics(1)
+        self.client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+                                                     "contentChanges": [{"text": text.replace("f0()", "f0(1)")}]})
+        hover = self.at("textDocument/hover", uri, 3, 10)
+        self.assertIn("v", hover["contents"]["value"])
+        self.assertEqual(len(self.client.diagnostics(1)[uri]), 1)
+        answered = self.cpu()
+        self.assertLess(answered, self.settled() / 2)
+
     def read_text(self, name):
         with open(os.path.join(self.root, name), encoding="utf-8") as fh:
             return fh.read()

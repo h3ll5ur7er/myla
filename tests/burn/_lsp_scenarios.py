@@ -1000,6 +1000,75 @@ class WorkspaceScanScenarios(LspRequestHelpers):
         self.assertEqual(found, [("in_sub", {"uri": _uri(os.path.join(self.root, "sub", "deeper", "ok.my")),
                                              "range": rng(0, 8, 14)})])
 
+    def found(self, query):
+        """The workspace's declarations that match `query`, as
+        (name, path relative to the root)."""
+        rid = self.client.send("workspace/symbol", {"query": query}, request=True)
+        root = _uri(self.root) + "/"
+        return sorted((s["name"], s["location"]["uri"].removeprefix(root)) for s in self.client.response(rid)["result"])
+
+    def put(self, name, text):
+        os.makedirs(os.path.dirname(os.path.join(self.root, name)), exist_ok=True)
+        return self.write(name, text)
+
+    def test_the_scan_skips_dot_folders_and_the_ones_git_ignores(self):
+        # MYLA-1290: another checkout under .claude/worktrees was indexed too
+        self.put("lib.my", "pub fun in_lib() -> int {\n    return 1\n}\n")
+        self.put(".claude/worktrees/w/lib.my", "pub fun in_worktree() {}\n")
+        self.put(".gitignore", "# built\ngen/\n*.egg-info\n/top\ndocs/site/\ncache\n!sub/cache/\n*.my\n")
+        self.put("gen/a.my", "pub fun in_gen() {}\n")
+        self.put("sub/gen/a.my", "pub fun in_sub_gen() {}\n")
+        self.put("x.egg-info/a.my", "pub fun in_egg() {}\n")
+        self.put("top/a.my", "pub fun in_top() {}\n")
+        self.put("sub/top/a.my", "pub fun in_sub_top() {}\n")            # `/top` is the root's
+        self.put("docs/site/a.my", "pub fun in_site() {}\n")
+        self.put("sub/docs/site/a.my", "pub fun in_sub_site() {}\n")     # a `/` inside: from the root too
+        self.put("cache/a.my", "pub fun in_cache() {}\n")
+        self.put("sub/cache/a.my", "pub fun in_sub_cache() {}\n")        # let back in
+        self.put("sub/deep/.gitignore", "mine\n")
+        self.put("sub/deep/mine/a.my", "pub fun in_mine() {}\n")
+        self.put("mine/a.my", "pub fun in_root_mine() {}\n")             # that .gitignore's folder only
+        self.open("fun main() {\n}\n")
+        # (a file that is ignored itself, `*.my`, still counts: a rename
+        # that left it out would break it)
+        self.assertEqual(self.found("in_"), [
+            ("in_lib", "lib.my"), ("in_root_mine", "mine/a.my"), ("in_sub_cache", "sub/cache/a.my"),
+            ("in_sub_site", "sub/docs/site/a.my"), ("in_sub_top", "sub/top/a.my")])
+
+    def test_an_open_document_in_a_folder_left_out_counts(self):
+        lib = self.open("pub fun helper() -> int {\n    return 1\n}\n", "lib.my")
+        os.makedirs(os.path.join(self.root, ".hidden"))
+        user = self.open("from ..lib import helper\nfun main() {\n    print(helper())\n}\n", ".hidden/user.my")
+        refs = self.at("textDocument/references", lib, 0, 9, context={"includeDeclaration": False})
+        self.assertEqual({r["uri"] for r in refs}, {user})
+        self.assertEqual(len(refs), 2)
+
+    def test_links_that_lead_round_in_circles(self):
+        # `is_dir` follows a link: two links to the parent made the scan walk
+        # 2^32 paths, and a request never got an answer (MYLA-1290)
+        self.put("sub/a.my", "pub fun in_sub() {}\n")
+        other = tempfile.mkdtemp(prefix="myla_lsp_linked_")
+        self.addCleanup(shutil.rmtree, other, True)
+        with open(os.path.join(other, "b.my"), "w", encoding="utf-8") as fh:
+            fh.write("pub fun in_linked() {}\n")
+        try:
+            os.symlink(self.root, os.path.join(self.root, "sub", "up"), target_is_directory=True)
+            os.symlink(self.root, os.path.join(self.root, "sub", "again"), target_is_directory=True)
+            os.symlink(os.path.join(self.root, "sub"), os.path.join(self.root, "alias"), target_is_directory=True)
+            os.symlink(other, os.path.join(self.root, "linked"), target_is_directory=True)
+        except (OSError, NotImplementedError) as e:  # Windows without the privilege
+            self.skipTest(f"no symbolic link here: {e}")
+        self.open("fun main() {\n}\n")
+        # each folder once, by its own path where it is in the workspace
+        self.assertEqual(self.found("in_"), [("in_linked", "linked/b.my"), ("in_sub", "sub/a.my")])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "no named pipes here")
+    def test_a_pipe_named_as_a_source_is_not_read(self):
+        os.mkfifo(os.path.join(self.root, "pipe.my"))        # reading it would wait for a writer
+        self.put("a.my", "pub fun in_a() {}\n")
+        self.open("fun main() {\n}\n")
+        self.assertEqual(self.found("in_"), [("in_a", "a.my")])
+
     def test_files_are_listed_in_sorted_order(self):
         # the first declaration of a name in sorted path order wins, where a
         # document that doesn't parse is looked up by name (MYLA-1260)

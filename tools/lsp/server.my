@@ -14,7 +14,9 @@
 // still waiting answers it RequestCancelled at once (MYLA-188). Between a
 // check's loading and its type checking, and between the checks of several
 // documents, it answers the requests that are waiting, up to the first
-// notification (which could change a document).
+// notification (which could change a document). When nothing waits and no
+// document is to be checked, it brings the index of the workspace up to date,
+// a file at a time (MYLA-1290), so that references and rename find it ready.
 
 from std.io import stdin
 from std.data.json import Json, field, to_string
@@ -73,9 +75,21 @@ pub struct Server {
     pending: [Json],               // messages read but not handled yet, in order
     ended: bool,                   // the input ended (after the pending messages)
     index: Index,                  // what each file of the workspace refers to (MYLA-1260)
-    round_texts: [str: str],       // while the index is brought up to date: the files' texts
-    round_prints: [str: uint64],   // … and the fingerprints of those that are read
+    round: Round,                  // … and the bringing of it up to date
+    fresh: int,                    // the stamp for which the index was brought up to date last (-1: none)
+    fresh_dirs: [str],             // … with these packages' directories
     active: str,                   // the document a request or change was last about
+}
+
+// The index being brought up to date for the document `active`, at the stamp
+// `stamp`: the files, those from `at` on still to be looked at; the open
+// documents' texts; the packages' directories; the texts of the files looked
+// at, and the fingerprints of those files and the modules they read.
+struct Round { active: str, stamp: int, files: [str], at: int32, overrides: [str: str], dirs: [str],
+               texts: [str: str], prints: [str: uint64] }
+
+fun no_round() -> Round {
+    return Round { active: "", stamp: -1, files: [], at: 0, overrides: [:], dirs: [], texts: [:], prints: [:] }
 }
 
 // A document's resolution, while its text and the stamp are the same.
@@ -91,7 +105,7 @@ pub fun new_server(stdlib: str) -> Server {
     if lib != EMBEDDED_ROOT { lib = resolved_path(lib) }
     return Server { ch: Channel { input: stdin() }, stdlib: lib, docs: [:], paths: [:], dirty: [], urgent: false,
                     elsewhere: [:], shut_down: false, ws: new_workspace(), good: [:], resolved: [:], known: [:], stamp: 0,
-                    pending: [], ended: false, index: new_index(), round_texts: [:], round_prints: [:], active: "" }
+                    pending: [], ended: false, index: new_index(), round: no_round(), fresh: -1, fresh_dirs: [], active: "" }
 }
 
 impl Server {
@@ -114,8 +128,8 @@ impl Server {
                     }
                 } else if self.ended {
                     return 0
-                } else {
-                    // nothing waiting: wait for the next message
+                } else if !self.index_idle() {
+                    // nothing waiting, nothing to do: wait for the next message
                     match self.ch.next() {
                         Incoming.Message(msg) => { self.pending.push(msg) },
                         Incoming.Malformed => { send(error_response(Json.Null, PARSE_ERROR, "the message isn't JSON")) },
@@ -202,6 +216,7 @@ impl Server {
         }
         if method == "initialize" {
             self.ws.roots = workspace_roots(params)
+            self.fresh = -1
             self.reply(id, initialize_result())
         } else if method == "shutdown" {
             self.shut_down = true
@@ -1059,8 +1074,44 @@ impl Server {
     // imports now outline differently, answering the requests that wait
     // between files.
     fun refresh_index(var self, path: str) {
+        self.begin_round(self.context(path).package_dirs)
+        while self.round.at < self.round.files.len() {
+            if self.index_file() { self.answer_between() }
+        }
+        self.end_round()
+    }
+
+    // While nothing waits (MYLA-1290): one file further in bringing the index
+    // up to date, for the document the user is in; false when it is, so far
+    // as the messages tell (a request that reads the index looks at every
+    // file again, but finds most of them unchanged).
+    fun index_idle(var self) -> bool {
+        let going = self.round.stamp >= 0
+        if !going || self.round.stamp != self.stamp || self.round.active != self.active {
+            if !going && self.fresh == self.stamp && self.round.active == self.active { return false }
+            var dirs: [str] = []
+            if self.active != "" { dirs = self.context(self.doc_path(self.active)).package_dirs }
+            if !going && self.fresh == self.stamp && dirs == self.fresh_dirs {
+                self.round.active = self.active
+                return false
+            }
+            self.begin_round(dirs)
+            return true
+        }
+        if self.round.at < self.round.files.len() {
+            let resolved = self.index_file()
+        } else {
+            self.end_round()
+        }
+        return true
+    }
+
+    // Start bringing the index up to date: list the files, with those in the
+    // packages' directories `dirs` and the open documents, and drop the ones
+    // that went.
+    fun begin_round(var self, dirs: [str]) {
         let overrides = self.overrides()
-        var files = self.ws.files(self.context(path).package_dirs)
+        var files = self.ws.files(dirs)
         var listed: [str: bool] = [:]
         for f in files { listed[f] = true }
         for p in overrides.keys() {
@@ -1069,62 +1120,64 @@ impl Server {
                 listed[p] = true
             }
         }
-        // this round's texts and fingerprints
-        self.round_texts = [:]
-        self.round_prints = [:]
-        var stale: [str] = []
-        for f in files {
-            var text = ""
-            match overrides.get(f) {
-                Some(t) => { text = t },
-                None => {
-                    match read_to_string(f) {
-                        Ok(t) => { text = t },
-                        Err(e) => { continue },          // it went
-                    }
-                },
-            }
-            self.round_texts[f] = text
-            match self.index.files.get(f) {
-                Some(e) => {
-                    if e.text != text {
-                        stale.push(f)
-                    } else {
-                        var i = 0
-                        while i < e.deps.len() {
-                            if self.print_of(e.deps[i], overrides) != e.prints[i] {
-                                stale.push(f)
-                                // an open document's resolution too
-                                self.forget_resolution(f)
-                                break
-                            }
-                            i += 1
-                        }
-                    }
-                },
-                None => { stale.push(f) },
-            }
-        }
-        // the files that went
-        var gone: [str] = []
         for f in self.index.files.keys() {
-            if !self.round_texts.contains(f) { gone.push(f) }
+            if !listed.contains(f) { self.index.files.remove(f) }
         }
-        for f in gone { self.index.files.remove(f) }
-        for f in stale {
-            let text = self.round_texts[f]
-            let r = self.resolution_of(f, text)
-            if r.ok {
-                var ps: [uint64] = []
-                for dep in r.deps { ps.push(self.print_of(dep, overrides)) }
-                self.index.files[f] = self.index.entry(text, r, ps)
-            } else {
-                self.index.files[f] = unparsed_entry(text)
-            }
-            self.answer_between()
+        self.round = Round { active: self.active, stamp: self.stamp, files: files, at: 0, overrides: overrides, dirs: dirs, texts: [:], prints: [:] }
+    }
+
+    fun end_round(var self) {
+        let active = self.round.active
+        self.fresh = self.round.stamp
+        self.fresh_dirs = self.round.dirs
+        self.round = no_round()
+        self.round.active = active
+    }
+
+    // Look at the round's next file: resolve it again when its text changed
+    // or a module it read outlines differently; whether it was.
+    fun index_file(var self) -> bool {
+        let f = self.round.files[self.round.at]
+        self.round.at += 1
+        var text = ""
+        match self.round.overrides.get(f) {
+            Some(t) => { text = t },
+            None => {
+                match read_to_string(f) {
+                    Ok(t) => { text = t },
+                    Err(_) => {                              // it went
+                        if self.index.files.contains(f) { self.index.files.remove(f) }
+                        return false
+                    },
+                }
+            },
         }
-        self.round_texts = [:]
-        self.round_prints = [:]
+        self.round.texts[f] = text
+        match self.index.files.get(f) {
+            Some(e) => {
+                if e.text == text {
+                    var same = true
+                    var i = 0
+                    while same && i < e.deps.len() {
+                        same = self.print_of(e.deps[i]) == e.prints[i]
+                        i += 1
+                    }
+                    if same { return false }
+                    // an open document's resolution too
+                    self.forget_resolution(f)
+                }
+            },
+            None => {},
+        }
+        let r = self.resolution_of(f, text)
+        if r.ok {
+            var ps: [uint64] = []
+            for dep in r.deps { ps.push(self.print_of(dep)) }
+            self.index.files[f] = self.index.entry(text, r, ps)
+        } else {
+            self.index.files[f] = unparsed_entry(text)
+        }
+        return true
     }
 
     // Drop the kept resolution of the open document at `path`.
@@ -1151,22 +1204,22 @@ impl Server {
 
     // The fingerprint of the file `path` this round (see index.my); 0 when it
     // can't be read.
-    fun print_of(var self, path: str, overrides: [str: str]) -> uint64 {
-        match self.round_prints.get(path) {
+    fun print_of(var self, path: str) -> uint64 {
+        match self.round.prints.get(path) {
             Some(p) => { return p },
             None => {},
         }
         var text = ""
-        match self.round_texts.get(path) {
+        match self.round.texts.get(path) {
             Some(t) => { text = t },
             None => {
-                match source_text(path, overrides) {
+                match source_text(path, self.round.overrides) {
                     Some(t) => { text = t },
                     None => {
                         match read_to_string(path) {
                             Ok(t) => { text = t },
                             Err(e) => {
-                                self.round_prints[path] = 0
+                                self.round.prints[path] = 0
                                 return 0
                             },
                         }
@@ -1191,7 +1244,7 @@ impl Server {
             self.known[path] = o
         }
         let p = fingerprint(text, symbols)
-        self.round_prints[path] = p
+        self.round.prints[path] = p
         return p
     }
 
