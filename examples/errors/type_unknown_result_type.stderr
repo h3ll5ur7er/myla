@@ -1,0 +1,5 @@
+type error: unknown type 'Nope'
+  --> examples/errors/type_unknown_result_type.my:5:12
+  |
+5 | fun f() -> Nope {
+  |            ^^^^

@@ -1,0 +1,14 @@
+//~ type error: duplicate parameter 'n'
+//~ span: n: str
+//~ note: 'n' is first declared here
+//~ note span: n: int
+// Two parameters of one name: the second would hide the first, and a call's
+// named arguments couldn't tell them apart. A lambda's were refused before.
+fun twice(n: int, n: str) -> int {
+    return n
+}
+
+#main
+fun main() {
+    print(twice(1, "x"))
+}

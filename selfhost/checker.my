@@ -4330,9 +4330,6 @@ impl Checker {
     #test(checker_on("[int]"))[Ok(0)]
     fun collect_globals(var self) -> Result<int32, CheckErr> {
         var seen: [str: int32] = [:]       // name -> its first declaration's index
-        // the prelude's declarations come first (check_program,
-        // build_checker_decls); no note points at them
-        let n_prelude = prelude(0).program.decls.len()
         var di = -1
         for decl in self.decls {
             di = di + 1
@@ -4371,7 +4368,9 @@ impl Checker {
                     let fi = seen[name]
                     let first = self.decls[fi]
                     var notes: [Note] = []
-                    if fi >= n_prelude { notes = [note_at(format("'{}' is first declared here", name), first.line, first.col, first.sp)] }
+                    // the prelude's declarations come first (check_program,
+                    // build_checker_decls); no note points at them
+                    if fi >= prelude(0).program.decls.len() { notes = [note_at(format("'{}' is first declared here", name), first.line, first.col, first.sp)] }
                     fail = Some(with_notes(terr_at(ln, cl, sp, format("duplicate top-level declaration '{}'", name)), notes))
                 } else {
                     seen[name] = di
@@ -6453,7 +6452,7 @@ impl Checker {
             match const_int(r) {
                 Some(amt) => {
                     let w = int_width(lt)
-                    if !(amt >= 0 && amt < (w as int64)) { return Err(terr_at(r.line, r.col, r.sp, format("shift amount {} is out of range for '{}' (valid range is 0..{})", amt, type_name(lt), w - 1))) }
+                    if !(amt >= 0 && amt < (w as int64)) { return Err(bad_shift(r, amt, lt)) }
                 },
                 None => {},
             }
@@ -10461,13 +10460,16 @@ impl Checker {
             let mutable = i == 0 && recv == "var self"
             // the synthesized receiver has no place of its own for a note
             if i == 0 && recv != "" { self.define(fd.params[i].name, sig.params[i], mutable) }
-            else { self.define_at(fd.params[i].name, sig.params[i], mutable, fd.params[i].line, fd.params[i].col, fd.params[i].sp) }
+            else if !self.define_at(fd.params[i].name, sig.params[i], mutable, fd.params[i].line, fd.params[i].col, fd.params[i].sp) {
+                return Err(with_notes(terr_at(fd.params[i].line, fd.params[i].col, fd.params[i].sp, format("duplicate parameter '{}'", fd.params[i].name)), self.first_declared(fd.params[i].name)))
+            }
             i = i + 1
         }
         match fd.body {
             Some(b) => {
                 self.check_block(b)?
-                if self.has_cur_ret && !block_returns(b) {
+                // (a result type that failed had its error)
+                if self.has_cur_ret && !opt_has_error(sig.ret) && !block_returns(b) {
                     self.type_params = []
                     self.bounds_cur = []
                     self.key_ctx = false
@@ -12730,6 +12732,8 @@ impl Checker {
         // an overflow is an error, as a division by zero is (D175): a const
         // has no run to trap in
         if is_int(t) && int_op_overflows(op, li, ri, int_width(t), is_signed_int(t)) { return Err(const_overflow(e)) }
+    // nor has it one to report a shift by the width or more in
+    if (op == "<<" || op == ">>") && !(ri >= 0 && ri < (int_width(t) as int64)) { return Err(bad_shift(r, ri, t)) }
         if op == "+" { return Ok(CV.CVInt(wrap_int(li.wrapping_add(ri), t))) }
         if op == "-" { return Ok(CV.CVInt(wrap_int(li.wrapping_sub(ri), t))) }
         if op == "*" { return Ok(CV.CVInt(wrap_int(li.wrapping_mul(ri), t))) }
@@ -12738,7 +12742,7 @@ impl Checker {
             if is_u64(t) {
                 let q = ((li as uint64) / (ri as uint64)) as int64
                 if op == "/" { return Ok(CV.CVInt(q)) }
-                return Ok(CV.CVInt(li - q * ri))
+                return Ok(CV.CVInt(li.wrapping_sub(q.wrapping_mul(ri))))
             }
             // truncates toward zero, like _const_idiv; by -1 the negation
             // (wrapping only for a `%` of the minimum, whose remainder is 0)
@@ -12771,6 +12775,12 @@ impl Checker {
 // The error of a const whose value overflows its type (D175).
 fun const_overflow(e: Expr) -> CheckErr {
     return terr_at(e.line, e.col, e.sp, "const integer overflow")
+}
+
+// The error of a shift of a `t` by `amount`, its right operand `r`.
+#test(expr_of("32"), 32, Type.TInt(32, true))[terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 3 }, "shift amount 32 is out of range for 'int32' (valid range is 0..31)")]
+fun bad_shift(r: Expr, amount: int64, t: Type) -> CheckErr {
+    return terr_at(r.line, r.col, r.sp, format("shift amount {} is out of range for '{}' (valid range is 0..{})", amount, type_name(t), int_width(t) - 1))
 }
 
 // Whether `t` is a signed integer type.

@@ -1,0 +1,5 @@
+type error: shift amount 40 is out of range for 'int32' (valid range is 0..31)
+  --> examples/errors/type_const_shift_out_of_range.my:6:26
+  |
+6 | const PAST: int32 = 1 << BITS
+  |                          ^^^^
