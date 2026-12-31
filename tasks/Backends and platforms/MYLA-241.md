@@ -13,3 +13,7 @@ The other direction of [[MYLA-166]]: building Myla code into a library that C, P
 - [ ] Ownership across the boundary: who frees what a Myla function returns (reference-counted cells handed out and released through exported functions), callbacks from the host into Myla ([[MYLA-166]]'s callbacks in reverse)
 - [ ] Per target: ELF shared objects and position-independent code (the assembly backend emits absolute addresses today), Windows DLL exports, macOS dylibs, wasm exports and imports ([[MYLA-158]]); each from Myla's own backends (D117)
 - [ ] The commands: `myla build --lib` (a library and a C header generated from the exports), and how a project declares it in `myla.toml`
+
+## The design, proposed (2026-12-31)
+
+Section 8 of [[Project/Proposals/C-FFI]] (D1021): `#export`, `myla build --lib`, a runtime that starts at the first call and aborts at a runtime error. The build step is [[MYLA-2619]] for x86-64 Linux; the other targets are filed when it is done.

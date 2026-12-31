@@ -17,7 +17,10 @@
 //   it (`xdg-decoration`), fractional scales, the pointer's shapes, the
 //   primary selection, input methods (`text-input-v3`).
 //
-// Not here (their own tasks): touch, drag and drop between programs, more
+// - A touch screen's first finger is the pointer with its left button held,
+//   and no pointer at all once it is lifted; further fingers are nothing.
+//
+// Not here (their own tasks): drag and drop between programs, more
 // than one seat, `WAYLAND_SOCKET`.
 
 from ..io import eprint
@@ -26,7 +29,7 @@ from ..ioerror import IoError, from_cause
 from ..image import Rect, rect
 import ..image as image
 import ..platform as os
-import ..pixels as pixels
+import ..pixels as pixels // `convert`, `check`
 import ..str as str_m // rfind, starts_with
 import ..option as option_m // unwrap_or
 import ..int as int_m // max, min
@@ -49,13 +52,15 @@ pub enum WlEvent {
     State(bool, bool, bool, bool)
     Close
     Focus(bool)
-    // the symbol that names the key, the one it gives now, the modifiers as
-    // X11 has them, whether it was pressed
-    Key(int64, int64, int, bool)
+    // the symbol that names the key, the one it gives now, its code and the
+    // modifiers as X11 has them, whether it was pressed
+    Key(int64, int64, int, int, bool)
     Move(float, float)
     Leave
     // a button by X11's number
     Button(int, bool)
+    // the finger that was the left button is taken away: no click
+    Cancelled
     // steps to the right and down
     Scroll(float, float)
     // the picture shown last is on the screen: the next one's turn
@@ -80,6 +85,7 @@ enum Kind {
     Seat
     Pointer
     Keyboard
+    Touch
     Output
     Fraction
     Decoration
@@ -360,6 +366,10 @@ pub struct Conn {
 
     priv pointer: int64,
     priv keyboard: int64,
+    priv touch: int64,
+    // the fingers on the window, and the one that is the pointer (-1: none)
+    priv fingers: [int],
+    priv first: int,
     priv shapes: int64,
     priv shape_device: int64,
     priv keymap: Option<Keymap>,
@@ -468,7 +478,7 @@ pub fun open(title: str, w: int, h: int, framed: bool) -> Result<Conn, XError> {
                    failed: "", globals: [:], synced: 0, events: [], compositor: 0, shm: 0, base: 0, seat: 0, seat_name: 0, surface: 0, xdg: 0,
                    toplevel: 0, viewport: 0, decoration: 0, width: w, height: h, floating: (w, h), said: (0, 0, []), to_ack: -1, configured: false,
                    told_size: (0, 0, 0.0), maximized: false, framed: false, can_minimize: true, can_maximize: true, fraction: 0, whole: 0,
-                   outputs: [:], on: [], buffers: [], front: -1, frame_out: false, pointer: 0, keyboard: 0, shapes: 0, shape_device: 0, keymap: None, mods: 0,
+                   outputs: [:], on: [], buffers: [], front: -1, frame_out: false, pointer: 0, keyboard: 0, touch: 0, fingers: [], first: -1, shapes: 0, shape_device: 0, keymap: None, mods: 0,
                    rate: 25, delay: 600, repeat: None, serial: 0, pressed: 0, entered: 0, wheel: no_wheel(), shape: 0, cursor_surface: 0,
                    cursor_pictures: [:], managers: [0, 0], devices_of: [0, 0], boards: [no_board(), no_board()], dragged: 0, offers: [:], sending: [], text_input: 0, text_in: false, text_on: false, place: None,
                    composed: ("", -1, -1), typed: "", composing: "", dropped: "" }
@@ -714,6 +724,12 @@ impl Conn {
             }
             Pointer => { self.pointer_says(op, m) }
             Keyboard => { self.keyboard_says(op, m) }
+            Touch => {
+                // (not one that is gone)
+                if id == self.touch {
+                    self.touch_says(op, m)
+                }
+            }
             Device(primary) => { self.device_says(primary, op, m) }
             Offer(_) => {
                 if op == 0 {
@@ -845,8 +861,7 @@ impl Conn {
             self.width = self.floating.0
             self.height = self.floating.1
         }
-        // (maximised, fullscreen, tiled at an edge)
-        if !states.any((s) => s == 1 || s == 2 || (s >= 5 && s <= 8)) {
+        if !holds_size(states) {
             self.floating = (self.width, self.height)
         }
         self.to_ack = serial
@@ -858,6 +873,23 @@ impl Conn {
             // the picture shown has the size already
             self.answer()
             self.call(self.surface, 6, [])
+        }
+    }
+
+    // The window `w` by `h` points larger than was asked for, while nothing of
+    // it has been shown and unless the compositor said a size; then only the
+    // one it goes back to.
+    fun make_room(var self, w: int, h: int) {
+        let (said_w, said_h, states) = self.said
+        let free = said_w <= 0 || said_h <= 0
+        if self.front >= 0 || !(free || holds_size(states)) {
+            return
+        }
+        self.floating = (self.floating.0 + w, self.floating.1 + h)
+        if free {
+            self.width += w
+            self.height += h
+            self.resized()
         }
     }
 
@@ -996,6 +1028,12 @@ impl Conn {
         if pw != w || ph != h {
             return Ok(())
         }
+        // (a buffer has no more than `w` by `h`, whatever the list has)
+        let whole_len = (w as int64) * (h as int64) * 4
+        let len = if whole_len < (rgba.len() as int64) { whole_len as int } else { rgba.len() }
+        for r in rects {
+            pixels.check(len, w, r.x, r.y, r.w, r.h)
+        }
         let i = self.next_buffer(w, h)
         if i < 0 {
             return Err(XError.Io(IoError.Other(12)))
@@ -1114,8 +1152,8 @@ impl Conn {
 
     // --- the pointer and the keyboard
 
-    // The seat has the devices `caps` (1 a pointer, 2 a keyboard) from now
-    // on.
+    // The seat has the devices `caps` (1 a pointer, 2 a keyboard, 4 a touch
+    // screen) from now on.
     priv fun devices(var self, caps: int) {
         let release = self.version_of("wl_seat") >= 3
         if (caps & 1) != 0 && self.pointer == 0 {
@@ -1138,6 +1176,70 @@ impl Conn {
             }
             self.keyboard = 0
             self.repeat = None
+        }
+        if (caps & 4) != 0 && self.touch == 0 {
+            self.touch = self.new_id(Kind.Touch)
+            self.call(self.seat, 2, [self.touch])
+        } else if (caps & 4) == 0 && self.touch != 0 {
+            if release {
+                self.call(self.touch, 0, [])
+            }
+            self.touch = 0
+            self.lose_touch()
+        }
+    }
+
+    priv fun touch_says(var self, op: int, given: In) {
+        var m = given
+        let k = self.scale()
+        match op {
+            0 => {
+                let serial = m.u32()
+                let time = m.u32()
+                let surface = m.u32()
+                let id = m.i32()
+                if self.fingers.contains(id) {
+                    // (a compositor that began to move the window needn't say
+                    // that the finger was lifted)
+                    self.lose_touch()
+                }
+                self.fingers.push(id)
+                self.touched(serial)
+                if self.fingers.len() == 1 {
+                    self.first = id
+                    self.pressed = serial
+                    self.events.push(WlEvent.Move(m.fixed() * k, m.fixed() * k))
+                    self.events.push(WlEvent.Button(1, true))
+                }
+            }
+            1 => {
+                self.touched(m.u32())
+                let time = m.u32()
+                let id = m.i32()
+                self.fingers = self.fingers.filter((f) => f != id)
+                if id == self.first {
+                    self.first = -1
+                    self.events.push(WlEvent.Button(1, false))
+                    self.events.push(WlEvent.Leave)
+                }
+            }
+            2 => {
+                let time = m.u32()
+                if m.i32() == self.first {
+                    self.events.push(WlEvent.Move(m.fixed() * k, m.fixed() * k))
+                }
+            }
+            4 => { self.lose_touch() }
+            _ => {}
+        }
+    }
+
+    // The fingers are no longer this window's.
+    priv fun lose_touch(var self) {
+        self.fingers = []
+        if self.first >= 0 {
+            self.first = -1
+            self.events.push(WlEvent.Cancelled)
         }
     }
 
@@ -1283,7 +1385,7 @@ impl Conn {
             name = k.name(code, self.mods)
             sym = k.symbol(code, self.mods)
         }
-        self.events.push(WlEvent.Key(if name != 0 { name } else { -(code as int64) }, sym, self.mods, down))
+        self.events.push(WlEvent.Key(if name != 0 { name } else { -(code as int64) }, sym, code, self.mods, down))
     }
 
     // When the key held down types again, on the system's clock; None: none is.
@@ -1534,6 +1636,16 @@ impl Conn {
         }
     }
 
+    // Whether the compositor speaks to an input method for its windows.
+    fun composes(self) -> bool {
+        return self.text_input != 0
+    }
+
+    // `n` pixels in points.
+    fun in_points(self, n: int) -> int {
+        return ((n as float) / self.scale()) as int
+    }
+
     // Where text is typed now; None: nowhere.
     fun set_place(var self, p: Option<TextPlace>) {
         if p != self.place {
@@ -1548,8 +1660,7 @@ impl Conn {
             return
         }
         if let Some(p) = self.place {
-            let k = self.scale()
-            let points = (v: int) => ((v as float) / k) as int64
+            let points = (v: int) => self.in_points(v) as int64
             if !self.text_on {
                 self.call(self.text_input, 1, [])
             }
@@ -1590,6 +1701,11 @@ impl Conn {
         return es
     }
 
+    // The events `es`, taken and not used yet, before those that came since.
+    fun put_back(var self, es: [WlEvent]) {
+        self.events = es.concat(self.events)
+    }
+
     fun close(var self) {
         for (id, op) in [(self.decoration, 0), (self.toplevel, 0), (self.xdg, 0), (self.surface, 0)] {
             if id != 0 {
@@ -1620,6 +1736,15 @@ impl Conn {
 // How far a touchpad moves for a step of `Scroll`, in points: what lib/ui
 // scrolls for one, so that what is under the fingers stays there.
 const WAY_OF_A_STEP: float = 40.0
+
+// Whether a window in these states has a size that isn't its own: maximised,
+// fullscreen, tiled at an edge.
+#test([4])[false]
+#test([4, 1])[true]
+#test([8])[true]
+fun holds_size(states: [int]) -> bool {
+    return states.any((s) => s == 1 || s == 2 || (s >= 5 && s <= 8))
+}
 
 // An array of 32-bit numbers.
 #test([1u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8])[[1, 4]]
