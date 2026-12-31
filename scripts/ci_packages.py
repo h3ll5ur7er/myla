@@ -55,10 +55,13 @@ CHROMIUM = """xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreety
     libxkbcommon0 libxrandr2""".split()
 
 GROUPS = {
+    # valgrind counts the instructions that test_check_cost and others bound; ibus
+    # with a Vietnamese engine is test_ui_input_method's
     "burn": Group(["gdb", "lldb", *CLANG, "llvm", *DESKTOP],
-                  ["gdb", "lldb", *CLANG_TOOLS, *LLVM_TOOLS, *DESKTOP_TOOLS,
+                  ["gdb", "lldb", "an instruction counter", "ibus-daemon", "ibus-unikey", *CLANG_TOOLS, *LLVM_TOOLS, *DESKTOP_TOOLS,
                    "weston", "sway", "swaymsg", "labwc", "grim", "wl-copy", "wl-paste"],
-                  ["weston", "sway", "labwc", "mutter", "grim", "wl-clipboard", "libxkbcommon0", "xkb-data"]),
+                  ["weston", "sway", "labwc", "mutter", "grim", "wl-clipboard", "libxkbcommon0", "xkb-data",
+                   "valgrind", "ibus", "ibus-unikey"]),
     # test_window_wayland's compositors run on x86-64 only; mutter is one of
     # test_window_bare's window managers too
     "burn-arm64": Group(["gdb", *CLANG, "llvm", *DESKTOP],
@@ -78,6 +81,10 @@ PROBES: dict[str, Callable[[], bool]] = {
     "Atspi for Python": lambda: python("import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi"),
     "libxkbcommon": lambda: python("import ctypes; ctypes.CDLL('libxkbcommon.so.0')"),
     "xkb-data": lambda: os.path.exists("/usr/share/X11/xkb/rules/evdev"),
+    "ibus-unikey": lambda: os.path.exists("/usr/share/ibus/component/unikey.xml"),
+    # (that it is there isn't enough: valgrind ends at an instruction it doesn't know)
+    "an instruction counter": lambda: shutil.which("valgrind") is not None and b"Collected" in subprocess.run(
+        ["valgrind", "--tool=callgrind", "--callgrind-out-file=/dev/null", "true"], capture_output=True).stderr,
 }
 
 # the seconds a download may take before it goes on from the next mirror; the
