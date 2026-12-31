@@ -701,7 +701,7 @@ impl Font {
     // The bytes glyph `g` is read from, as `glyph_range` says where it is in
     // them: `data`, or what its file holds there. None too for a file that
     // is gone or shorter now.
-    fun glyph_data(self, g: int) -> Option<([uint8], int, int)> {
+    priv fun glyph_data(self, g: int) -> Option<([uint8], int, int)> {
         let (at, end) = self.glyph_range(g)?
         if self.path.len() == 0 || at == end {
             return Some((self.data, at, end))
@@ -716,7 +716,7 @@ impl Font {
     }
 
     // The font with its outlines in the file `path`, `len` bytes from `at`.
-    fun outlines_in(self, path: str, at: int, len: int) -> Font {
+    priv fun outlines_in(self, path: str, at: int, len: int) -> Font {
         var f = self
         f.path = path
         f.glyf = at

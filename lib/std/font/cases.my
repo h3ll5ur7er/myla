@@ -667,6 +667,10 @@ fun a_face_read_without_its_outlines() {
     // none for a face past the file's, no font, no file
     assert(fs.write_bytes(f"{dir}/none.ttf", "no font at all, only text".bytes()).is_ok())
     assert(open(path, 2).is_none() && open(f"{dir}/none.ttf", 0).is_none() && open(f"{dir}/gone.ttf", 0).is_none())
+    // a file of one face; no second one in it
+    assert(fs.write_bytes(f"{dir}/one.ttf", tiny_bytes()).is_ok())
+    let one = open(f"{dir}/one.ttf").expect("a face")
+    assert(one.family == "Tiny Sans" && render_glyph(one, 3, 20.0) == render_glyph(tiny(), 3, 20.0) && open(f"{dir}/one.ttf", 1).is_none())
     // a file cut short, or gone, since: no outline, as for a broken glyph
     assert(fs.write_bytes(path, all[:40]).is_ok())
     assert(f.outline(2).is_none() && f.advance(2) == 1000)

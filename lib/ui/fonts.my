@@ -529,9 +529,11 @@ fun info(family: str, weight: int, italic: bool) -> FaceInfo {
 
 #test
 fun fonts_are_asked_in_order() {
-    let there = [info("B Serif", 400, false), info("C", 700, false), info("A", 400, true), info("A", 400, false), info("Meiryo", 400, false)]
+    let there = [info("B Serif", 400, false), info("C", 700, false), info("A", 400, true), info("A", 400, false), info("Light", 299, false),
+                 info("Edge", 300, false), info("Edge", 500, false), info("Meiryo", 700, false), info("Meiryo", 400, true), info("Meiryo", 400, false)]
     let names = asked_in_order(there, ["None", "meiryo"]).map<str>((i) => i.path)
-    assert(names == ["Meiryo400false", "A400false", "B Serif400false", "C700false", "A400true"])
+    assert(names == ["Meiryo400false", "A400false", "Edge300false", "Edge500false", "B Serif400false", "C700false", "Light299false", "Meiryo700false",
+                     "A400true", "Meiryo400true"], names.join(", "))
     // the writing's own families before the system's usual ones, the other writings' after
     let ja = usual_families(Han.Japanese)
     assert(ja[0] == "Yu Gothic UI" && !ja[:9].contains("Malgun Gothic") && ja[20:].contains("Malgun Gothic"))

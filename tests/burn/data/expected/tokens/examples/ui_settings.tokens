@@ -1680,11 +1680,6 @@ INT 227 46 "360" int=360 end=227:49
 COMMA 227 49 "," end=227:50
 INT 227 51 "520" int=520 end=227:54
 RPAREN 227 54 ")" end=227:55
-DOT 227 55 "." end=227:56
-IDENT 227 56 "font_file" end=227:65
-LPAREN 227 65 "(" end=227:66
-STRING 227 66 "tests/burn/data/images/fonts/MylaTestSans.ttf" end=227:113
-RPAREN 227 113 ")" end=227:114
 NEWLINE 228 1 "\\n" end=228:1
 IF 228 5 "if" end=228:7
 IDENT 228 8 "args" end=228:12

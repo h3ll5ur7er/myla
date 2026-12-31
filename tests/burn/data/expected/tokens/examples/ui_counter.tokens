@@ -638,11 +638,6 @@ INT 89 45 "240" int=240 end=89:48
 COMMA 89 48 "," end=89:49
 INT 89 50 "180" int=180 end=89:53
 RPAREN 89 53 ")" end=89:54
-DOT 89 54 "." end=89:55
-IDENT 89 55 "font_file" end=89:64
-LPAREN 89 64 "(" end=89:65
-STRING 89 65 "tests/burn/data/images/fonts/MylaTestSans.ttf" end=89:112
-RPAREN 89 112 ")" end=89:113
 NEWLINE 90 1 "\\n" end=90:1
 IF 90 5 "if" end=90:7
 IDENT 90 8 "args" end=90:12
