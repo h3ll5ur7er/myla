@@ -1686,6 +1686,7 @@ fun retained_slot(f: IrFunc, insts: [Inst], at: int32) -> int32 {
 #test([Inst.Loc(Pos { line: 31, col: 5, file: 0 }), Inst.Load(20, 2), Inst.RetainVal(Type.TList(Type.TInt(32, true)), 20), Inst.DropSlot(Type.TList(Type.TInt(32, true)), 2)], 2, 20)[2]
 #test([Inst.Load(20, 2), Inst.Load(20, 1), Inst.Load(21, 3), Inst.RetainVal(Type.TStr, 20)], 3, 20)[1] // the last one before
 #test([Inst.Load(20, 2), Inst.RetainVal(Type.TStr, 20)], 1, 20)[2]
+#test([Inst.Load(20, 2), Inst.Load(21, 3), Inst.RetainVal(Type.TStr, 20)], 2, 20)[2] // another between
 #test([Inst.Load(20, 2), Inst.Str(20, "x"), Inst.RetainVal(Type.TStr, 20)], 2, 20)[-1]
 fun defining_load(insts: [Inst], at: int32, t: int32) -> int32 {
     var j = at - 1

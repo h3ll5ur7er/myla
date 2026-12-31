@@ -994,6 +994,11 @@ fun payload_taken(tags: [(int32, int32)]) -> Taken {
 #test("L0: ONE; br %t4, L1, L2; L1: jmp L3; L2: jmp L3; L3: PAYLOAD; ret")[""] // either variant
 #test("L0: %t0 = addr $5; call g() sret %t0; %t2 = load [%t0 + 0]; %t3 = const int64 1; %t4 = cmp == int64 %t2, %t3; br %t4, L1, L2; L1: PAYLOAD; ret; L2: drop enum.Either $5; ret")["L1: retain str %t1; store $1, %t1; drop Either $5 => store $1, %t1; %t10 = addr $5; %t11 = %t10 + 16; drop str [%t11]; moved $5"] // the one with two
 #test("L0: %t0 = addr $5; call g() sret %t0; %t2 = load [%t0 + 0]; %t3 = const int64 0; %t4 = cmp != int64 %t2, %t3; br %t4, L1, L2; L1: PAYLOAD; ret; L2: drop enum.Either $5; ret")[""]
+#test("L0: %t5 = addr $2; %t5 = addr $1; %t0 = addr $0; %t2: str = load [%t0 + 0]; store [%t5 + 0], %t2; %t1: str = load [%t0 + 0]; retain str %t1; store $1, %t1; END; ret")[""] // borrowed by one of two
+#test("L0: %t5 = addr $0; %t0: ptr = call myla_[%t8](%t5); %t2 = addr $0; %t1: str = load [%t2 + 0]; retain str %t1; store $1, %t1; %t7 = load [%t0]; END; ret")[""] // what a function value gives, too
+#test("L0: %t0 = addr $0; call g() sret %t0; jmp L1; L1: drop Pair $0; call g() sret %t0; %t1: str = load [%t0 + 0]; retain str %t1; store $1, %t1; moved $1; br %t9, L1, L2; L2: drop Pair $0; ret")[""] // the drop is before it, in the next turn, and in the first
+#test("L0: %t0 = addr $0; %t1: str = load [%t0 + 8]; retain str %t1; store $1, %t1; retain str [%t0]; END; ret")["L0: retain str %t1; store $1, %t1; retain str [%t0]; drop Pair $0 => store $1, %t1; retain str [%t0]; %t10 = addr $0; %t11 = %t10 + 0; drop str [%t11]; moved $0"] // the member before it is counted
+#test("L0: %t0 = addr $0; %t1: str = load [%t0 + 8]; retain str %t1; store $1, %t1; retain Pair [%t0]; END; ret")[""]
 fun moved_parts(src: str) -> str {
     let full = src.replace("TAKE", "%t0 = addr $0; %t1: str = load [%t0 + 0]; retain str %t1; store $1, %t1").replace("END", "drop Pair $0; drop str $1")
         .replace("ONE", "%t0 = addr $5; call g() sret %t0; %t2 = load [%t0 + 0]; %t3 = const int64 0; %t4 = cmp == int64 %t2, %t3")

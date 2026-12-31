@@ -801,3 +801,15 @@ fun rewritten(src: str, value_matches: bool) -> str {
 fun arms_of(src: str) -> [MatchArm] {
     return match expr_of(src).kind { ExprKind.MatchE(s, arms) => arms, _ => [] }
 }
+
+// `rewritten` where a child is a lambda of its own (`wrap_children`).
+#test("{ async let x = f(a(), await g()) }")["(vardecl \"async\" \"x\" nil (call (async (lambda [] nil (block [(exprstmt (await (call (name \"f\") [(call (name \"a\") []) (await (call (name \"g\") []))])))]))) []))"]
+#test("{ async let x = f(a()) }")["(vardecl \"async\" \"x\" nil (call (async (lambda [] nil (block [(exprstmt (await (call (name \"f\") [(call (name \"a\") [])])))]))) []))"]
+#test("{ let x = a() }")["(vardecl \"let\" \"x\" nil (call (name \"a\") []))"]
+fun with_children(src: str) -> str {
+    var n = new_norm(1000)
+    n.wrap_children = true
+    var out: [str] = []
+    for s in n.block(block_of(src)).stmts { out.push(dump_stmt(s)) }
+    return out.join("\n")
+}
