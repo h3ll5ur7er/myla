@@ -891,14 +891,23 @@ impl CodeGen {
                 self.store_temp(d, temp_base)
             },
             Inst.Un(d, op, t, a) => {
+                if op == "-" && is_float(t) && self.emit_float_neg(d, t, a, temp_base) { return }
                 self.load_temp(a, "rax", temp_base)
                 self.emit_unary(op, t)
                 self.store_temp(d, temp_base)
             },
             Inst.Cast(d, src, tgt, a) => {
                 if self.emit_to_float(d, src, tgt, a, temp_base) { return }
-                self.load_temp(a, "rax", temp_base)
-                self.emit_cast(src, tgt)
+                if is_float(src) {
+                    // (a float32 widened, which is exact)
+                    self.uses_float = true
+                    self.move_float(a, "%xmm0", temp_base)
+                    if is_tfloat32(src) { self.emit("cvtss2sd %xmm0, %xmm0") }
+                    self.float_to_int(tgt)
+                } else {
+                    self.load_temp(a, "rax", temp_base)
+                    self.emit_cast(src, tgt)
+                }
                 self.store_temp(d, temp_base)
             },
             Inst.Call(d, name, args) => {
@@ -1732,8 +1741,8 @@ impl CodeGen {
                 self.emit("call __panic")
             },
             Term.PanicAt(m, p) => {
-                self.load_temp(m, "rdi", temp_base)
-                self.load_temp(p, "rsi", temp_base)
+                // (at once: the place, a parameter, may be in %rdi)
+                self.load_words([m, p], temp_base)
                 self.emit("call __panic")
             },
         }
@@ -2859,6 +2868,9 @@ impl CodeGen {
                             if hint[nt + sl] < 0 { hint[nt + sl] = x }
                             hint[x] = nt + sl
                         }
+                        // (a variable read right into another: a parameter
+                        // that a loop runs over, or that starts a sum)
+                        if cand[nt + sl] && src_slot[x] >= 0 && src_slot[x] != sl && cand[nt + src_slot[x]] && hint[nt + sl] < 0 { hint[nt + sl] = nt + src_slot[x] }
                     },
                     // a conversion is often nothing but a copy
                     Inst.Cast(d, src, tgt, a) => { if rf.first != "" && cand[d] && cand[a] && hint[d] < 0 { hint[d] = a } },
@@ -2866,9 +2878,9 @@ impl CodeGen {
                 }
             }
         }
-        // per value, the register it comes in or leaves in, where `rf` has
-        // one for both (`first`, MYLA-1021): a parameter's, a call's result,
-        // what the function returns
+        // per value, the register it comes in or leaves in: a parameter's
+        // (MYLA-2604), and where `rf` has one for both (`first`, MYLA-1021) a
+        // call's result and what the function returns
         var near: [str] = []
         while near.len() < nv { near.push("") }
         if rf.first != "" {
@@ -2879,12 +2891,10 @@ impl CodeGen {
                     if d >= 0 { near[d] = rf.first }
                 }
             }
-            i = 0
-            while i < f.slots.len() {
-                let w = f.slots[i].word
-                if w >= 0 && w < rf.words.len() { near[nt + i] = rf.words[w] }
-                i = i + 1
-            }
+        }
+        for i in 0..f.slots.len() {
+            let w = f.slots[i].word
+            if w >= 0 && w < rf.words.len() { near[nt + i] = rf.words[w] }
         }
         var hnext: [int32] = []
         // per holder, its first range not over yet at the scan's point
@@ -3131,6 +3141,8 @@ impl CodeGen {
     }
 
     // The %xmm register the temporary `t` lives in, or "".
+    #test(floats_in("rbx", "xmm2"), 1)["%xmm2"]
+    #test(floats_in("rbx", "xmm2"), 0)[""]
     fun xmm_home(var self, t: int32) -> str {
         let r = self.reg_of(t)
         return if text_has_xmm(r) { r } else { "" }
@@ -3258,6 +3270,23 @@ impl CodeGen {
         return true
     }
 
+    // The negated float `a` of the type `t` into `d`, in an %xmm register, its
+    // sign bit turned by a mask from the constant pool; false when neither is in
+    // one, which a general register does as well.
+    #test(floats_in("rbx", "r12"), 1, Type.TFloat(64), 0, 0)[false]
+    #test(floats_in("xmm2", "r12"), 1, Type.TFloat(64), 0, 0)[true]
+    #test(floats_in("rbx", "xmm2"), 1, Type.TFloat(64), 0, 0)[true]
+    fun emit_float_neg(var self, d: int32, t: Type, a: int32, temp_base: int32) -> bool {
+        let home = self.xmm_home(d)
+        if home == "" && self.xmm_home(a) == "" && !self.held_in_xmm0(a) { return false }
+        self.uses_float = true
+        let at = if home != "" { home } else { "%xmm0" }
+        self.move_float(a, at, temp_base)
+        self.emit(format("xorpd {}(%rip), {}", self.fconst_label(if is_tfloat32(t) { SIGN32 } else { SIGN64 }), at))
+        if home == "" { self.xmm_result(d, temp_base) }
+        return true
+    }
+
     // The float temporary `t` into the %xmm register `xmm`.
     fun move_float(var self, t: int32, xmm: str, temp_base: int32) {
         let r = self.xmm_in(t, xmm, temp_base)
@@ -3288,7 +3317,9 @@ impl CodeGen {
         if self.fconst_labels.contains(bits) { return self.fconst_labels[bits] }
         let lab = format(".Lfc{:x}", bits as uint64)
         self.fconst_labels[bits] = lab
-        self.rodata.push(format("\t.p2align 3\n{}:\n\t.quad {}", lab, bits))
+        // (the masks of a sign are operands of 16 bytes, aligned to them)
+        if bits == SIGN64 || bits == SIGN32 { self.rodata.push(format("\t.p2align 4\n{}:\n\t.quad {}, 0", lab, bits)) }
+        else { self.rodata.push(format("\t.p2align 3\n{}:\n\t.quad {}", lab, bits)) }
         return lab
     }
 
@@ -3514,6 +3545,28 @@ impl CodeGen {
     }
 }
 
+// The lines that negating the float %t0 of the type `t` into %t1 makes, the two
+// living in the registers `a` and `d`.
+#test(Type.TFloat(64), "xmm2", "xmm3")[["\tmovapd %xmm2, %xmm3", "\txorpd .Lfc8000000000000000(%rip), %xmm3"]]
+#test(Type.TFloat(32), "xmm2", "xmm2")[["\txorpd .Lfc80000000(%rip), %xmm2"]]
+#test(Type.TFloat(64), "rbx", "xmm3")[["\tmovq %rbx, %xmm3", "\txorpd .Lfc8000000000000000(%rip), %xmm3"]]
+fun negation(t: Type, a: str, d: str) -> [str] {
+    var g = floats_in(a, d)
+    let _ = g.emit_float_neg(1, t, 0, 0)
+    return g.text
+}
+
+// A code generator whose temporaries %t0 and %t1 live in the registers `a` and
+// `d`.
+fun floats_in(a: str, d: str) -> CodeGen {
+    var g = codegen_on("fun main() {}")
+    g.temp_reg = [a, d]
+    g.temp_uses = [1, 1]
+    g.temp_remat = ["", ""]
+    g.temp_src = ["", ""]
+    return g
+}
+
 // What `alloc_regs` hands out (MYLA-1021): the registers' `names`, the
 // `ncallee` callee-saved ones first and among the rest those it prefers
 // last; those a copy between memory blocks uses (`copied`); those loaded
@@ -3544,6 +3597,10 @@ fun x86_registers(frame: bool, vectors: bool) -> Registers {
 // compiling itself, 4 and 12 ran equally fast and 12 ran 1.6% fewer
 // instructions, 40 was slower).
 const REG_MIN_USE: int64 = 4
+
+// The sign bits of a float64 and a float32.
+const SIGN64: int64 = -9223372036854775808
+const SIGN32: int64 = 2147483648
 
 // Below it a constant index's offset in its list is part of the operand,
 // whose offset is a signed 32-bit number.

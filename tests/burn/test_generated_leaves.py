@@ -6,7 +6,7 @@ operands give (calls, methods, constructors, literals, partial applications,
 objects, actors, awaited calls), leaves it at each of its operands in turn and
 once runs it to its end. Each case prints the same interpreted, native and
 `--checked`; then no cell is left: the x86-64 programs run once more with every
-allocation and release counted.
+allocation and release counted, and a released cell's content spoiled.
 
 The suite runs every shape twice, and once awaited; MYLA_GENERATED=full runs
 them 20 and 10 times, and MYLA_GENERATED_SEED draws others.
@@ -19,7 +19,7 @@ import unittest
 from . import _gen_leaves as gen
 from ._differential import FULL, SEED, THREE, check, driver, run_all
 from ._native import CAN_BUILD_NATIVE, READS_X86, SKIP_REASON, write_program
-from .test_generated_objects import cells_left
+from .test_generated_objects import cells_left, counted_run
 
 CASES = len(gen.FORMS) * (20 if FULL else 2)
 AWAITS = len(gen.AWAITED + gen.FORMS) * (10 if FULL else 1)
@@ -51,7 +51,9 @@ class GeneratedLeaves(unittest.TestCase):
     def test_no_cell_is_left(self) -> None:
         own = {awaits: cells_left(program([], awaits)) for awaits in (False, True)}     # what the runtime keeps
         for awaits, cases in programs():
-            if cells_left(program(cases, awaits)) == own[awaits]:
+            run = counted_run(program(cases, awaits))
+            self.assertNotIn("ZZZZ", run.stdout)            # text of a released cell
+            if (run.returncode, run.stderr) == own[awaits]:
                 continue
             # which of them
             left = {c[0]: cells_left(program([c], awaits)) for c in cases}

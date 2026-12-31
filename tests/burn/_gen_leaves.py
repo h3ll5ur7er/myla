@@ -70,21 +70,52 @@ FORMS = [
     ("replaced", "[S]", ["str", "[str]", "int"], "(match i {{ _ => {{\n    var ss = [s]\n    ss[0] = S {{ a: {}, b: {} }}\n    ss[{} % 1].a = \"n\"\n    ss\n}} }})"),
     ("pipe", "str", ["str", "[str]"], "({} |> lent({}))"),
     ("actor", "A", ["str", "[str]"], "A {{ name: {}, kept: {} }}"),
+    # methods that keep their `self`, which own a receiver nobody reads after them (MYLA-1390)
+    ("grown", "S", ["S", "str"], "{}.grown({})"),
+    ("grown_again", "S", ["S", "str", "str"], "{}.grown({}).grown({})"),
+    ("grown_through", "S", ["S", "str", "S"], "{}.grown_twice({}, {})"),
+    ("grown_or_not", "S", ["S", "int"], "{}.grown_if({} % 3)"),
+    ("grown_in_turns", "S", ["S", "int"], "{}.grown_by({} % 3)"),
+    ("grown_try", "S", ["S", "str"], "{}.grown_try({})?"),
+    ("grown_kept", "[S]", ["S", "S"], "{}.beside({})"),
+    ("grown_dropped", "int", ["S", "str"], "{}.grown_len({})"),
+    ("grown_captured", "(str) -> str", ["S", "str"], "{}.saying({})"),
+    ("grown_deferred", "S", ["S", "str"], "{}.grown_late({})"),
+    ("grown_lent", "S", ["S", "str"], "{}.grown_lent({})"),
+    ("grown_operator", "S", ["S", "S", "S"], "({} + {} + {})"),
+    ("grown_partial", "S", ["str", "S"], "apply({}, {}.grown(_))"),
+    ("grown_function", "S", ["S", "str"], "grower({}, {})"),
+    ("grown_object", "any T", ["any T", "str"], "{}.more({})"),
+    ("grown_chosen", "S", ["int", "S", "S", "str"], "(if ({} % 2 == 0) {{ {} }} else {{ {} }}).grown({})"),
+    ("grown_matched", "S", ["Option<S>", "S", "str"], "(match ({}) {{ Some(x) => x, None => {} }}).grown({})"),
+    ("grown_variable", "S", ["S", "str", "str"], "(match i {{ _ => {{\n    var v = {}\n    v = v.grown({})\n    let w = v\n    v = v.grown({}).grown(w.a)\n    v.b.push(w.shown())\n    v\n}} }})"),
+    ("grown_place", "S", ["S", "str"], "(match i {{ _ => {{\n    var ds = [Deep {{ s: {}, t: \"t\", r: R.Leaf }}]\n    ds[0].s = ds[0].s.grown({})\n    ds[0].s\n}} }})"),
+    ("enum_kept", "E", ["E", "str"], "{}.other({})"),
+    ("recursive_kept", "R", ["R", "R"], "{}.under({})"),
+    ("recursive_through", "R", ["R", "str"], "{}.above({})"),
+    ("generic_kept", "G<str>", ["G<str>", "str"], "{}.adding({})"),
+    ("generic_struct_kept", "G<S>", ["G<S>", "S"], "{}.adding_two({})"),
+    ("list_kept", "[str]", ["[str]", "str"], "{}.plus({})"),
+    ("slice_kept", "[str]", ["[str]", "str"], "{}[0:1].plus({})"),
+    ("str_kept", "[str]", ["str", "str"], "{}.beside_str({})"),
 ]
 # those of an async function: what is called is awaited
 AWAITED = [
     ("awaited", "S", ["str", "[str]"], "(await waits({}, {}))"),
     ("awaited_struct", "str", ["S", "S"], "(await waits_struct({}, {}))"),
     ("awaited_method", "str", ["S", "str"], "(await {}.later({}))"),
+    ("awaited_receiver", "S", ["str", "[str]", "str"], "(await waits({}, {})).grown({})"),
+    ("awaited_argument", "S", ["S", "str", "str"], "{}.grown((await waits({}, [])).a).grown({})"),
+    ("awaited_keeping", "S", ["S", "str"], "(await {}.grown_later({}))"),
     ("awaited_object", "str", ["any L", "str"], "(await {}.later({}))"),
     ("awaited_value", "S", ["str", "[str]"], "(await waiter({}, {}))"),
     ("actor_plain", "str", ["str", "[str]"], "(await act.keep({}, {}))"),
     ("actor_async", "str", ["str", "S"], "(await act.keep_later({}, {}))"),
     ("actor_made", "str", ["str", "[str]", "str"], "(await A {{ name: {}, kept: {} }}.keep({}, []))"),
 ]
-SHOWN |= {"[S]": '{}.map((s) => s.shown()).join(";")', "[R]": '{}.map((r) => r.shown()).join(";")', "[str: S]": "{}.values()[0].shown()",
+SHOWN |= {"Option<S>": '{}.map((s: S) => s.shown()).unwrap_or("-")', "G<str>": '{}.xs.join(",")', "G<S>": '{}.xs.map((s) => s.shown()).join(";")', "[S]": '{}.map((s) => s.shown()).join(";")', "[R]": '{}.map((r) => r.shown()).join(";")', "[str: S]": "{}.values()[0].shown()",
           "Deep": "{}.shown()", "Eqs": "{}.a", "A": '"actor"', "any L": '"L"'}
-MADE |= {"Eqs": "Eqs {{ a: {} }}", "any L": "(S {{ a: {}, b: [] }} as any L)"}
+MADE |= {"Option<S>": "Some(S {{ a: {}, b: [] }})", "G<str>": "G {{ xs: [{}] }}", "G<S>": 'G {{ xs: [S {{ a: {}, b: ["g"] }}] }}', "Eqs": "Eqs {{ a: {} }}", "any L": "(S {{ a: {}, b: [] }} as any L)"}
 
 PRELUDE = """
 #derive(Eq)
@@ -94,7 +125,10 @@ enum R { Leaf, Node(R, str, R) }
 struct Deep { s: S, t: str, r: R }
 struct Eqs { a: str }
 struct Box { kept: [str], text: str }
-trait T { fun shown(self) -> str fun told(self, x: str) -> str }
+trait T { fun shown(self) -> str fun told(self, x: str) -> str fun more(self, x: str) -> any T }
+trait Listed { fun beside_str(self, x: str) -> [str]
+    fun plus(self, x: str) -> [str] }
+struct G<V> { xs: [V] }
 actor A { name: str, kept: [str] }
 
 fun gate<V>(leaves: bool, v: V) -> Option<V> { return if leaves { None } else { Some(v) } }
@@ -120,7 +154,73 @@ fun shown_map(m: [str: str]) -> str {
     return out
 }
 
+fun apply(x: str, f: (str) -> S) -> S { return f(x) }
+
 impl S {
+    fun grown(self, x: str) -> S {
+        var v = self
+        v.b.push(x)
+        return v
+    }
+    fun grown_twice(self, x: str, o: S) -> S {
+        if x.len() > 4 { return self.grown(x) }
+        return self.grown(o.a).grown(x + self.a)
+    }
+    fun grown_if(self, n: int) -> S {
+        if n == 0 { return self }
+        var v = self
+        if n == 1 { return v }
+        v.b[0] = v.a + self.b[0]
+        return v
+    }
+    fun grown_by(self, n: int) -> S {
+        var v = self
+        for i in 0..n {
+            if v.b.len() > 4 { return v }
+            v = v.grown(f"{i}")
+        }
+        return v.grown("last")
+    }
+    fun grown_try(self, x: str) -> Option<S> {
+        var v = self
+        v.b = [x].concat(v.b)
+        let y = gate(x.len() > 9, x)?
+        v.a = y + v.a
+        return Some(v)
+    }
+    fun beside(self, o: S) -> [S] {
+        var v = [self, o]
+        v[1].b.push("x")
+        v.push(self)
+        v[0].b.push(o.a)
+        return v
+    }
+    fun grown_len(self, x: str) -> int {
+        var v = self
+        v.b.push(x)
+        return v.b.len()
+    }
+    fun saying(self, x: str) -> (str) -> str { return (y: str) => self.a + self.b.join("") + x + y }
+    fun grown_late(self, x: str) -> S {
+        var n = 0
+        defer { n = self.b.len() }
+        var v = self
+        v.b.push(x)
+        if x.len() > 5 { return v.grown("early") }
+        return v
+    }
+    // `b` borrows the list that the method called next gets with the rest
+    fun grown_lent(self, x: str) -> S {
+        let b = self.b
+        if x.len() > 5 { return self.grown(b[0]) }
+        return self.all(b)
+    }
+    fun all(self, xs: [str]) -> S {
+        var v = self
+        v.b.push("all")
+        for x in xs { v.b.push(x) }
+        return v
+    }
     fun with(self, x: str) -> S { return S { a: x, b: self.b.concat([self.a]) } }
     fun joined(self, o: S) -> str {
         if o.a.len() > 3 { become S { a: o.a[2:], b: o.b }.joined(self.cut()) }
@@ -132,17 +232,71 @@ impl S {
 impl T for S {
     fun shown(self) -> str { return self.a + "(" + self.b.join(",") + ")" }
     fun told(self, x: str) -> str { return x + self.a }
+    fun more(self, x: str) -> any T {
+        var v = self
+        v.b.push(x)
+        return v as any T
+    }
+}
+impl Add for S {
+    fun add(self, o: S) -> S {
+        var v = self
+        v.b.push(o.a)
+        return v
+    }
+}
+impl<V> G<V> {
+    fun adding(self, x: V) -> G<V> {
+        var g = self
+        g.xs.push(x)
+        return g
+    }
+    fun adding_two(self, x: V) -> G<V> { return self.adding(x).adding(self.xs[0]) }
+}
+impl Listed for [str] {
+    fun plus(self, x: str) -> [str] {
+        var xs = self
+        xs.push(x)
+        return xs
+    }
+    fun beside_str(self, x: str) -> [str] { return self.plus(x).plus(x) }
+}
+impl Listed for str {
+    fun plus(self, x: str) -> [str] {
+        let one = [self]
+        return one.plus(x)
+    }
+    fun beside_str(self, x: str) -> [str] { return [self, x, self] }
 }
 impl T for str {
     fun shown(self) -> str { return "'" + self }
     fun told(self, x: str) -> str { return self + x }
+    fun more(self, x: str) -> any T { return [self, x].join("+") as any T }
 }
 impl E {
+    fun other(self, x: str) -> E {
+        var v = self
+        match v {
+            One(a) => { return if a.len() > 3 { self } else { E.Two(a, [x]) } }
+            Two(a, b) => { v = E.Two(x, b.plus(a)) }
+            More(s, o) => { v = E.More(s.grown(x), None) }
+        }
+        return v
+    }
     fun shown(self) -> str {
         return match self { One(a) => "1" + a, Two(a, b) => "2" + a + b.join(","), More(s, o) => "3" + s.shown() + o.unwrap_or("-") }
     }
 }
 impl R {
+    fun under(self, o: R) -> R {
+        var v = self
+        match o {
+            Leaf => { v = R.Node(v, "leaf", R.Leaf) }
+            Node(l, x, r) => { v = R.Node(l, x, self) }
+        }
+        return v
+    }
+    fun above(self, x: str) -> R { return self.under(R.Node(R.Leaf, x, self)) }
     fun shown(self) -> str { return match self { Leaf => ".", Node(l, x, r) => "[" + l.shown() + x + r.shown() + "]" } }
 }
 impl Deep { fun shown(self) -> str { return self.s.shown() + self.t + self.r.shown() } }
@@ -174,6 +328,15 @@ impl L for S {
     async fun later(self, x: str) -> str {
         await task.yield()
         return self.a + x
+    }
+}
+impl S {
+    async fun grown_later(self, x: str) -> S {
+        var v = self
+        v = v.grown(x)
+        await task.yield()
+        v.b.push(self.a)
+        return v.grown_twice(x, self)
     }
 }
 async fun waits(a: str, b: [str]) -> S {
@@ -209,7 +372,7 @@ class Case:
         """An expression of type `t` that leaves nowhere, unless one inside
         does."""
         rng = self.rng
-        named = {"str": ["text", "box.text", "words[0]"], "[str]": ["words", "box.kept"], "S": ["s"]}.get(t, [])
+        named = {"str": ["text", "box.text", "words[0]"], "[str]": ["words", "box.kept"], "S": ["s", "ss[i % 1]", "deep.s", "par", "pair.0"], "R": ["deep.r"]}.get(t, [])
         r = rng.random()
         if named and r < 0.3:
             return rng.choice(named)
@@ -246,14 +409,16 @@ class Case:
         value = self.form(form, 2, 0.2, must=True)
         fun, wait = ("async fun", "await ") if self.awaits else ("fun", "")
         name = f"{form[0]}_{self.k}"
-        decls = [f"{fun} case{self.k}(at: int) -> Option<str> {{", '    var out = ""', '    let text = f"t{at}"', '    let words = [f"w{at}", "v"]',
-                 '    let s = S { a: f"s{at}", b: words }', "    let keeper = kept", "    let middle = between"]
+        decls = [f"{fun} case{self.k}(at: int, par: S) -> Option<str> {{", '    var out = ""', '    let text = f"t{at}"', '    let words = [f"w{at}", "v"]',
+                 '    let s = S { a: f"s{at}", b: words }', "    let keeper = kept", "    let middle = between",
+                 '    let grower = (v: S, x: str) => v.grown(x)', '    let ss = [par, s]', '    let deep = Deep { s: S { a: "d", b: ["e"] }, t: "t", r: R.Node(R.Leaf, "q", R.Leaf) }', '    let pair = (S { a: "p", b: words }, at)']
         if self.awaits:
             decls += ["    let waiter = waits", '    let act = A { name: "n", kept: [] }']
         decls += ["    for i in 0..2 {", '        var box = Box { kept: [f"k{i}", "l"], text: f"b{i}" }',
                   f"        let v = {value}".replace("\n", "\n        "), f"        out += {SHOWN[form[1]].format('v')} + box.text",
                   "    }", "    return Some(out)", "}"]
-        run = f"for at in 0..{self.leaves + 1} {{\n    print(({wait}case{self.k}(at)).unwrap_or(\"none\"))\n}}"
+        call = f"{wait}case{self.k}(at, S {{ a: f\"p{{at}}\", b: [\"q\"] }})"
+        run = f"for at in 0..{self.leaves + 1} {{\n    print(({call}).unwrap_or(\"none\"))\n}}"
         return name, "\n".join(decls), run
 
 
