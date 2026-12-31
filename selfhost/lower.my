@@ -5182,8 +5182,11 @@ impl Lower {
         // before the arguments are lowered, which ask for instances too
         let moves = !tail && table < 0 && stride == 0 && argv0.len() > 0 && self.moves_self(cg, sig, params[0], argv0[0])
         if moves {
-            let targs = if sig.type_params.len() > 0 { self.f.instances.pop().targs } else { [] }
-            self.f.instances.push(Instance { orig: sig.name, targs: targs, entry: MOVED })
+            // (the instance that `call_target` asked for, by this entry; none
+            // where it refused one)
+            let k = self.f.instances.len() - 1
+            if sig.type_params.len() == 0 { self.f.instances.push(Instance { orig: sig.name, targs: [], entry: MOVED }) }
+            else if k >= 0 && self.f.instances[k].orig == sig.name { self.f.instances[k].entry = MOVED }
             target += MOVED
         }
         // a variable's last use is passed where it is, with one reference more
