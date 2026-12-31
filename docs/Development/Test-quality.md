@@ -132,7 +132,7 @@ Measured on 2026-12-31 at `9e44a8aa`, seed 1, 40 faults a module (60 for std.pat
 | Compiler: x86 code, interpreter | 33 of 78 (42 %) | 29 of 41 (70 %) | `interp` 18 of 38, `ir_x86` 15 |
 | Tools | 68 of 120 (56 %) | 50 of 60 (83 %) | `ebnf` 8, `rename` 33, `text` 27 |
 
-`menu` and `interp` stopped at the time limit. `anf`, `url`, `rename` and `ebnf` are as they were found; after their repair they are at 33, 38, 38 and 38. Since [[MYLA-2592]] the optimizer's passes are at (before): `lowbits` 36 (27), `ranges` 39 (35), `rechecks` 35 (21), `ir` 38 (29), `fieldloads` 32 (20), `vector_values` 36 (27), `loopchecks` LC (20), `partmoves` PM (24), `anf` AN (33), `vectors` VE (it had no case); what is left there was read and is nearly all equivalent but for `loopchecks` and `vectors`, whose rest `test_loop_checks` and `test_simd` run as programs.
+`menu` and `interp` stopped at the time limit. `anf`, `url`, `rename` and `ebnf` are as they were found; after their repair they are at 33, 38, 38 and 38. Since [[MYLA-2592]] the optimizer's passes are at (before): `lowbits` 36 (27), `ranges` 39 (35), `rechecks` 35 (21), `ir` 39 (29), `fieldloads` 32 (20), `vector_values` 36 (27), `loopchecks` 32 (20), `partmoves` 34 (24), `anf` 38 (33), `vectors` 30 (it had no case); what is left there was read and is nearly all equivalent but for `loopchecks` and `vectors`, whose rest `test_loop_checks` and `test_simd` run as programs.
 
 The survivors were sorted by reading the line, not by proof: of the 522, about 100 change nothing, about 110 are in functions whose cases miss them, and about 310 are gaps.
 
