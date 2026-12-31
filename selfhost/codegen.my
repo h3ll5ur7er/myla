@@ -218,6 +218,7 @@ pub struct CodeGen {
     // by name (the first of a name), the enums' names, the variants' names
     // and those without a payload, and each interned string's index.
     func_ix: [str: int32],
+    const_ix: [str: int32],         // the constants' declarations by name, in `decls` (MYLA-2420)
     struct_ix: [str: int32],
     enum_ix: [str: int32],
     enum_names: [str: bool],
@@ -501,14 +502,16 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         i = i + 1
     }
     var enum_names: [str: bool] = [:]
-    for d in c.decls {
-        match d.kind {
+    var const_ix: [str: int32] = [:]
+    for k in 0..c.decls.len() {
+        match c.decls[k].kind {
             DeclKind.EnumDecl(en, variants, attrs, tps, isp) => { enum_names[en] = true },
+            DeclKind.ConstDecl(cn, ty, value, attrs, isp) => { const_ix[cn] = k },
             _ => {},
         }
     }
     return CodeGen {
-        func_ix: func_ix, struct_ix: struct_ix, enum_ix: enum_ix, enum_names: enum_names,
+        func_ix: func_ix, const_ix: const_ix, struct_ix: struct_ix, enum_ix: enum_ix, enum_names: enum_names,
         variant_names: variant_names, nullary_names: nullary_names, str_ix: [:],
         decls: c.decls,
         bcodes: c.bcodes,
@@ -3388,17 +3391,19 @@ impl CodeGen {
 
     // -- expressions ------------------------------------------------------
 
-    #test(codegen_on("[int]"), "H")[None]
+    // The expression that the constant `name` is declared as.
     fun const_value_expr(self, name: str) -> Option<Expr> {
-        for d in self.decls {
-            match d.kind {
-                DeclKind.ConstDecl(cn, ty, value, attrs, isp) => {
-                    if cn == name { return Some(value) }
-                },
-                _ => {},
-            }
+        return match self.decls[self.const_ix.get(name)?].kind {
+            DeclKind.ConstDecl(cn, ty, value, attrs, isp) => Some(value)
+            _ => None
         }
-        return None
+    }
+
+    #test(codegen_on("const A: int = 1\nfun f() {}\nconst B: int = 23"), "A")["1"]
+    #test(codegen_on("const A: int = 1\nfun f() {}\nconst B: int = 23"), "B")["23"]
+    #test(codegen_on("const A: int = 1\nfun f() {}\nconst B: int = 23"), "f")["-"]
+    fun const_value_text(self, name: str) -> str {
+        return match self.const_value_expr(name).map((e: Expr) => e.kind) { Some(ExprKind.IntLit(v, _, _, _)) => f"{v}", _ => "-" }
     }
 
     // `op` (`-`, `~` or `!`) on the value in %rax, whose result has type `t`
