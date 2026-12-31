@@ -1741,8 +1741,8 @@ impl CodeGen {
                 self.emit("call __panic")
             },
             Term.PanicAt(m, p) => {
-                self.load_temp(m, "rdi", temp_base)
-                self.load_temp(p, "rsi", temp_base)
+                // (at once: the place, a parameter, may be in %rdi)
+                self.load_words([m, p], temp_base)
                 self.emit("call __panic")
             },
         }
@@ -3141,6 +3141,8 @@ impl CodeGen {
     }
 
     // The %xmm register the temporary `t` lives in, or "".
+    #test(floats_in("rbx", "xmm2"), 1)["%xmm2"]
+    #test(floats_in("rbx", "xmm2"), 0)[""]
     fun xmm_home(var self, t: int32) -> str {
         let r = self.reg_of(t)
         return if text_has_xmm(r) { r } else { "" }
@@ -3271,6 +3273,9 @@ impl CodeGen {
     // The negated float `a` of the type `t` into `d`, in an %xmm register, its
     // sign bit turned by a mask from the constant pool; false when neither is in
     // one, which a general register does as well.
+    #test(floats_in("rbx", "r12"), 1, Type.TFloat(64), 0, 0)[false]
+    #test(floats_in("xmm2", "r12"), 1, Type.TFloat(64), 0, 0)[true]
+    #test(floats_in("rbx", "xmm2"), 1, Type.TFloat(64), 0, 0)[true]
     fun emit_float_neg(var self, d: int32, t: Type, a: int32, temp_base: int32) -> bool {
         let home = self.xmm_home(d)
         if home == "" && self.xmm_home(a) == "" && !self.held_in_xmm0(a) { return false }
@@ -3538,6 +3543,28 @@ impl CodeGen {
         }
         self.emit(format("testq {}, {}", r, r))
     }
+}
+
+// The lines that negating the float %t0 of the type `t` into %t1 makes, the two
+// living in the registers `a` and `d`.
+#test(Type.TFloat(64), "xmm2", "xmm3")[["\tmovapd %xmm2, %xmm3", "\txorpd .Lfc8000000000000000(%rip), %xmm3"]]
+#test(Type.TFloat(32), "xmm2", "xmm2")[["\txorpd .Lfc80000000(%rip), %xmm2"]]
+#test(Type.TFloat(64), "rbx", "xmm3")[["\tmovq %rbx, %xmm3", "\txorpd .Lfc8000000000000000(%rip), %xmm3"]]
+fun negation(t: Type, a: str, d: str) -> [str] {
+    var g = floats_in(a, d)
+    let _ = g.emit_float_neg(1, t, 0, 0)
+    return g.text
+}
+
+// A code generator whose temporaries %t0 and %t1 live in the registers `a` and
+// `d`.
+fun floats_in(a: str, d: str) -> CodeGen {
+    var g = codegen_on("fun main() {}")
+    g.temp_reg = [a, d]
+    g.temp_uses = [1, 1]
+    g.temp_remat = ["", ""]
+    g.temp_src = ["", ""]
+    return g
 }
 
 // What `alloc_regs` hands out (MYLA-1021): the registers' `names`, the

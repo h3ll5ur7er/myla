@@ -3408,6 +3408,7 @@ impl CodeGen {
     // -- expressions ------------------------------------------------------
 
     // The expression that the constant `name` is declared as.
+    #test(codegen_on("[int]"), "H")[None]
     fun const_value_expr(self, name: str) -> Option<Expr> {
         return match self.decls[self.const_ix.get(name)?].kind {
             DeclKind.ConstDecl(cn, ty, value, attrs, isp) => Some(value)
