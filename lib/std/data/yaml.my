@@ -1231,6 +1231,7 @@ pub fun resolve(text: str) -> Yaml {
 #test(Yaml.List([Yaml.Map([("k", Yaml.Str("v")), ("size", Yaml.Float(2.0))]), Yaml.List([Yaml.Bool(true)])]))["- k: v\n  size: 2.0\n- - true\n"]
 #test(Yaml.Map([("e", Yaml.Map([])), ("l", Yaml.List([]))]))["e: {}\nl: []\n"]
 #test(Yaml.Str("plain text"))["plain text\n"]
+#test(Yaml.Str("\"a"))["\"\\\"a\"\n"] // the first character escaped
 #test(Yaml.Str("123"))["\"123\"\n"]
 #test(Yaml.Str("on"))["\"on\"\n"]
 #test(Yaml.Str("a: b\n\tc \"d\""))["\"a: b\\n\\tc \\\"d\\\"\"\n"]
@@ -1882,6 +1883,9 @@ pub fun from_json(j: Json) -> Yaml {
 #test("a: 1\r\nb: 2\rc: é\nd: @")["4:4: an unexpected character"]
 #test("a, b: c]")["{\"a, b\":\"c]\"}"] // outside brackets, `,` and `]` are text
 #test("'a''b''''c'")["\"a'b''c\""]
+#test("a: 'x\r\n y'\r\n")["{\"a\":\"x y\"}"]
+#test("'x \t\n y'")["\"x y\""] // the blanks beside a fold go
+#test("a: b\n  :x\n")["{\"a\":\"b :x\"}"] // a `:` that starts a line, but no value
 fun json_text(text: str) -> str {
     return match parse(text) {
         Ok(v) => json_m.to_string(to_json(v))
