@@ -6019,6 +6019,12 @@ pub fun cpus_allowed() -> int64 {
     return n
 }
 
+// This process made another program (MYLA-1200): Windows has no such call:
+// UNSUPPORTED, and a caller starts it as a child.
+pub fun become_program(program: str, argv: [str]) -> int64 {
+    return -UNSUPPORTED
+}
+
 // This process in a job object of its own, whose one handle it holds, set
 // to kill every process in it when it closes (`JOB_OBJECT_LIMIT_KILL_ON_
 // JOB_CLOSE`, MYLA-819): what it starts from now on is in the job too, so

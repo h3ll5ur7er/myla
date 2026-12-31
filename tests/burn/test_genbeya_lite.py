@@ -68,7 +68,7 @@ class GenbeyaLite(unittest.TestCase):
         for base, _, names in os.walk(os.path.join(PROJECT, "src")):
             files += [os.path.relpath(os.path.join(base, n), PROJECT) for n in names if n.endswith(".my")]
         for f in sorted(files):
-            proc = _myla("test", f, "--root", "src")
+            proc = _myla("test", f)
             if "no #test cases found" in proc.stdout:
                 continue
             with self.subTest(file=f):

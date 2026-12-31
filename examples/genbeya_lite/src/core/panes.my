@@ -1,0 +1,54 @@
+// Where the user left the window's dividers, kept between runs in the
+// user's configuration directory (std.fs's `config_dir`): a JSON object of
+// the sidebar's width and the task pane's, in points.
+
+import std.fs as fs
+import std.path as path
+import std.data.json as json
+from std.data.json import Json
+
+#derive(Eq)
+pub struct Panes {
+    sidebar: float,
+    pane: float,
+}
+
+// The file the widths are kept in, "" where the system has no place for it.
+pub fun panes_file() -> str {
+    return match fs.config_dir() {
+        Some(dir) => path.join(path.join(dir, "genbeya_lite"), "panes.json")
+        None => ""
+    }
+}
+
+// The widths kept in `file`; None when there are none yet or it says
+// something else (then the window opens as it does the first time).
+pub fun read_panes(file: str) -> Option<Panes> {
+    return parse_panes(fs.read_to_string(file).unwrap_or(""))
+}
+
+#test("{\"sidebar\":180.5,\"pane\":420}")[Some(Panes { sidebar: 180.5, pane: 420.0 })]
+#test("{\"sidebar\":180.5}")[None]
+#test("{\"sidebar\":-3,\"pane\":420}")[None]
+#test("{\"sidebar\":\"wide\",\"pane\":420}")[None]
+#test("")[None]
+fun parse_panes(text: str) -> Option<Panes> {
+    let doc = json.parse(text).ok()?
+    let sidebar = width_of(doc, "sidebar")?
+    let pane = width_of(doc, "pane")?
+    return Some(Panes { sidebar: sidebar, pane: pane })
+}
+
+// The width `key` names, a number no window's divider is past.
+fun width_of(doc: Json, key: str) -> Option<float> {
+    let w = json.field(doc, key)?.as_float()?
+    return if w > 0.0 && w < 100000.0 { Some(w) } else { None }
+}
+
+// `p` kept in `file`, its directory made when it isn't there. A file that
+// can't be written loses nothing but the widths: said to nobody.
+pub fun write_panes(file: str, p: Panes) {
+    let text = json.to_string(json.obj([("sidebar", Json.Float(p.sidebar)), ("pane", Json.Float(p.pane))]))
+    let made = fs.make_dir_all(path.parent(file).unwrap_or("."))
+    let written = fs.write_to_file(file, text + "\n")
+}

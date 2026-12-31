@@ -169,10 +169,7 @@ fun addresses() -> [str] {
     if named.len() > 0 {
         files.push(named)
     }
-    var config = env("XDG_CONFIG_HOME")
-    if config.len() == 0 {
-        config = env("HOME") + "/.config"
-    }
+    let config = fs.config_dir().unwrap_or("")
     var machine = ""
     for p in ["/etc/machine-id", "/var/lib/dbus/machine-id"] {
         if machine.len() == 0 {

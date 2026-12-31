@@ -21,7 +21,7 @@ From [[Getting-started]].
 
 **Run a program**
 
-- `run` builds the program, as `myla build --checked` does, and runs it with the arguments and the standard streams, exiting with its exit status (0, or the code passed to `std.process.exit`). The build goes into a cache (`~/.cache/myla/run/`, a project's `build/run/`), so a second run of an unchanged program starts at once; without `as` and `ld` it says so in a line and interprets ([[MYLA-1180]]). `interp` interprets the program instead, building nothing: the same output, but a runtime error shows its source line, recursion stops at 2,500 calls, and tasks run one at a time (`MYLA_SCHED`, `MYLA_TIME`, [[Language/Concurrency]]). A compile error or runtime error prints a diagnostic and exits 1; the carets underline what the error is about: A compile error or runtime error prints a diagnostic and exits 1; the carets underline what the error is about:
+- `run` builds the program, as `myla build --checked` does, and runs it with the arguments and the standard streams, exiting with its exit status (0, or the code passed to `std.process.exit`). The build goes into a cache (`~/.cache/myla/run/`, a project's `build/run/`), so a second run of an unchanged program starts at once; without `as` and `ld` it says so in a line and interprets ([[MYLA-1180]]). `interp` interprets the program instead, building nothing: the same output, but recursion stops at 2,500 calls, and tasks run one at a time (`MYLA_SCHED`, `MYLA_TIME`, [[Language/Concurrency]]). A compile error or runtime error prints a diagnostic and exits 1; the carets underline what the error is about: A compile error or runtime error prints a diagnostic and exits 1; the carets underline what the error is about:
 
 **The commands**
 

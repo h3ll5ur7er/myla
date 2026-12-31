@@ -11,6 +11,7 @@
 // which asks first while a file has unsaved changes.
 
 import std.path as path
+import std.task as task
 import ui
 import msg as tr
 import std.i18n as i18n
@@ -26,6 +27,7 @@ from core.store import TaskFile, Stamp, Board, task_files
 from core.wiki import Page, Index, Resolved, page_names, resolve, tree_order
 from core.check import Report
 from core.edit import labels_in_use
+from core.panes import Panes, read_panes, write_panes
 from app.jobs import Start, Batch, Saved, Created, LoadReports, load, recheck, check
 from app.nav import Leave, link_destination, exists_below
 from app.editing import Answer
@@ -97,6 +99,8 @@ pub enum Msg {
     // the dividers moved: the sidebar's width, the pane's
     SidebarAt(float)
     PaneAt(float)
+    // the dividers at rest since the move of that number: their places kept
+    PanesRest(int)
     // MYLA-1308: the question about moving to done shown or not, its yes
     Asking(bool)
     Confirm
@@ -147,10 +151,12 @@ pub struct App {
     search: search.Results,
     history: History,
     palette: bool,
-    // the panes' widths in points (kept for the run: std has no place for
-    // a user's settings yet)
+    // the panes' widths in points, the file they are kept in between runs
+    // ("": they aren't, as in a test) and how often they were moved
     sidebar_at: float,
     pane_at: float,
+    panes_file: str,
+    pane_moves: int,
     // MYLA-1308: the moves waiting for a yes, and the last moves made
     asking: bool,
     ask: Plan,
@@ -177,7 +183,7 @@ pub fun app_at(root: str) -> App {
                  page: wiki_page.no_page(), leaving: None, after_save: None, dirty: [:], new_file: new_file.closed_form([], []), pane_before: 0.0,
                  filter: no_filter(), filter_focus: false, offer: filter_bar.no_offer(),
                  search: search.search_of(""), history: no_history(), palette: false,
-                 sidebar_at: SIDEBAR_WIDTH as float, pane_at: PANE_WIDTH as float,
+                 sidebar_at: SIDEBAR_WIDTH as float, pane_at: PANE_WIDTH as float, panes_file: "", pane_moves: 0,
                  asking: false, ask: plan(default_settings(), [], [], ""), undo: [],
                  checks: [], checks_shown: false, watch_ms: 0, lang: "", cat: None }
 }
@@ -461,10 +467,48 @@ impl App {
                 self.asking = false
                 return self.carry_out(self.ask.asking, self.ask.to, cx)
             }
-            SidebarAt(x) => { self.sidebar_at = x }
-            PaneAt(x) => { self.pane_at = x }
+            SidebarAt(x) => {
+                self.sidebar_at = x
+                return self.panes_moved(cx)
+            }
+            PaneAt(x) => {
+                self.pane_at = x
+                return self.panes_moved(cx)
+            }
+            PanesRest(n) => { if n == self.pane_moves { return [self.keep_panes()] } }
         }
         return []
+    }
+}
+
+impl App {
+    // The dividers where the user left them in the last run, and kept in
+    // `file` from now on.
+    fun remember_panes(var self, file: str) {
+        self.panes_file = file
+        if let Some(p) = read_panes(file) {
+            self.sidebar_at = p.sidebar
+            self.pane_at = p.pane
+        }
+    }
+
+    // A divider moved: a drag moves it many times a second, so its place is
+    // kept once it has rested a moment.
+    fun panes_moved(var self, cx: Context<Msg, ()>) -> [Job] {
+        if self.panes_file == "" {
+            return []
+        }
+        self.pane_moves += 1
+        let n = self.pane_moves
+        return [cx.perform(async () => { await task.sleep(300) }, (u: ()) => Msg.PanesRest(n))]
+    }
+
+    fun keep_panes(self) -> Job {
+        // (the pane's own width while a source widens it)
+        let pane = if self.pane_before > 0.0 { self.pane_before } else { self.pane_at }
+        let file = self.panes_file
+        let panes = Panes { sidebar: self.sidebar_at, pane: pane }
+        return ui.job(async () => { write_panes(file, panes) })
     }
 }
 

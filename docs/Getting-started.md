@@ -74,7 +74,7 @@ Read the first line, look at the marked place, fix the first error first, and ru
 | `myla test file.my` | runs the file's tests ([[Language/Attributes-and-testing]]) |
 | `myla check file.my` | looks for errors without running |
 | `myla build file.my -o name` | makes a program file you can start and give away |
-| `myla interp file.my [arguments]` | runs without building; runtime errors also show the source line |
+| `myla interp file.my [arguments]` | runs without building |
 | `myla repl` | an interactive session: type a line, see its value |
 | `myla new name` | starts a [project](#projects) |
 

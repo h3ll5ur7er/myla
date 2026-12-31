@@ -32,6 +32,7 @@ import msg
 from ui import options, run_titled, TitleBar
 from core.store import read_settings, task_files, read_sources, wiki_pages, index_of
 from core.check import check_board, summary
+from core.panes import panes_file
 from app.model import Msg, app_at, window_title
 from app.headless import summary as headless_summary, picture, measure
 from app.edit_headless import edit_pictures, measure_editing
@@ -174,6 +175,11 @@ async fun main() {
             // the files on disk are looked at once a second
             var start = app_at(root)
             start.watch_ms = 1000
+            // the dividers where the user left them (a headless window's
+            // stay where a test finds them)
+            if process.env("MYLA_WINDOW") != Some("headless") {
+                start.remember_panes(panes_file())
+            }
             // the system's language (MYLA_LOCALE, LANG, …), the title's too
             start.speak("")
             let (a, _) = await run_titled(start, (), o, [Msg.Load], w, window_title)

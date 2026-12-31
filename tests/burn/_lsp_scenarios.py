@@ -686,6 +686,13 @@ class ProjectScenarios(LspRequestHelpers):
         uri = self.open_src("src/main.my", APP_MAIN)
         self.assertEqual(self.client.diagnostics(1), {uri: []})
 
+    def test_a_file_of_tests_resolves_from_src(self):
+        # as `myla test` loads it (MYLA-1325)
+        self.write_in(self.root, "src/util/strings.my", 'pub fun shout(s: str) -> str {\n    return s + "!"\n}\n')
+        uri = self.open_src("tests/shout_test.my", 'import geo\nimport util.strings as strings\n\n'
+                            'fun f() -> str {\n    return strings.shout(f"{geo.area(2)}")\n}\n')
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+
     def test_an_error_in_a_dependency_is_published_for_its_file(self):
         self.write_in(self.geo, "src/shapes.my", SHAPES.replace("return area(s.side)", 'return "side"'))
         uri = self.open_src("src/main.my", APP_MAIN)

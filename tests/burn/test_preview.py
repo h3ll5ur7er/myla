@@ -355,9 +355,29 @@ class ServingTests(unittest.TestCase):
         err = msg["error"]
         self.assertIn("index", err["message"])
         # absolute, with `/` on every platform, as the tools show paths
-        self.assertEqual((err["file"], err["line"]), (shown(os.path.join(_REPO, GALLERY)), 41))
+        self.assertEqual((err["file"], err["line"]), (shown(os.path.join(_REPO, GALLERY)), 45))
         self.assertIsNone(s.next(20))
         self.assertEqual(s.close(), 1)
+
+    def test_stderr_comes_through_as_the_program_writes_it(self) -> None:
+        # MYLA-1285: a preview's own `eprintln` while it runs, not at its end
+        s = self.start("the_form")
+        self.hello_and_first(s, "the_form")
+        err: queue.Queue = queue.Queue()
+        threading.Thread(target=lambda: [err.put(line) for line in s.proc.stderr], daemon=True).start()
+        for node_id in ("wifi", "boom"):
+            node = self.tree_node(s, node_id)
+            x, y = node["x"] + node["w"] / 2, node["y"] + node["h"] / 2
+            s.send({"pointer": "down", "x": x, "y": y, "button": "left"})
+            s.send({"pointer": "up", "x": x, "y": y, "button": "left"})
+            if node_id == "wifi":
+                try:
+                    self.assertEqual(err.get(timeout=20), "wifi true \u00fc\n")
+                except queue.Empty:
+                    self.fail("nothing on stderr while the preview runs")
+                self.assertIsNone(s.proc.poll(), "it still runs")
+        self.assertIn("index", err.get(timeout=20))
+        self.assertRegex(err.get(timeout=20), r"gallery\.my:%d:" % 45)
 
     def test_the_process_ends_when_its_input_closes(self) -> None:
         s = self.start("ticking")
