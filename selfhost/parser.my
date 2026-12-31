@@ -1,18 +1,17 @@
-// parser.my — the Myla parser (mirror of src/myla/parser.py).
+// parser.my — the Myla parser.
 //
-// Recursive descent with a layered precedence grammar. A syntax error is
-// Python's ParseError: `fail` keeps it as pending (message and position as in
-// parser.py) and jumps to EOF, where every loop ends, so the parse unwinds as
-// Python's exception does. A block, an impl or trait body and the program are
-// where Python catches it: after the statement, member or declaration, they
-// record the pending error, go back to where it was found and skip to the next
-// one (`recovered`, `sync`), up to MAX_ERRORS errors (MYLA-65, D80). Every node is stamped with a unique NodeId and the
-// 1-based source position of the token Python's `.at(...)` uses, so the checker
-// reproduces diagnostic positions byte-for-byte, and with the range of the
-// tokens consumed for it (MYLA-65): from its position, or from where its left
-// operand began, to the end of the last token consumed when it is built.
-// Parser desugarings are preserved exactly: `|>` -> Call, `return a, b` -> Return(TupleLit), adjacent
-// `<`/`>` -> shift Binary, char literal -> IntLit(is_char=true).
+// Recursive descent with a layered precedence grammar. A syntax error unwinds
+// the parse: `fail` keeps it as pending and jumps to EOF, where every loop
+// ends. A block, an impl or trait body and the program are where it is
+// caught: after the statement, member or declaration, they record the pending
+// error, go back to where it was found and skip to the next one (`recovered`,
+// `sync`), up to MAX_ERRORS errors (MYLA-65, D80). Every node is stamped with
+// a unique NodeId and the 1-based source position its diagnostics name, and
+// with the range of the tokens consumed for it (MYLA-65): from its position,
+// or from where its left operand began, to the end of the last token consumed
+// when it is built. Parser desugarings are preserved exactly: `|>` -> Call,
+// `return a, b` -> Return(TupleLit), adjacent `<`/`>` -> shift Binary, char
+// literal -> IntLit(is_char=true).
 
 from .tokens import Token, TokenKind, Diag, SrcSpan, MAX_ERRORS, no_span
 from .lexer import lex, lex_with, lex_qualified, lex_lazy, lex_part
@@ -281,6 +280,29 @@ const SYNC_DECL: int32 = 2
 #test(TokenKind.LET)[false]
 fun is_decl_start(k: TokenKind) -> bool {
     return k == TokenKind.FUN || k == TokenKind.ACTOR || k == TokenKind.ASYNC || k == TokenKind.STRUCT || k == TokenKind.ENUM || k == TokenKind.IMPL || k == TokenKind.TRAIT || k == TokenKind.TYPEALIAS || k == TokenKind.CONST || k == TokenKind.IMPORT || k == TokenKind.FROM || k == TokenKind.PUB || k == TokenKind.HASH
+}
+
+// Whether `src` begins with a declaration, not a statement: what an input of
+// the REPL is (MYLA-2554). `async let` and `async () => …` are none, and
+// `view` is one before a name and `(` only.
+#test("fun f() {}")[true]
+#test("\npub struct P {}")[true]
+#test("#test(1)[2]\nfun f(x: int) -> int { return x + 1 }")[true]
+#test("actor A { n: int }")[true]
+#test("async fun f() {}")[true]
+#test("view v() { body { spacer() } }")[true]
+#test("async let x = f()")[false]
+#test("async () => await f()")[false]
+#test("view(x)")[false]
+#test("let x = 1")[false]
+#test("f(1)")[false]
+#test("\"")[false] // doesn't lex
+pub fun begins_declaration(src: str) -> bool {
+    var p = parser_on(src)
+    if p.toks.len() == 0 { return false }
+    p.skip_newlines()
+    if p.check(TokenKind.ASYNC) { return p.peek_kind_at(1) == TokenKind.FUN }
+    return is_decl_start(p.peek().kind) || p.at_view()
 }
 
 // The tokens that begin a statement other than an expression.
