@@ -52,7 +52,8 @@ pub fun menu_scroll(content: View) -> View {
 
 // What a scroll view keeps across frames, by element (internal): its
 // offset in points, the size of its content and its viewport at the last
-// layout, the target last brought into view and the focus last seen.
+// layout, whether it shows bars, the target last brought into view and the
+// focus last seen.
 #derive(Eq)
 pub struct ScrollState {
     priv x: float,
@@ -60,6 +61,7 @@ pub struct ScrollState {
     content: Size,
     priv view: Rect,
     priv axes: ScrollAxes,
+    priv bars: bool,
     priv target: str,
     priv focus_seen: int,
     priv picked: str,
@@ -150,7 +152,8 @@ const MIN_THUMB: float = 24.0
 
 // Content that scrolls: its children one under another (`.Horizontal`: side
 // by side), at their own size, seen through the space the view is offered.
-// `bars: false` hides the scroll bars.
+// `bars: false` leaves the scroll bars out; with them, a press at the edge
+// where one is drawn is the bar's.
 pub fun scroll_view(axes: ScrollAxes = ScrollAxes.Vertical, bars: bool = true, spacing: int = 8, children: [View] = []) -> View {
     let content = if axes == ScrollAxes.Horizontal {
         hstack(spacing: spacing, alignment: VAlign.Top, children: children)
@@ -214,7 +217,7 @@ fun content_proposal(a: ScrollAxes, w: Option<float>, h: Option<float>) -> Propo
 }
 
 pub fun fresh_state(a: ScrollAxes) -> ScrollState {
-    return ScrollState { x: 0.0, y: 0.0, content: size(0.0, 0.0), view: rect(0.0, 0.0, 0.0, 0.0), axes: a, target: "", focus_seen: 0, picked: "" }
+    return ScrollState { x: 0.0, y: 0.0, content: size(0.0, 0.0), view: rect(0.0, 0.0, 0.0, 0.0), axes: a, bars: true, target: "", focus_seen: 0, picked: "" }
 }
 
 // `x` within 0 and `most`, on the device's pixels at `k` (never past
@@ -321,6 +324,7 @@ impl Engine {
         let eid = v.eid
         var st = self.scroll.states.get(eid).unwrap_or(fresh_state(spec.axes))
         st.axes = spec.axes
+        st.bars = spec.bars
         st.view = cur
         st.content = size(cur.width, cur.height)
         let inner = clip.intersect(cur)
@@ -339,7 +343,10 @@ impl Engine {
                 want = self.rect_where(start, (n) => n.id == target)
             }
             st.target = target
-            let f = self.focused
+            // what the keys reach: the one picked in a popover that leaves the
+            // focus outside, else the focus
+            let p = self.overlay.pick
+            let f = if p > 0 && self.rect_where(start, (n) => n.eid == p).is_some() { p } else { self.focused }
             if f > 0 && f != st.focus_seen && f != eid {
                 if let Some(r) = self.rect_where(start, (n) => n.eid == f) {
                     want = Some(r)
@@ -495,6 +502,9 @@ impl ScrollWorld {
     priv fun bar_at(self, nodes: [Node], x: float, y: float) -> Option<(int, bool, Rect)> {
         for i in scrolls_under(nodes, x, y) {
             let Some(st) = self.states.get(nodes[i].eid) else {
+                continue
+            }
+            if !st.bars {
                 continue
             }
             for vertical in [true, false] {

@@ -7,7 +7,7 @@
 import std.test as t
 from std.window import Key, Event, Button, modifiers
 import ui
-from ui import by, Model, Context, Job, View, Role, AccessState, vstack, hstack, text, button, picker, menu_button, item, separator, submenu, menu_picker
+from ui import by, Point, Model, Context, Job, View, Role, AccessState, vstack, hstack, text, button, picker, menu_button, item, separator, submenu, menu_picker, no_action
 
 #derive(Eq)
 enum Msg { Did(str), Size(str) }
@@ -253,4 +253,165 @@ async fun a_menu_picker_shows_the_choice_and_opens_a_menu() {
     await app.key(.Home)
     await app.key(.Enter)
     t.expect_eq(app.model().size, "Small")
+}
+
+// The rectangle of the text `s` drawn inside the element `q` (a picker, an
+// item), whose texts aren't elements of the tree.
+fun title_rect(app: ui.TestApp<Doc, Msg, ()>, q: ui.by.Query, s: str) -> ui.Rect {
+    var a = app
+    let box = a.find(q).rect
+    // the last drawn: a menu's, over what it covers
+    var found = box
+    for n in a.rt.nodes {
+        if n.role == Role.Text && n.label == s && n.rect.x >= box.x && n.rect.y >= box.y && n.rect.max_y() <= box.max_y() {
+            found = n.rect
+        }
+    }
+    t.expect(found != box)
+    return found
+}
+
+#test
+async fun a_menu_picker_s_menu_lies_over_it_the_choice_on_the_title() {
+    for choice in ["Small", "Medium", "Large"] {
+        var d = doc()
+        d.size = choice
+        var app = ui.test(d, ())
+        let picker = app.find(by.id("size"))
+        let title = title_rect(app, by.id("size"), choice)
+        await app.press(by.text(choice))
+        let item = by.within(by.role(Role.Menu), by.label(choice))
+        let over = title_rect(app, item, choice)
+        t.expect_eq(f"{over.x},{over.y}", f"{title.x},{title.y}")
+        // it covers the button, and the choice is the one highlighted
+        t.expect(app.find(by.role(Role.Menu)).rect.max_x() >= picker.rect.max_x())
+        t.expect(app.find(item).focused)
+    }
+}
+
+#test
+async fun near_an_edge_the_picker_s_menu_stays_in_the_window() {
+    // the first choice, two more below it, 16 points above the bottom
+    var d = doc()
+    d.size = "Small"
+    var app = ui.test(d, ())
+    let below = app.find(by.id("size")).rect.max_y() + 16.0
+    app = app.size(320, below as int)
+    await app.press(by.text("Small"))
+    let menu = app.find(by.role(Role.Menu)).rect
+    t.expect_eq(menu.max_y(), below - 4.0)
+    t.expect(app.find(by.within(by.role(Role.Menu), by.label("Small"))).focused)
+}
+
+// The pointer moved in a straight line from `a` to `b`, `n` steps.
+async fun drawn(app: ui.TestApp<Doc, Msg, ()>, a: Point, b: Point, n: int) -> ui.TestApp<Doc, Msg, ()> {
+    var x = app
+    for i in 0..n + 1 {
+        let f = (i as float) / (n as float)
+        await x.send(Event.PointerMove(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f))
+    }
+    return x
+}
+
+#test
+async fun a_submenu_stays_while_the_pointer_heads_for_it() {
+    // unlocked, so that Print below Export is reached by a diagonal
+    var app = ui.test(doc(), ()).size(480, 300)
+    await app.press(by.label("File"))
+    await app.hover(by.label("Export"))
+    let export = app.find(by.label("Export")).rect
+    let print = app.find(by.label("Print")).rect
+    let png = app.find(by.label("PNG")).rect
+    // from the item's lower edge, over Print, to the submenu's last item
+    let start = Point { x: export.center().x, y: export.max_y() - 2.0 }
+    let goal = Point { x: png.x + 20.0, y: png.max_y() - 2.0 }
+    let cross = start.y + (goal.y - start.y) * (print.max_x() - 4.0 - start.x) / (goal.x - start.x)
+    t.expect(cross > print.y)
+    app = await drawn(app, start, goal, 24)
+    t.expect_eq(app.count(by.role(Role.Menu)), 2)
+    t.expect(app.find(by.label("PNG")).focused)
+    // straight down is not toward it: Print is highlighted at once
+    await app.hover(by.label("Export"))
+    app = await drawn(app, export.center(), print.center(), 6)
+    t.expect_eq(app.count(by.role(Role.Menu)), 1)
+    t.expect(app.find(by.label("Print")).focused)
+}
+
+#test
+async fun a_pointer_that_stops_on_the_way_takes_the_item_under_it() {
+    var app = ui.test(doc(), ()).size(480, 300)
+    await app.press(by.label("File"))
+    await app.hover(by.label("Export"))
+    let export = app.find(by.label("Export")).rect
+    let print = app.find(by.label("Print")).rect
+    let start = Point { x: export.center().x, y: export.max_y() - 2.0 }
+    app = await drawn(app, start, Point { x: print.max_x() - 10.0, y: print.y + 3.0 }, 8)
+    t.expect_eq(app.count(by.role(Role.Menu)), 2)
+    app.advance(200)
+    t.expect_eq(app.count(by.role(Role.Menu)), 2)
+    app.advance(200)
+    t.expect_eq(app.count(by.role(Role.Menu)), 1)
+    t.expect(app.find(by.label("Print")).focused)
+}
+
+// Rows whose menu is a function, which must only run while `may` is true.
+struct Rows { may: bool, did: [str] }
+
+impl Model<Msg, ()> for Rows {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Did(s) => { self.did.push(s) }
+            Size(s) => { self.may = s == "may" }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let may = self.may
+        return vstack(alignment: .Leading) {
+            button("Allow", cx.send(.Size("may"))).id("allow")
+            for r in ["one", "two"] {
+                button(r, no_action())
+                    .id(r)
+                    .context_menu_of(() => {
+                        if !may {
+                            panic("a menu built while it is closed")
+                        }
+                        return [
+                            item(f"Rename {r}", cx.send(.Did(f"rename {r}"))).shortcut("f2"),
+                            submenu("More", items: [item(f"Copy {r}", cx.send(.Did(f"copy {r}")))]),
+                        ]
+                    })
+            }
+        }
+        .fill(alignment: .TopLeading)
+    }
+}
+
+#test
+async fun a_menu_from_a_function_is_built_when_it_opens() {
+    var app = ui.test(Rows { may: false, did: [] }, ())
+    // frames, the pointer and the focus on the rows: nothing built, and its
+    // items' keys do nothing
+    await app.hover(by.id("one"))
+    await app.press(by.id("one"))
+    await app.key(.F(2))
+    t.expect_eq(app.model().did.len(), 0)
+    await app.press(by.id("allow"))
+    await app.secondary_press(by.id("two"))
+    let at = app.find(by.id("two")).rect.center()
+    t.expect_eq(app.find(by.role(Role.Menu)).rect.x, at.x.round())
+    // the keys are shown beside the title
+    t.expect(app.rt.nodes.any((n) => n.role == Role.Text && n.label == "F2"))
+    await app.press(by.label("Rename two"))
+    t.expect_eq(last(app.model().did), "rename two")
+    t.expect(!app.exists(by.role(Role.Menu)))
+    // from the menu key, around the focus, its submenu too
+    await app.press(by.id("one"))
+    await app.key(.Unknown(65383))
+    t.expect(app.find(by.label("Rename one")).focused)
+    await app.key(.Down)
+    await app.key(.Right)
+    await app.key(.Enter)
+    t.expect_eq(last(app.model().did), "copy one")
 }

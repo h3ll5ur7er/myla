@@ -603,7 +603,16 @@ impl Interaction {
             Key(_, _, true) | Text(_) => { self.clicks = 0 }
             _ => {}
         }
-        let acts = self.dispatch(nodes, e, k)
+        var acts = self.dispatch(nodes, e, k)
+        if self.overlay.keep >= 0 {
+            // a press in a popover that leaves the focus where it is
+            self.mark(self.marks.pressed, self.marks.hovered, self.overlay.keep)
+            self.overlay.keep = -1
+        }
+        if self.overlay.before.len() > 0 {
+            acts = self.overlay.before.concat(acts)
+            self.overlay.before = []
+        }
         match e {
             // (typed where it was composed)
             Text(_) => { self.composer = 0 }
@@ -930,7 +939,7 @@ impl Interaction {
     // the focus (the caret stays), so that its context menu's commands act
     // on it; on a page of rich text, the page takes it.
     priv fun focus_for_menu(var self, nodes: [Node], x: float, y: float) {
-        if self.overlay.layers.len() > 0 {
+        if self.top_layer() >= 0 {
             return
         }
         let h = hit(nodes, x, y)
@@ -952,7 +961,7 @@ impl Interaction {
     // points that what the pointer hits is inside of (or around), none
     // while a layer (a menu, a dialog) is open.
     priv fun double_click_at(self, nodes: [Node], x: float, y: float) -> [Action] {
-        if self.overlay.layers.len() > 0 {
+        if self.top_layer() >= 0 {
             return []
         }
         let h = hit(nodes, x, y)

@@ -494,7 +494,7 @@ view settings() {
 | `cursor(c: Cursor)` | the shape of the mouse pointer over it |
 | `tooltip(text)` | a hint that appears when the pointer rests on it |
 
-A picker with many choices is better as a menu: `.picker_style(menu_picker)`. To change how a control looks, see [Your own look](#your-own-look).
+A picker with many choices is better as a menu: `.picker_style(menu_picker)`. The menu opens over the picker, with the chosen entry where the picker shows it. To change how a control looks, see [Your own look](#your-own-look).
 
 ## Text input
 
@@ -656,10 +656,11 @@ view file_menu() {
 | --- | --- |
 | `menu_button(label) { … }` | a button that opens a menu |
 | `.context_menu() { … }` | a menu for a secondary click on the view (also the menu key, or shift+F10) |
+| `.context_menu_of(() => [ … ])` | the same, its entries made only when it opens: for the rows of a long list. The keys of its entries are shown, but work only if a [shortcut](#keys-and-commands) says so too |
 | `item(title, action: Action)` | an entry; `.checked(yes)` puts a check mark before it, `.disabled()` fades it |
 | `separator()`, `submenu(title) { … }` | a line; an entry that opens another menu |
 
-A menu that is longer than the window scrolls.
+A menu that is longer than the window scrolls. A submenu stays open while the pointer is on its way to it, also across other entries.
 
 ### Dialogs
 
@@ -685,13 +686,43 @@ view asking_delete(delete: Action) {
 | --- | --- |
 | `alert(title, message, is_presented: Binding<bool>) { … }` | a question with buttons, one under the other when they don't fit side by side; without any, an OK |
 | `dialog(is_presented: Binding<bool>) { … }`, `sheet(is_presented: Binding<bool>) { … }` | anything in the middle, or at the top, of the window; nothing else can be used meanwhile |
-| `popover(is_presented: Binding<bool>, placement: Placement = .Below) { … }` | something beside the view; a click elsewhere closes it |
+| `popover(is_presented: Binding<bool>, placement: Placement = .Below, takes_focus: bool = true) { … }` | something beside the view; a click elsewhere closes it |
 
-`alert_button(title, action: Action, role: ButtonRole = .Normal) -> AlertButton`: `Default` is pressed by Enter, `Cancel` by Escape, `Destructive` is red. `Placement` is `Below`, `Above`, `Leading`, `Trailing`, `Center` or `Top`.
+`alert_button(title, action: Action, role: ButtonRole = .Normal) -> AlertButton`: `Default` is pressed by Enter, `Cancel` by Escape, `Destructive` is red. `Placement` is `Below`, `Above`, `Leading`, `Trailing`, `Over` (on the view itself), `Center` or `Top`.
+
+A popover takes the keyboard when it opens. With `takes_focus: false` the text field it belongs to keeps it, so you can offer suggestions while someone types:
+
+```myla
+from ui import View, Binding, text_field, item, vstack
+
+view fruit_field(all: [str]) {
+    state name = ""
+    state shut = false
+
+    body {
+        let found = all.filter((x) => name.len() > 0 && x.starts_with(name))
+        text_field("Fruit", Binding { value: name, set: (s) => action { name = s; shut = false } })
+            .popover(is_presented: Binding { value: found.len() > 0 && !shut, set: (open) => action { shut = !open } }, takes_focus: false) {
+                vstack(spacing: 0) {
+                    for x in found { item(x) { name = x; shut = true } }
+                }
+            }
+    }
+}
+```
+
+Up and Down pick one of the buttons or items in it, Enter takes the one picked, Escape closes it. While none is picked, Enter does what it does in the field. A click elsewhere closes it and also does what it does there.
 
 ### Keys and commands
 
 `.shortcut(chord: str, action: Action)` on any view reacts to keys while the view is there. A chord is written `ctrl+s`, `ctrl+shift+p`, `f2`, `alt+enter`; `cmd+` is the platform's usual one (ctrl on Linux and Windows). A text field keeps the keys it needs itself.
+
+`.focused_shortcut(chord: str, action: Action)` is the same, but the keys work only while the focus is inside the view, and before the same keys of any other view. So a field can have an Escape of its own, also in a dialog, which Escape would close otherwise:
+
+```myla fragment
+text_field("Title", $draft)
+    .focused_shortcut("escape") { editing = false }
+```
 
 A `Command` is something your program can do, with a name and keys. One list of them serves as shortcuts, menu and search:
 
@@ -1004,6 +1035,9 @@ view choices() {
 | `progress_style(f)` | `ProgressState`: `label`, `fraction` (`None` when unknown), `phase` | `bar_progress` |
 | `link_style(f)` | `LinkState`: like a button's | `underlined_link` |
 | `tab_style(f)` | `TabState`: `title`, `selected`, `hovered`, `pressed`, `focused` | `underlined_tab` |
+| `menu_item_style(f)` | `MenuItemState`: `label`, `shortcut` (its keys as text), `checked`, `checks` (whether entries here keep room for a check mark), `submenu`, `highlighted`, `enabled` | `standard_menu_item` |
+| `palette_row_style(f)` | the same, for a row of the command palette | `standard_menu_item` |
+| `panel_style(f)` | `PanelState`: `content`, `kind` (`PanelKind`: `Popover`, `Dialog`, `Sheet`, `Alert`, `Palette`, `Menu`) | `standard_panel` |
 
 Parts to build styles from:
 
@@ -1383,7 +1417,7 @@ Leave `ui.atspi` and `ui.uia` on in every program other people use: people who d
 | `ui.scroll`, `ui.list`, `ui.containers` | `scroll_view`, `ScrollAxes`; `list`, `grid`, `grid_list`; `split`, `SplitKeep`, `tabs`, `tab`, `TabItem`, `TabState`, `underlined_tab`, `tree` |
 | `ui.textfield`, `ui.textarea` | `caret_x`, `offset_at`, `BLINK_NS`; `text_editor`, `framed_editor`, `plain_editor`, `TextEditorState` |
 | `ui.richtext`, `ui.markdown` | `Span`, `span`, `LinkLook`, `link_look`, `rich_text`, `measured_rows`; `markdown`, `parse_markdown`, `Block`, `Inline`, `Item` |
-| `ui.overlay`, `ui.menu` | `Placement`, `ButtonRole`, `AlertButton`, `alert_button`, `TOOLTIP_NS`; `item`, `separator`, `submenu`, `menu_button`, `menu_picker`, `glyph`, `GlyphShape` |
+| `ui.overlay`, `ui.menu` | `Placement`, `ButtonRole`, `AlertButton`, `alert_button`, `TOOLTIP_NS`, `PanelKind`, `PanelState`, `standard_panel`; `item`, `separator`, `submenu`, `menu_button`, `menu_picker`, `glyph`, `GlyphShape`, `MenuItemState`, `standard_menu_item` |
 | `ui.shortcuts`, `ui.palette` | `Chord`, `Command`, `command`, `menu_from`, `parse_chord`, `chord_text`; `fuzzy_score` |
 | `ui.motion` | `Animation`, `Transition`, `Edge`, `MotionSetting`, `with_animation` |
 | `ui.binding`, `ui.local`, `ui.dnd` | `Binding`, `constant`; `local`; the types and functions of drag and drop |

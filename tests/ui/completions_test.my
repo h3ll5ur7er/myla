@@ -1,0 +1,203 @@
+// A popover that leaves the focus and the keys where they are (MYLA-1361):
+// completions under a text field. The field keeps the typing; Up and Down
+// pick in the list, Enter takes the one picked and is the field's own while
+// none is, Escape closes the list; a press on one leaves the focus in the
+// field, a press elsewhere closes the list and does what it does. In a
+// dialog too, where nothing behind takes a press. On both runners.
+
+import std.test as t
+from std.window import Event, Button
+import ui
+from ui import by, Model, Context, Job, View, AccessState, Binding, vstack, text_field, button, item, scroll_view
+
+#derive(Eq)
+enum Msg { Typed(str), Took(str), Shut(bool), Submit, Behind, Asked(bool) }
+
+const WORDS: str = "banana,bean,beet,berry,bread,butter"
+
+struct Form {
+    text: str,
+    shut: bool,
+    did: [str],
+    in_dialog: bool,
+    asking: bool,
+}
+
+impl Model<Msg, ()> for Form {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Typed(s) => {
+                self.text = s
+                self.shut = false
+            }
+            Took(s) => {
+                self.did.push(s)
+                self.text = s
+                self.shut = true
+            }
+            Shut(open) => { self.shut = !open }
+            Submit => { self.did.push("submit") }
+            Behind => { self.did.push("behind") }
+            Asked(b) => { self.asking = b }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let typed = self.text
+        let offered = if typed.len() > 0 && !self.shut { WORDS.split(",").filter((w) => w.starts_with(typed)) } else { [] }
+        let field = text_field("Word", cx.bind(typed, Msg.Typed))
+            .on_submit(cx.send(.Submit))
+            .id("word")
+            .popover(is_presented: Binding { value: offered.len() > 0, set: (b: bool) => cx.send(.Shut(b)) }, takes_focus: false) {
+                scroll_view {
+                    vstack(spacing: 0) {
+                        for w in offered { item(w, cx.send(.Took(w))).id(w) }
+                    }
+                }.frame(height: 60)
+            }
+        return vstack(spacing: 8, alignment: .Leading) {
+            button("Behind", cx.send(.Behind)).id("behind")
+            if self.in_dialog {
+                button("Ask", cx.send(.Asked(true))).id("ask").dialog(is_presented: cx.bind(self.asking, Msg.Asked)) { field }
+            } else {
+                field
+            }
+        }
+    }
+}
+
+fun form(in_dialog: bool) -> ui.TestApp<Form, Msg, ()> {
+    return ui.test(Form { text: "", shut: false, did: [], in_dialog: in_dialog, asking: in_dialog }, ())
+}
+
+// What was done, as words.
+fun done(app: ui.TestApp<Form, Msg, ()>) -> str {
+    var a = app
+    return a.model().did.join(" ")
+}
+
+// The words offered, the one picked in brackets.
+fun offers(app: ui.TestApp<Form, Msg, ()>) -> str {
+    var a = app
+    var out: [str] = []
+    for s in a.nodes() {
+        if s.role == ui.Role.MenuItem {
+            out.push(if s.has(AccessState.Selected) { f"[{s.label}]" } else { s.label })
+        }
+    }
+    return out.join(" ")
+}
+
+#test
+async fun the_field_keeps_the_typing() {
+    var app = form(false)
+    await app.type_into(by.id("word"), "b")
+    t.expect_eq(offers(app), "banana bean beet berry bread butter")
+    await app.send(Event.Text("e"))
+    t.expect_eq(app.model().text, "be")
+    t.expect_eq(offers(app), "bean beet berry")
+    t.expect(app.find(by.id("word")).focused)
+}
+
+#test
+async fun up_and_down_pick_and_enter_takes() {
+    var app = form(false)
+    await app.type_into(by.id("word"), "be")
+    // none is picked at first: Enter is the field's
+    await app.key(.Enter)
+    t.expect_eq(done(app), "submit")
+    await app.key(.Down)
+    await app.key(.Down)
+    t.expect_eq(offers(app), "bean [beet] berry")
+    // a letter typed picks none again
+    await app.key(.Backspace)
+    await app.send(Event.Text("e"))
+    t.expect_eq(offers(app), "bean beet berry")
+    // past the ends no one is picked, then the other end
+    await app.key(.Up)
+    t.expect_eq(offers(app), "bean beet [berry]")
+    await app.key(.Down)
+    t.expect_eq(offers(app), "bean beet berry")
+    await app.key(.Down)
+    t.expect_eq(offers(app), "[bean] beet berry")
+    await app.key(.Enter)
+    t.expect_eq(done(app), "submit bean")
+    t.expect_eq(app.model().text, "bean")
+    t.expect_eq(offers(app), "")
+    t.expect(app.find(by.id("word")).focused)
+}
+
+#test
+async fun the_one_picked_is_brought_into_view() {
+    var app = form(false)
+    await app.type_into(by.id("word"), "b")
+    for _ in 0..6 { await app.key(.Down) }
+    t.expect_eq(offers(app), "banana bean beet berry bread [butter]")
+    // it is seen: the driver presses only what is
+    await app.press(by.id("butter"))
+    t.expect_eq(done(app), "butter")
+}
+
+#test
+async fun escape_closes_it_and_nothing_else() {
+    var app = form(false)
+    await app.type_into(by.id("word"), "be")
+    await app.key(.Escape)
+    t.expect_eq(offers(app), "")
+    t.expect_eq(app.model().text, "be")
+    t.expect(app.find(by.id("word")).focused)
+    // Down and Enter are the field's again
+    await app.key(.Down)
+    await app.key(.Enter)
+    t.expect_eq(done(app), "submit")
+}
+
+#test
+async fun a_press_on_one_leaves_the_focus_in_the_field() {
+    var app = form(false)
+    await app.type_into(by.id("word"), "be")
+    let at = app.find(by.id("beet")).rect.center()
+    await app.press_and_hold(by.id("beet"))
+    t.expect(app.find(by.id("word")).focused)
+    await app.send(Event.PointerButton(Button.Left, false, at.x, at.y))
+    t.expect_eq(done(app), "beet")
+    await app.send(Event.Text("s"))
+    t.expect_eq(app.model().text, "beets")
+}
+
+#test
+async fun a_press_elsewhere_closes_it_and_does_its_own() {
+    var app = form(false)
+    await app.type_into(by.id("word"), "be")
+    // in the field it moves the caret, and the list stays
+    await app.press(by.id("word"))
+    t.expect_eq(offers(app), "bean beet berry")
+    await app.press(by.id("behind"))
+    t.expect_eq(done(app), "behind")
+    t.expect_eq(offers(app), "")
+    // the focus is where the press put it, not back in the field
+    t.expect(app.find(by.id("behind")).focused)
+}
+
+#test
+async fun in_a_dialog_the_rest_stays_behind() {
+    var app = form(true)
+    let behind = app.find(by.id("behind")).rect.center()
+    await app.type_into(by.id("word"), "be")
+    await app.key(.Down)
+    await app.press_at(behind.x, behind.y)
+    t.expect_eq(done(app), "")
+    t.expect_eq(offers(app), "")
+    await app.send(Event.Text("e"))
+    await app.press(by.id("beet"))
+    t.expect_eq(done(app), "beet")
+    // Escape closes the list, then the dialog
+    await app.key(.Backspace)
+    t.expect_eq(offers(app), "beet")
+    await app.key(.Escape)
+    t.expect_eq(offers(app), "")
+    t.expect(app.model().asking)
+    await app.key(.Escape)
+    t.expect(!app.model().asking)
+}

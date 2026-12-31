@@ -363,7 +363,7 @@ impl Matcher {
                 let label = self.said_made(given_label, inside)
                 v.kind = Kind.Button(label, a, look)
                 let st = ButtonState { label: label, pressed: self.marks.pressed == eid, hovered: self.marks.hovered == eid,
-                                       focused: self.marks.focused == eid, enabled: !inside.disabled }
+                                       focused: self.marks.focused == eid || self.overlay.pick == eid, enabled: !inside.disabled }
                 let f = inside.button_style
                 v = v.with_children([f(st)])
             }

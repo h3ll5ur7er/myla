@@ -128,20 +128,21 @@ impl State {
         let id = c.id
         return card(c, selected, size)
             .padding(ROW_PAD)
-            .context_menu() {
-                item(msg.open(), asks.open(key))
+            // made when it opens: every row shown has one, and the rules
+            // judge each move
+            .context_menu_of(() => [
+                item(msg.open(), asks.open(key)),
                 submenu(msg.move_to()) {
                     for to in self.statuses {
                         item(to, asks.move_to(key, to))
-
                             .disabled(to == self.status || refused(judge(key, to)))
                     }
-                }
-                separator()
+                },
+                separator(),
                 // the id on the clipboard (MYLA-1215), through the runtime
                 // the environment names
-                ui.with_env((e) => item(msg.copy_id(id), ui.copy_action(e, id)))
-            }
+                ui.with_env((e) => item(msg.copy_id(id), ui.copy_action(e, id))),
+            ])
     }
 }
 

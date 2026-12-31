@@ -221,3 +221,70 @@ async fun escape_fires_a_shortcut_while_no_layer_is_open() {
     t.expect(!a.model().asking)
     t.expect_eq(a.model().did.len(), 1)
 }
+
+// Two fields with an Escape of their own each, a window's Escape deeper than
+// both, and a dialog with a field that has one too.
+struct Fields { did: [str], asking: bool }
+
+impl Model<Msg, ()> for Fields {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Did(s) => { self.did.push(s) }
+            Ask(b) => { self.asking = b }
+            Name(_) => {}
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let field = (name: str) => text_field(name, cx.bind("", Msg.Name))
+            .id(name)
+            .focused_shortcut("escape", cx.send(.Did(name)))
+        return vstack(alignment: .Leading) {
+            field("one")
+            field("two")
+            hstack { vstack { hstack { button("Go", cx.send(.Did("go"))).id("go").shortcut("escape", cx.send(.Did("window"))) } } }
+            button("Ask", cx.send(.Ask(true)))
+                .id("ask")
+                .dialog(is_presented: cx.bind(self.asking, Msg.Ask)) {
+                    vstack {
+                        button("Fine", cx.send(.Did("fine"))).id("fine")
+                        field("three")
+                    }
+                }
+        }
+    }
+}
+
+#test
+async fun a_shortcut_of_the_focused_field_is_its_own() {
+    var a = ui.test(Fields { did: [], asking: false }, ())
+    // one chord for each field is no mistake
+    t.expect_eq(a.shortcut_conflicts().len(), 0)
+    // nothing focused: the window's
+    await a.key(.Escape)
+    await a.press(by.id("one"))
+    await a.key(.Escape)
+    await a.press(by.id("two"))
+    await a.key(.Escape)
+    // the focus on another element: the window's again
+    await a.press(by.id("go"))
+    await a.key(.Escape)
+    t.expect_eq(a.model().did.join(" "), "window one two go window")
+}
+
+#test
+async fun escape_is_the_focused_field_s_before_the_dialog_s() {
+    var a = ui.test(Fields { did: [], asking: false }, ())
+    await a.press(by.id("one"))
+    await a.press(by.id("ask"))
+    await a.press(by.id("three"))
+    await a.key(.Escape)
+    t.expect_eq(a.model().did.join(" "), "three")
+    t.expect(a.model().asking)
+    // on the dialog's button, Escape closes it
+    await a.press(by.id("fine"))
+    await a.key(.Escape)
+    t.expect(!a.model().asking)
+    t.expect_eq(a.model().did.join(" "), "three fine")
+}
