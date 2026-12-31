@@ -43,7 +43,7 @@ A key the input method takes is no `Key` event. A commit without a composition i
 
 ## Linux: IBus
 
-`ui/ibus.my` is a client of IBus over [[Language/Standard-library/Dbus|std.dbus]], started by `ui_loop` for each X11 window (D579, D580, proposed).
+`ui/ibus.my` is a client of IBus over [[Language/Standard-library/Dbus|std.dbus]], started by `ui_loop` for each X11 window (D579, D580, proposed) and for a Wayland window whose compositor speaks to no input method (`Window.wants_input_method`, [[MYLA-1949]]).
 
 | | IBus over D-Bus | Fcitx 5 over D-Bus | XIM |
 | --- | --- | --- | --- |
@@ -59,6 +59,7 @@ So one client reaches both. It speaks to `org.freedesktop.IBus` at the address I
 - **What it is told.** `FocusIn` while the window has the keyboard and text that isn't secret is typed there, `FocusOut` else, `SetCursorLocation` on the screen, `Reset`. `ClientCommitPreedit` says that the program types an interrupted composition itself. Fcitx 5 says "clear" for every engine and leaves it to its clients: there an interruption always types.
 - **When it isn't well.** No IBus: nothing is started, and it is looked for again when the window next gets the focus. An answer that takes more than half a second lets the key through; three in a row, and the client says so on stderr and gives up until the focus comes back. One that ends is looked for again after a second.
 - `MYLA_UI_INPUT_METHOD=off` starts none.
+- **On Wayland** (Weston; any compositor without `text-input-v3`) the same questions are asked, a repeated key's too. The keys behind one that waits stay with the connection (`Conn.put_back`). Nobody knows where the window is on the screen, so the caret's place is the window's, in points (`SetCursorLocationRelative`).
 
 **Dead keys and the compose key** need no input method: `std.window.keys`, in std.window itself, so bare windows have them too ([[MYLA-1872]], D581, proposed). A dead key's accent and the letter after it are composed by Unicode's rules (`std.unicode.compose`), several accents in either order, with no file: `´ e` é, `^ ´ a` ấ. An accent with a letter it doesn't go with types both (`´q`), as Windows does; libX11 drops them. The compose key reads the locale's Compose file (`XCOMPOSEFILE`, `~/.XCompose`, else the system's by `compose.dir`) at its first press, 11 ms once (2026-12-23; 24 ms before the names were a table). What is pending shows as a composition that an interruption drops. The levels of AltGr and the second group of a keymap came with it, and the older sets of key symbols (Latin-2 to 4, Cyrillic, Greek, Thai, Hebrew, Arabic, the number pad), which typed nothing before.
 
@@ -92,7 +93,7 @@ The page's own hidden element composes, and the page passes that on ([[MYLA-1875
 | | With a real input method | With events of a test's own |
 | --- | --- | --- |
 | lib/ui's model | (below) | `tests/ui/compose_test.my`, both runners; pictures `compose-*.png` |
-| Linux, X11 on Xvfb | IBus 1.5.29: **ibus-unikey (Telex)**, ibus-m17n (`vi:telex`), ibus-hangul, ibus-libpinyin; **Fcitx 5.1.7 with fcitx5-unikey**, all in `examples/ui_todo.my` on 2026-12-22. Telex with Unikey is a test (`RealIbus`), skipped where it isn't installed (CI) | A fake IBus in Myla (`FakeIbus`): typing, interruptions, focus, one that hangs, one that goes and one that comes |
+| Linux, X11 on Xvfb | IBus 1.5.29: **ibus-unikey (Telex)**, ibus-m17n (`vi:telex`), ibus-hangul, ibus-libpinyin; **Fcitx 5.1.7 with fcitx5-unikey**, all in `examples/ui_todo.my` on 2026-12-22. Telex with Unikey is a test (`RealIbus`, and in a Wayland window `OnWayland`), skipped where it isn't installed (CI) | A fake IBus in Myla (`FakeIbus`; `OnWayland` beside a compositor of the tests' own): typing, interruptions, focus, one that hangs, one that goes and one that comes |
 | Dead keys, compose key, AltGr | Not on a real keyboard | `test_window.py`, a keymap of the test's own on Xvfb |
 | Windows | **Not on Windows.** Under Wine 9.0: Unikey through Wine's own imm32 (IBus as its X input method) in a field and an editor (`UnderWine`), the candidates' place and the secure field read back from imm32 | `decode` and `Composer`'s cases |
 | Browser | None | Chromium's `Input.imeSetComposition` through Playwright, with the mirror and without (`Browser`). No touch screen, no Firefox, no Safari |
@@ -104,5 +105,5 @@ No list of candidates was ever on a screen: the tests run IBus without its panel
 ## Not yet
 
 - Text around the caret for the input method (`SetSurroundingText`, `IMR_DOCUMENTFEED`): converting typed text again, engines that work without a composition ([[MYLA-1877]]).
-- A Wayland compositor without `text-input-v3` ([[MYLA-1949]]). With it, the compositor speaks to the input method itself, and this client isn't started ([[Architecture/UI/Wayland#input-methods]]).
+- A Wayland compositor that has `text-input-v3` and no input method behind it: Sway with IBus ([[MYLA-2573]]). Where the protocol is, the compositor is trusted to speak to the input method itself, and this client isn't started ([[Architecture/UI/Wayland#input-methods]]).
 - Swipe typing and autocorrection that replace typed text in an editor on a touch screen: an editor takes no whole new text yet ([[MYLA-1685]]).
