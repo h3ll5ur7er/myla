@@ -130,6 +130,41 @@ The choices of `options()` (an `OpenOptions`): `read`, `write`, `append`, `trunc
 
 A `File` handles bytes. For text, wrap it: `buffered(f)` reads lines, `buffered_writer(f)` writes strings ([[Language/Standard-library/Io]]).
 
+## The user's folders
+
+| Function | Gives |
+| --- | --- |
+| `config_dir() -> Option<str>` | the folder for the settings of the user's programs |
+| `cache_dir() -> Option<str>` | the folder for what a program can make again, such as downloads |
+
+Make a folder of your program's own in it:
+
+```myla
+import std.fs as fs
+import std.path as path
+
+fun settings_file() -> str {
+    return match fs.config_dir() {
+        Some(dir) => path.join(path.join(dir, "my_program"), "settings.json")
+        None => "settings.json"
+    }
+}
+
+fun main() {
+    print(path.file_name(settings_file()).unwrap_or(""))
+}
+// output:
+// settings.json
+```
+
+| System | `config_dir` | `cache_dir` |
+| --- | --- | --- |
+| Linux | `$XDG_CONFIG_HOME`, else `~/.config` | `$XDG_CACHE_HOME`, else `~/.cache` |
+| Windows | `%APPDATA%` | `%LOCALAPPDATA%` |
+| WebAssembly | `None` | `None` |
+
+The folder may not exist yet: `make_dir_all` makes it. The answer is `None` when the environment names no folder.
+
 ## Temporary files and folders
 
 | Function | Gives |

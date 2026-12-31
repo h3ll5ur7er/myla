@@ -375,6 +375,8 @@ Import: `import std.fs as fs`. `IoError`, `from_errno` and `io_error_name` are r
   - `pub fun options() -> OpenOptions`, where `pub struct OpenOptions` is `Eq`.
   - Each method returns a new `OpenOptions`: `.read(on: bool)`, `.write(on: bool)`, `.append(on: bool)`, `.truncate(on: bool)`, `.create(on: bool)`, `.create_new(on: bool)`, `.nonblocking(on: bool)` (a FIFO opens at once), `.no_follow(on: bool)` (a link at the end is `Other(40)`, MYLA-842), `.mode(perms: int32)`
   - Finally `.open(path: str) -> Result<File, IoError>`. Options that choose nothing give `InvalidInput`.
+- The user's directories (each program makes its own below; `None` on wasm32 or when the environment names none):
+  - `pub fun config_dir() -> Option<str>` (`$XDG_CONFIG_HOME`, else `$HOME/.config`; on Windows `%APPDATA%`), `pub fun cache_dir() -> Option<str>` (`$XDG_CACHE_HOME`, else `$HOME/.cache`; `%LOCALAPPDATA%`)
 - Temporary files:
   - `pub fun temp_root() -> str` (`$TMPDIR` or `/tmp`; on Windows `%TMPDIR%`, `%TEMP%`, `%TMP%` or `.`)
   - `pub fun make_temp_dir() -> Result<str, IoError>`, `pub fun make_temp_dir_in(dir: str, prefix: str) -> Result<str, IoError>`
