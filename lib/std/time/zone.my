@@ -142,11 +142,13 @@ pub fun utc() -> Zone {
 }
 
 // A zone always `seconds` ahead of UTC (behind it when negative), named by
-// its offset, `+01:00`. More than a day either way is a runtime error.
+// its offset, `+01:00`. A day or more either way is a runtime error.
+#test(-12600)[Zone { name: "-03:30", changes: [], which: [], kinds: [Kind { offset: -12600, abbreviation: "-03:30" }], rule: None }]
+#test(86400)[panic("zone.fixed: 86400 seconds are a day or more")]
 #track_caller
 pub fun fixed(seconds: int) -> Zone {
     if seconds <= -86400 || seconds >= 86400 {
-        panic(f"zone.fixed: {seconds} seconds are more than a day")
+        panic(f"zone.fixed: {seconds} seconds are a day or more")
     }
     let k = plain_kind(seconds)
     return constant(k.abbreviation, k)
@@ -167,8 +169,8 @@ fun plain_kind(offset: int) -> Kind {
 fun moment(secs: int64) -> DateTime {
     let days = floor_div(secs, DAY)
     let epoch = DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }
-    // whole days beyond an `int`'s seconds, one leap of the calendar's 400
-    // years at a time
+    // `at_offset` takes an `int`: the days go into the fields, which count
+    // on past a month's end, in rounds of the calendar's 400 years
     let eras = floor_div(days, 146097)
     var t = epoch
     t.year += (eras * 400) as int
