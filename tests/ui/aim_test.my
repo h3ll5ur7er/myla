@@ -1,0 +1,102 @@
+// What an action's point has to do with what is under it (MYLA-1642): the
+// driver presses an element at its centre when the pointer reaches it there,
+// and the recorder writes a query only where a replay would. The actions
+// that fail are `tests/burn/test_ui_driver.py`'s, as a case that fails can't
+// be one of these.
+
+import std.test as t
+import ui
+from ui import by, Model, Context, Job, View, vstack, hstack, zstack, text, button, scroll_view, spacer
+from ui.record import press_query, point_query
+
+struct Sheet { open: bool, pressed: str }
+
+impl Model<str, ()> for Sheet {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.pressed = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        return vstack(spacing: 0, alignment: .Leading) {
+            button("Save", cx.send("save")).id("save")
+            zstack {
+                button("Under", cx.send("under")).id("under")
+                text("Badge").id("badge")
+            }
+            hstack {
+                text("Name").id("name")
+                spacer()
+                button("Go", cx.send("go")).id("go")
+            }
+            .on_tap(cx.send("row"))
+            .id("row")
+            .frame(width: 200)
+            scroll_view {
+                vstack(spacing: 0) {
+                    text("first").id("first").frame(height: 60)
+                    text("last").id("last").frame(height: 60)
+                }
+            }.id("page").frame(width: 200, height: 80)
+        }
+        .popover(is_presented: ui.constant(self.open)) {
+            button("Inside", cx.send("inside")).id("inside")
+        }
+    }
+}
+
+fun sheet(open: bool) -> ui.TestApp<Sheet, str, ()> {
+    return ui.test(Sheet { open: open, pressed: "" }, ())
+}
+
+// The query recorded for a press at the point `(x, y)`, as text.
+fun recorded(app: ui.TestApp<Sheet, str, ()>, x: float, y: float) -> str {
+    var a = app
+    let ns = a.nodes()
+    return match press_query(ns, a.rt.nodes, x, y) {
+        Some(q) => f"{q}"
+        None => "the point"
+    }
+}
+
+#test
+async fun a_text_is_pressed_through_what_is_around_or_under_it() {
+    var app = sheet(false)
+    // the row around the text takes the press
+    await app.press(by.id("name"))
+    t.expect_eq(app.model().pressed, "row")
+    // the button under the badge does
+    await app.press(by.id("badge"))
+    t.expect_eq(app.model().pressed, "under")
+}
+
+#test
+async fun a_point_is_pressed_whatever_is_there() {
+    var app = sheet(false).scale(2.0)
+    let c = app.find(by.id("go")).rect.center()
+    await app.press_at(c.x, c.y)
+    t.expect_eq(app.model().pressed, "go")
+}
+
+#test
+fun a_press_behind_a_popover_is_recorded_as_its_point() {
+    var app = sheet(false)
+    let c = app.find(by.id("save")).rect.center()
+    t.expect_eq(recorded(app, c.x, c.y), "by.id(\"save\")")
+    var open = sheet(true)
+    let inside = open.find(by.id("inside")).rect.center()
+    t.expect(recorded(open, inside.x, inside.y).contains("by.id(\"inside\")"))
+    let b = open.find(by.id("save")).rect.center()
+    t.expect_eq(recorded(open, b.x, b.y), "the point")
+}
+
+#test
+fun a_wheel_over_a_text_half_scrolled_away_is_recorded_on_the_view_around_it() {
+    var app = sheet(false)
+    let page = app.find(by.id("page")).rect
+    let last = app.find(by.id("last")).rect
+    // its first line shows, its centre doesn't
+    let ns = app.nodes()
+    let q = point_query(ns, app.rt.nodes, last.center().x, page.max_y() - 1.0)
+    t.expect_eq(f"{q.expect("a query")}", "by.id(\"page\")")
+}

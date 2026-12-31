@@ -1,0 +1,6 @@
+type error: 'await' needs a call that may suspend (an async function, an actor's method) or the name of an 'async let'
+  --> examples/errors/type_await_binds_less_than_try.my:8:13
+  |
+8 |     let n = await size(1)?
+  |             ^^^^^^^^^^^^^^
+help: 'await' takes what follows the call too: write '(await size(…))?'

@@ -1229,7 +1229,7 @@ impl Server {
         let r = self.resolution_of(f, text)
         if r.ok {
             var ps: [uint64] = []
-            for dep in r.deps { ps.push(self.print_of(dep)) }
+            for dep in r.deps { ps.push(self.print_read(dep)) }
             self.index.files[f] = self.index.entry(text, r, ps)
         } else {
             // what its import lines lead to (MYLA-1297)
@@ -1243,7 +1243,7 @@ impl Server {
                 for dep in one.deps { deps[dep] = true }
             }
             var ps: [uint64] = []
-            for dep in deps.keys() { ps.push(self.print_of(dep)) }
+            for dep in deps.keys() { ps.push(self.print_read(dep)) }
             self.index.files[f] = unparsed_entry(text, deps.keys(), ps, loose)
         }
         return true
@@ -1269,6 +1269,17 @@ impl Server {
         let r = resolve(path, text, self.context(path).opts, self.known)
         self.known = r.known
         return r
+    }
+
+    // The fingerprint of the file `path` as the resolution just made read it; 0
+    // when that didn't find it. Not `print_of`'s, which reads the file again:
+    // one saved in between would be taken for the one that was resolved, and
+    // the index would stay wrong until it changes once more.
+    fun print_read(self, path: str) -> uint64 {
+        return match self.known.get(path) {
+            Some(o) => fingerprint(o.text, o.symbols),
+            None => 0,
+        }
     }
 
     // The fingerprint of the file `path` this round (see index.my); 0 when it

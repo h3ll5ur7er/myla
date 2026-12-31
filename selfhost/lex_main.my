@@ -1,8 +1,7 @@
 // lex_main.my — `tokenize --canonical` tool, written in Myla (self-hosting v0.6a).
 //
-// Reads a .my file and prints its canonical token dump (src/myla/canon.py), for
-// byte-for-byte differential comparison against `myla tokenize --canonical`;
-// for a lex error, its `err <line> <col> lex: <message>` line.
+// Reads a .my file and prints its canonical token dump (`canonical_token`),
+// which the tests compare with each file's pinned one; for a lex error, its `err <line> <col> lex: <message>` line.
 
 from std.process import args, exit
 from std.fs import read_to_string

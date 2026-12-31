@@ -1,0 +1,59 @@
+// std.normalize against NormalizationTest.txt (MYLA-1071), for
+// tests/burn/test_normalize.py. The first argument is the mode; each line of
+// stdin is a case, each line of stdout its answer.
+//
+// - `forms`: a line of hex code points; the answer is its NFC, NFD, NFKC and
+//   NFKD as hex code points and whether `is_nfc` says yes, `|` between them.
+// - `changed`: a line `first last` of hex code points; the answer is those
+//   between them that one of the four forms changes.
+// - `raw`: a line of any bytes, well-formed UTF-8 or not; the answer is its
+//   NFC, NFD, NFKC and NFKD, `|` between them.
+import std.normalize as normalize
+import std.num as num
+import std.process as process
+from std.io import stdin, println
+
+fun hex(s: str) -> int {
+    return num.parse_int_radix(s, 16).expect("a hex number") as int
+}
+
+fun text_of(line: str) -> str {
+    return line.split(" ").map((w) => f"{hex(w) as char}").join("")
+}
+
+fun points(s: str) -> str {
+    return s.chars().map((c) => f"{c as int:04X}").join(" ")
+}
+
+fun forms(s: str) -> [str] {
+    return [normalize.nfc(s), normalize.nfd(s), normalize.nfkc(s), normalize.nfkd(s)]
+}
+
+fun changed(first: int, last: int) -> str {
+    var out: [str] = []
+    for cp in first..last + 1 {
+        if cp < 0xD800 || cp > 0xDFFF {
+            let s = f"{cp as char}"
+            if forms(s).any((t) => t != s) {
+                out.push(f"{cp:04X}")
+            }
+        }
+    }
+    return out.join(" ")
+}
+
+fun main() {
+    let mode = process.args()[1]
+    var r = stdin()
+    while let Ok(Some(line)) = r.read_line() {
+        if mode == "forms" {
+            let s = text_of(line)
+            println(forms(s).map(points).join("|") + (if normalize.is_nfc(s) { "|yes" } else { "|no" }))
+        } else if mode == "changed" {
+            let ends = line.split(" ")
+            println(changed(hex(ends[0]), hex(ends[1])))
+        } else {
+            println(forms(line).join("|"))
+        }
+    }
+}

@@ -540,8 +540,8 @@ pub struct Runtime<S, M, D> {
     // the title bar the library puts above the body, in a window without
     // the system's frame (`ui.frame`, ui/titlebar.my)
     priv bar: Option<() -> View>,
-    // the theme the root view sets, which the window's ground follows
-    // (MYLA-1244), as the last rebuild found it
+    // the theme the root view sets, which the window's ground follows,
+    // as the last rebuild found it
     ground: Theme,
     // the model asked for the window to be closed (`cx.close_window`)
     priv closing: bool,

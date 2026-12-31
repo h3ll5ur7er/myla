@@ -1,13 +1,13 @@
-// std.slice: what a slice takes (D142, D143, MYLA-280).
+// std.slice: what a slice takes.
 //
 // `xs[a:b:step]` takes the elements from `a` up to (not including) `b`,
 // `step` apart; a bound may count from the end (`^n` is `len - n`), and a
 // bound left out is the end the step starts or stops at. The bounds are
 // clamped to the list; a plain negative bound is an error, which the
-// caller reports as it does a negative index (D154). A negative step goes
+// caller reports as it does a negative index. A negative step goes
 // backwards, as in Python. The interpreter and the code generator both take
 // their indices from `range_of`, so every runner takes the same elements; a
-// step of 0 and a `str` bound inside a well-formed character (D174) are
+// step of 0 and a `str` bound inside a well-formed character are
 // checked by the caller, which reports them where the slice stands.
 
 // The indices a slice takes: `count` of them, from `first`, `step` apart.
@@ -69,7 +69,7 @@ pub fun take<T>(xs: [T], start: int64, has_start: bool, start_end: bool, stop: i
 }
 
 // What native code calls for a slice of a list whose elements hold no heap
-// cell (MYLA-951), `stride` bytes an element (not 0): the elements `take`
+// cell, `stride` bytes an element (not 0): the elements `take`
 // takes, a run of them (a step of 1) copied as one block into one cell, as
 // `__str_to_bytes` copies, where `take` pushed them one at a time; another
 // step goes through `take`. The interpreter never calls it.
@@ -138,7 +138,7 @@ fun at_boundary(s: str, i: int64) -> bool {
     return true
 }
 
-// Whether a slice of `s` takes whole characters (D143, D174): with a step
+// Whether a slice of `s` takes whole characters: with a step
 // of 1 neither end lies strictly inside a well-formed character; with any
 // other it takes single bytes, which must each be a character (ASCII).
 #test("größe", 0, true, false, 2, true, false, 1)[true]

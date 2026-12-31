@@ -1,0 +1,4 @@
+(struct "Box" [(field "n" (tref "int" []))] [] [] false)
+(impl (tref "Box" []) [(async-fun "look" [] (ttype [(ltype (tref "int" [])) (tref "int" [])]) (block [(return (tuple [(list [(getfield (name "self") "n")]) (int 1 nil false)]))]) [] [] "self" false)] [] nil [])
+(async-fun "first" [(param "b" (tref "Box" []))] (tref "int" []) (block [(return (await (index (tindex (call (getfield (name "b") "look") []) 0) (int 0 nil false))))]) [] [] nil false)
+(fun "main" [] nil (block []) [] [] nil false)

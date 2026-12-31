@@ -25,7 +25,7 @@ Checked 2026-12-02 (round 8, lane M, on `e70eda2`): it still held, `print` of th
 
 - [x] A test first: `test_subnormals_as_python_repr_in_both_runners` in [[tests/burn/test_float_print.py]], the two floats and 300 subnormals (150 of random bits, 150 read from random decimals) against repr, `print` and `num.format_float`, in both runners. It fails on this branch (`'3.800032974362634e-309 …' != '3.800032974362635e-309 …'`), and passes with [[MYLA-911]]'s change to `float_to_str` applied.
 - [x] Rather than `decimal_digits` exact for subnormals, the digits are now found without scaling and reading back: [[MYLA-911]]'s Schubfach (`std.num.shortest_digits`) gives the nearest of the shortest exactly, for every float64. **Its last step, `float_to_str` in [[lib/std/rt.my]], is another lane's file in round 8: the coordinator applies the patch written on [[MYLA-911]].** With it: the two floats print repr's digits on x86-64 (interpreted and native), aarch64 (qemu) and wasm32 (node); of 500,000 random subnormals 10,312 print differently than before (all now repr's), of 1,000,000 floats of random bits 13 (all subnormal), of 389,440 floats read from random decimals 7 (all subnormal), no normal float.
-- [ ] A decision row, proposed for the owner (D334):
+- [x] A decision row, proposed for the owner (D334, accepted: [[Project/Decisions]]):
 
 | # | Date | Decision | Reason |
 | --- | --- | --- | --- |

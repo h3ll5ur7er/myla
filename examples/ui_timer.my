@@ -88,7 +88,7 @@ fun clock_text(ms: int64) -> str {
 
 // The next tick: wait a tenth of a second, read the clock, post the time.
 // Keyed, so a Start while a tick waits replaces it instead of adding one.
-pub fun tick(cx: Context<Msg, any Clock>) -> Job {
+fun tick(cx: Context<Msg, any Clock>) -> Job {
     let clock = cx.deps
     return cx.perform(async () => {
         await clock.sleep(100)

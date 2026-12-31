@@ -409,21 +409,30 @@ From [[Language/Standard-library/Unicode]].
 
 Myla's constants hold scalars and strings, so every table is a `str` constant of base-95 digits, a printable byte each, read with `s[i]`:
 
-- the properties of a code point are a record (its general category, grapheme cluster break property, Indic_Conjunct_Break, line break class, East Asian width and five flags: Extended_Pictographic, Alphabetic, White_Space, Cased, Case_Ignorable) found through a three-stage trie: `STAGE1[cp >> 9]`, then `STAGE2`, then `STAGE3[cp & 7]`, two digits an entry, 286 records of five digits;
+- the properties of a code point are a record (its general category, grapheme cluster break property, Indic_Conjunct_Break, line break class, East Asian width and six flags: Extended_Pictographic, Alphabetic, White_Space, Cased, Case_Ignorable, Default_Ignorable_Code_Point, and its word break property) found through a three-stage trie: `STAGE1[cp >> 9]`, then `STAGE2`, then `STAGE3[cp & 7]`, two digits an entry, 311 records of six digits;
 - each simple case mapping is a run of code points `start, start + stride, …` that move by one delta, eight digits a run, found by binary search; the mappings to several characters (SpecialCasing.txt's unconditional ones, CaseFolding.txt's F) are a small sorted table each and the UTF-8 text it points into.
 
 | Table | Bytes |
 | --- | --- |
-| `STAGE1` (2,176 entries), `STAGE2` (118 blocks of 64), `STAGE3` (1,158 blocks of 8) | 4,352 + 15,104 + 18,528 |
-| `RECORDS` (286) | 1,430 |
+| `STAGE1` (2,176 entries), `STAGE2` (118 blocks of 64), `STAGE3` (1,173 blocks of 8) | 4,352 + 15,232 + 18,768 |
+| `RECORDS` (311) | 1,866 |
 | Simple upper, lower, title (where it isn't the upper), fold: 200, 182, 14 and 195 runs | 1,600 + 1,456 + 112 + 1,560 |
 | Full upper (102), lower (1), title (48), fold (104) mappings, and their text | 612 + 6 + 288 + 624, and 1,182 |
-| All | 46,814 |
+| Composites (941) and their marks | 6,094 |
+| All | 53,712 |
 
 A lookup is six byte reads and no search; a case mapping beyond ASCII is two binary searches over a few hundred entries. Measured on x86-64 Linux (December 2026): `myla check` of a program that calls `unicode.to_upper` takes 10 ms, of one that uses every part 13 ms, where hello world takes 6; the module adds 53 KB to a binary that calls `to_upper`, 69 KB to one that uses every part. A case mapping alone still carries the property trie, which Final_Sigma and title case read. The same trie as functions that return list literals checked in 39 ms against 15 (both from `lib/`), made a binary of 219 KB against 65 and ran 900 times slower, interpreted 45 times slower, because a list literal is built again at every call.
 
-The tables are generated: `python3 scripts/gen_std_unicode.py --fetch DIR` downloads the nine UCD files the script names into `DIR` and rewrites the part of `lib/std/unicode.my` between `// --- BEGIN GENERATED TABLES` and `// --- END GENERATED TABLES`; `--ucd DIR` uses files already there, `--check` fails if the module isn't what they give. The UCD files aren't in the repository.
+The tables are generated: `python3 scripts/gen_std_unicode.py --fetch DIR` downloads the UCD files the script names into `DIR` and rewrites the part of `lib/std/unicode.my` and `lib/std/normalize.my` between `// --- BEGIN GENERATED TABLES` and `// --- END GENERATED TABLES`; `--ucd DIR` uses files already there, `--check` fails if a module isn't what they give. The UCD files aren't in the repository.
+
+### Normalisation
+
+`std.normalize` ([[MYLA-1071]]) is a module of its own, so that std.unicode's users don't parse its tables; what the two share (reading a character at a byte offset, the tables' digits) is the internal `std.codepoints`. It keeps the whole decomposition of each character, canonical ones (2,061 in 231 runs of neighbours) apart from the compatibility ones that differ (3,812 in 194 runs), a rank for each combining class (388 runs) and std.unicode's composites; Hangul is arithmetic. 35,124 bytes of tables, of which a program that calls only `nfc` or `nfd` carries 16,635. Measured on x86-64 Linux: `nfc` makes a binary 37 KB larger, all four forms 55 KB. Text before U+0300 passes `nfc` at 2 ns a byte, Vietnamese and Chinese take 0.3 to 0.5 µs a character. There are no quick-check tables: `is_nfc` compares. `NormalizationTest.txt` is vendored beside the other conformance files; a form is right for all of it natively, and for part 0 and every 20th case interpreted.
+
+### Sorting for people
+
+`std.collate` ([[MYLA-1654]], D993, and D1010 as proposed) has no table of weights. A text's key is a string that sorts by its bytes: the letters (`fold`, then `nfd`, marks left out; a number as `0`, its count of digits as one character, its digits; signs as `!` and themselves), then the accents letter by letter, then where the capitals are, then the text. A language's own letters (Spanish `ñ`, Vietnamese `ă â đ ê ô ơ ư`, and `й` everywhere) are the base letter and U+10FFFF, once for each place after it. Checked against ICU 78 (`Intl.Collator` with `numeric`) on the words of the Hunspell dictionaries, 2026-12-31: in German (71,990), Vietnamese (6,632) and Spanish (54,971) no two neighbours are the other way round, in French 364 of 82,327: 356 beside words with superscript or subscript characters (`2ᵉ`, `Ac₂O₃`), 8 by the order of signs (an apostrophe is before a hyphen here). 72,000 words sort in 0.2 s; `key` adds 98 KB to a binary, std.unicode's and the canonical decompositions' tables. `å ä ö æ ø` have no places of their own (Danish, Norwegian, Swedish, Finnish): each language is some lines in `place`.
 
 ### Not here yet
 
-Normalisation (NFC, NFD, NFKC, NFKD), word and sentence boundaries (the rest of UAX #29), the bidirectional algorithm, collation, scripts and a language's tailorings. [[MYLA-983]] keeps normalisation as an open box.
+A dictionary for the words of Chinese, Japanese and Thai (`word_breaks` parts them after each character, as the standard says), and sentence boundaries (the rest of UAX #29), the bidirectional algorithm, CLDR's collation, scripts and a language's tailorings.

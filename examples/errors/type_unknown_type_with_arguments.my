@@ -1,0 +1,8 @@
+//~ type error: unknown type 'ListIter'
+//~ span: ListIter<int>
+// A type nothing declares or imports is unknown, with type arguments too
+// (it was "not generic", MYLA-1095).
+fun f(x: ListIter<int>) {
+}
+fun main() {
+}

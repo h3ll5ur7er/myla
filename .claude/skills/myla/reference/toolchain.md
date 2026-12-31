@@ -59,7 +59,7 @@ type error: cannot assign value of type 'str' to binding of type 'int32'
   |     ^^^^^^^^^^^^^^^^
 ```
 
-Kinds: `lex error`, `parse error`, `module error` (`cannot read module 'missing.my'`), `type error`, `runtime error`, `manifest error` / `lock file error` (with the `myla.toml` position), `warning[primitive]`, `warning[reentrancy]` (followed by `note:` and `help:` lines; silenced by `#allow(name)` on a function, method or `impl`). Several errors of one stage print a blank line apart, then `error: aborting due to N previous errors`. CLI-level problems are `myla: <message>`. A program without an entry point: `myla run`/`interp`/`build` fail with `no entry point: define '#main' or a function named 'main'`, `myla check` accepts it. Warnings print on `check`, `run`, `interp` and `build` alike (`run` prints a cached program's again).
+Kinds: `lex error`, `parse error`, `module error` (`cannot read module 'missing.my'`), `type error`, `runtime error`, `manifest error` / `lock file error` (with the `myla.toml` position), `warning[primitive]`, `warning[reentrancy]`, `warning[unused_result]`, `warning[early_defer]` (followed by `note:` and `help:` lines; silenced by `#allow(name)` on a function, method or `impl`). Several errors of one stage print a blank line apart, then `error: aborting due to N previous errors`. CLI-level problems are `myla: <message>`. A program without an entry point: `myla run`/`interp`/`build` fail with `no entry point: define '#main' or a function named 'main'`, `myla check` accepts it. Warnings print on `check`, `run`, `interp` and `build` alike (`run` prints a cached program's again).
 
 ## Testing
 
@@ -196,8 +196,8 @@ geo = { git = "https://example.org/geo.git", tag = "v1.2" }      # or branch = "
 ## REPL (`myla repl [--stdlib d] [--package n=d]`)
 
 - Prompts `myla> ` and `...   ` on stderr; values and output on stdout. An input continues while a bracket is open.
-- An input starting with `fun`, `struct`, `enum`, `impl`, `trait`, `const`, `typealias`, `import`, `from`, `pub` or `#` is a declaration and joins the session; anything else is statements, run once in a scope holding earlier variables (a later `let` may shadow). A final expression's value is shown as source (`"hi"`, `[1, 2]`, `Some(1.5)`, `P { x: 1 }`); `let` shows nothing.
-- `actor` and `async fun` can't be declared (they parse as statements: `parse error: expected an expression, found 'actor'`).
+- An input starting with a declaration (all a file takes: `async fun`, `actor` and `view` too; `parser.begins_declaration`) joins the session; anything else is statements, run once in a scope holding earlier variables (a later `let` may shadow). A final expression's value is shown as source (`"hi"`, `[1, 2]`, `Some(1.5)`, `P { x: 1 }`); `let` shows nothing.
+- `await` runs at the prompt. Child tasks (`async let`) end with the input that starts them, their results still awaitable later; actors, channels and notifiers live on. A `defer` runs as its input ends.
 - No `:commands`. End: Ctrl-D on an empty line (or end of piped input), status 0; `exit(n)` ends with `n`. On a terminal: line editing and history (std.term); Ctrl-C drops the current input. Errors are reported against `<input>:line:col` and leave the session unchanged.
 
 ## Environment variables

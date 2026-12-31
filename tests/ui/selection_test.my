@@ -69,6 +69,17 @@ async fun a_double_click_selects_the_word_a_triple_click_all() {
 }
 
 #test
+async fun a_double_click_takes_an_apostrophe_with_its_word() {
+    var a = ui.test(Form { name: "I don't", code: "", notes: "I don't", twice: 0 }, ()).size(320, 260)
+    for by_what in [by.id("name"), by.role(Role.TextArea)] {
+        let r = a.find(by_what).rect
+        await a.pointer_drag(r.x + 26.0, r.y + 10.0, r.x + 26.0, r.y + 10.0, steps: 0, n: 2)
+        t.expect_eq(a.selected_text(by_what), "don't")
+        a.advance(600)
+    }
+}
+
+#test
 async fun presses_apart_in_time_or_space_are_single_clicks() {
     var a = form()
     let r = a.find(by.id("name")).rect

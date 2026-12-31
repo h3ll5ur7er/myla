@@ -44,6 +44,20 @@ fun main() {
 // plum
 ```
 
+A generic function is checked once, where you write it, and only its bounds count there: a `>` on a `T` without `Ord` is an error even if every call passes numbers, and even if nothing calls the function.
+
+```myla error
+fun largest<T>(xs: [T]) -> T {
+    var best = xs[0]
+    for x in xs {
+        if x > best { best = x }
+    }
+    return best
+}
+```
+
+The message points at the `>`: `operator '>' on a value of type parameter 'T' requires the bound 'T: Ord'`. Once the function is right, a call can only go wrong at the call: `largest` with a list of a struct without `Ord` is reported there, `type 'P' does not satisfy the bound 'T: Ord' required by 'largest'`.
+
 All bounds are on [[Language/Methods-and-traits#bounds]].
 
 In each call, `T` is one type. For values of different types together, such as a list of different shapes, use a trait object, `[any Shape]`: [[Language/Methods-and-traits#trait-objects]].

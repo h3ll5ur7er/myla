@@ -1279,7 +1279,7 @@ impl BigInt {
     // self * 2^n; a negative `n` is a runtime error, and so is one that
     // makes more than MAX_BITS bits.
     #test(BigInt { negative: true, mag: [3u64] }, 32)[BigInt { negative: true, mag: [12884901888u64] }]
-    #test(BigInt { negative: false, mag: [5u64] }, 2147483646)[panic("bigint.shl: a shift of 2147483646 makes more than 2147483616 bits")] // the review's C13
+    #test(BigInt { negative: false, mag: [5u64] }, 2147483646)[panic("bigint.shl: a shift of 2147483646 makes more than 2147483616 bits")] // refused before anything is made
     #test(BigInt { negative: false, mag: empty() }, 2147483647)[zero()]
     #track_caller
     fun shl(self, n: int) -> BigInt {

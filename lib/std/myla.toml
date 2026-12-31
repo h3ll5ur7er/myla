@@ -12,6 +12,8 @@ internal = [
     # what the targets' platform layers are made of, under std.platform
     "platform.*",
     "system_error_windows",
+    # what std.unicode and std.normalize share
+    "codepoints",
     # pixels on their way to a window
     "pixels",
     # std.regex's engines and its cases
