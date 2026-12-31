@@ -274,7 +274,7 @@ class Reference(unittest.TestCase):
         self.assertTrue(split["doc"] and split["tests"], split)
 
     def test_tools_doc_names_a_module_by_its_package(self) -> None:
-        # D400, MYLA-1503: a package is named by its myla.toml, else its
+        # D400, MYLA-1503, MYLA-1504: a package is named by its myla.toml, else its
         # folder (a package's src/: the folder above), the UI library `ui`;
         # where the folder's name is none and no manifest sets one, an error
         # says to set it
@@ -282,6 +282,12 @@ class Reference(unittest.TestCase):
             files = {"geo-lib/myla.toml": '[package]\nname = "geo"\nversion = "1.0.0"\n',
                      "geo-lib/src/geo.my": "pub fun one() -> int {\n    return 1\n}\n",
                      "geo-lib/src/shapes.my": "pub struct Square { side: int }\n",
+                     # a module in a folder of the package (MYLA-1504), one
+                     # that has its folder's name and one whose folder is
+                     # named like another package
+                     "geo-lib/src/curves/round.my": "pub fun four() -> int {\n    return 4\n}\n",
+                     "geo-lib/src/curves/curves.my": "pub fun five() -> int {\n    return 5\n}\n",
+                     "geo-lib/src/plain/deep/line.my": "pub fun six() -> int {\n    return 6\n}\n",
                      "plain/util.my": "pub fun two() -> int {\n    return 2\n}\n",
                      "my-app/x.my": "pub fun three() -> int {\n    return 3\n}\n"}
             for rel, text in files.items():
@@ -291,11 +297,13 @@ class Reference(unittest.TestCase):
             out = os.path.join(tmp, "api.json")
             doc = myla_tool("tools/doc/main.my", "doc")
             named = [os.path.join(_REPO, "lib", "ui", "app.my"), os.path.join(_REPO, "lib", "std", "data", "json.my"),
-                     *(os.path.join(tmp, f) for f in ("geo-lib/src/geo.my", "geo-lib/src/shapes.my", "plain/util.my"))]
+                     *(os.path.join(tmp, f) for f in ("geo-lib/src/geo.my", "geo-lib/src/shapes.my", "geo-lib/src/curves/round.my",
+                                                          "geo-lib/src/curves/curves.my", "geo-lib/src/plain/deep/line.my", "plain/util.my"))]
             p = subprocess.run([doc, "-o", out, *named], capture_output=True, text=True, timeout=300)
             self.assertEqual((p.stderr, p.returncode), ("", 0))
             with open(out, encoding="utf-8") as fh:
-                self.assertEqual([m["name"] for m in json.load(fh)], ["ui.app", "std.data.json", "geo", "geo.shapes", "plain.util"])
+                self.assertEqual([m["name"] for m in json.load(fh)], ["ui.app", "std.data.json", "geo", "geo.shapes", "geo.curves.round",
+                                                                    "geo.curves", "geo.plain.deep.line", "plain.util"])
             bad = os.path.join(tmp, "my-app", "x.my")
             p = subprocess.run([doc, "-o", out, bad], capture_output=True, text=True, timeout=300)
             self.assertEqual((p.stderr, p.returncode), (
