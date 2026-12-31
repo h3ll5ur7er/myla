@@ -2,7 +2,7 @@
 id: MYLA-62
 title: Other platforms through Myla's own backends
 type: feature
-status: backlog
+status: done
 priority: medium
 labels: [backend, platforms, design]
 ---
@@ -43,3 +43,7 @@ aarch64 and wasm32 are built. Before macOS and Windows, the boundary around the 
 ## Children
 
 [[MYLA-160]], [[MYLA-161]], [[MYLA-162]], [[MYLA-163]], [[MYLA-164]], [[MYLA-165]], [[MYLA-166]], [[MYLA-167]], [[MYLA-241]], [[MYLA-242]], [[MYLA-254]], [[MYLA-257]], [[MYLA-259]], [[MYLA-260]], [[MYLA-261]], [[MYLA-262]], [[MYLA-263]], [[MYLA-264]], [[MYLA-265]], [[MYLA-266]], [[MYLA-267]], [[MYLA-268]], [[MYLA-269]], [[MYLA-270]], [[MYLA-272]], [[MYLA-276]], [[MYLA-281]], [[MYLA-282]], [[MYLA-283]]
+
+## Outcome
+
+The umbrella has nothing left of its own: wasm and aarch64 are done, Windows is [[MYLA-165]], macOS is [[MYLA-164]], and every other item has its task. Closed at the owner's word, 2026-12-31 ([[Project/Decisions#d976]]).

@@ -265,6 +265,7 @@ Checks and descriptions:
 ## Pitfalls
 
 - **Nothing ever answers**: `bus.run()` isn't running beside your code.
+- **Not everything of D-Bus is here**: messages can't carry file descriptors, a program can't listen for connections without a bus, and only local addresses with the system's own sign-in work.
 - **No desktop, no session bus**: on a server or in a container `session()` fails.
 - **Values have exact types.** A method that wants a `Uint32` refuses an `Int32`; look at the signature in the other program's documentation.
 - **Options (`a{sv}`) hold variants.** `dict_sv` wraps them for you.

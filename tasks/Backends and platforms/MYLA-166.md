@@ -16,3 +16,16 @@ Calling C libraries, which the GUI ([[MYLA-63]]) needs for GPU APIs and system t
 
 - **D119 isn't what the backends do** (wasm's uniform `(i64…) -> i64` signatures and its environment in a memory word; aarch64's floats in x registers). If Myla keeps an internal convention per target, the FFI is where the platform's C convention is used, and its design follows [[MYLA-272]]'s decision.
 - **wasm already has a hand-made FFI:** `__syscall(n, args, …)` in [[lib/std/platform/platform_wasm.my]] means "call WASI import number `n` with the words at `args`", dispatched by a table in [[selfhost/runtime_wasm.my]]. Typed `extern` imports would replace it, and they are a small first case of this task: no structs, no callbacks, one module name (`wasi_snapshot_preview1`).
+
+## From MYLA-2251: raw memory for packages
+
+Section 3 of [[Project/Proposals/Low-level-Myla]] (D782), to be built with [[MYLA-166]], not before.
+
+- [ ] `raw = "<why>"` under `[package]`, `raw = true` in the dependency; the two errors
+- [ ] `std.raw`: `Block` with checked loads, stores and copies, `alloc`, `map_file`, `at(address, length)`, `syscall`
+- [ ] The interpreter's error; what `myla check` names
+- [ ] What touches ownership or frames stays std's
+
+## Outcome
+
+Folded into [[MYLA-166]], which it waited for (D782). Closed at the owner's word, 2026-12-31 ([[Project/Decisions#d976]]).

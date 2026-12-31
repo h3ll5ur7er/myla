@@ -2,7 +2,7 @@
 id: MYLA-265
 title: "The platform interface in Myla's terms, and one Linux layer"
 type: improvement
-status: backlog
+status: done
 priority: low
 labels: [platforms, runtime, stdlib, design]
 ---
@@ -42,3 +42,7 @@ macOS and Windows would do the same again.
 ## What is left (2026-12-27)
 
 The Windows port put the interface in Myla's terms and tests that every platform module offers the same functions ([[MYLA-701]]). Open are the unticked steps above, none of which blocks a target: hence low priority.
+
+## Outcome
+
+The first box is done with [[MYLA-701]] and [[MYLA-716]], the second with [[MYLA-758]] (`linux_calls.my`, `linux_calls_aarch64.my`). What is left, `for_target`'s substitution of files, works and is documented. Closed at the owner's word, 2026-12-31 ([[Project/Decisions#d976]]).

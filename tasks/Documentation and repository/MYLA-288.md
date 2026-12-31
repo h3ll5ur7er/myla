@@ -3,7 +3,7 @@ id: MYLA-288
 title: Hard expectations instead of the recorded Python answers
 type: improvement
 status: todo
-priority: high
+priority: medium
 labels: [tests, oracle]
 ---
 Found by the review of 6 November 2026 ([[Project/Review-2026-11]]). With the Python toolchain retired ([[MYLA-219]]), the recorded answers decayed within five days: every `selfhost/`, `tools/` and `lib/std/` file has changed, so the lexer and parser corpus gates skip all 57 toolchain files, the `myla test` parity gate compares 33 of 92 files, and 15 of the 17 MB of recordings can never be consulted again; 20 new error-corpus files are held to the self-hosted CLI's own output, and the checker gate skips them. The suite is still a real check because 49 of 69 modules compare the interpreter with native code or use hard expectations, but the README and [[Development/Testing]] describe recordings as the oracle.
@@ -52,3 +52,14 @@ What is left for the third box, precisely (the recordings still asked, by store)
 - The floors of the other gates that skip what they have no answer for.
 
 **Board audit, 2026-12-03:** moved from `in-progress` to `todo`. Boxes 1, 2 done; box 3 half done in round 8 lane B (token and AST pins for 876 corpus files, `tests/burn/_expected.py`, two stores removed). The rest of box 3 is listed precisely on the task (checker, interpreter, codegen, CLI and error-corpus stores still read through `_golden.py`). Nobody is on it. Could split: lane B's part to review, the named remainder as a todo task.
+
+## How, from MYLA-1110
+
+Found by [[MYLA-583]]'s survey of the `@golden` oracles ([[tests/burn/_golden.py]], [[MYLA-219]]). Twenty of the 23 left answer questions a test of the code's own can state, so a changed example or error file no longer loses its check (today a question about a changed file finds no answer and is skipped or fails):
+
+- runs: `interpret`, `interpret_full` ([[tests/burn/_native.py]]), `test_native_runtime.interpreter_run`, `test_stdin.python_interpreter`, `selfhost_interp.run`, `.cli_run`, `.linked_run`, `selfhost_codegen.run`, `.linked_run`, `.cli_run`: the examples' `// output:` blocks and the interpreter's agreement with native code;
+- diagnostics: `selfhost_codegen.runtime_error`, `.diagnostic`, `error_corpus.diagnostic`, `selfhost_checker.verdict`, `.verdict_of_source`, `declaration_recovery.messages`, `packages.python_diagnostic`: the error corpus's `//~` header lines;
+- the CLI: `selfhost_cli.python_cli`, `packages.python_cli`: expectation files beside the scenarios.
+
+- [ ] Each oracle replaced (or kept, with the reason), one module at a time
+- [ ] The recordings no test asks deleted from `tests/burn/data/golden/`
