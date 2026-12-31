@@ -3,9 +3,13 @@
 ## Unreleased
 
 - **Preview** (MYLA-1265): *Myla: Open Preview* and *Open Preview to the Side* (the editor title's preview button) and a **Preview** code lens above each `#preview` function open a panel that shows the function's view, drawn by `myla preview file.my`, and forwards pointer, wheel and keys to it. A toolbar picks the preview, the theme (VS Code's by default), the scale and the size. A save checks, builds and swaps to the new process at its first frame; errors show over the dimmed picture with a link to their line. Settings `myla.preview.rebuildOnSave`, `myla.preview.defaultScale`, `myla.preview.theme` and `myla.preview.font`. Not in Restricted Mode.
+- The preview's toolbar picks a language (MYLA-1704); the pointer over the picture has the shape the program gives it (MYLA-1454); copy, cut and paste in the preview, by `Ctrl` or its menus, use VS Code's clipboard (MYLA-1455).
 - The `myla` CLI is found as `build/myla.exe` (and `myla.exe` on PATH) on Windows, and a `myla.cliPath` with backslashes is a path.
 - The language server: a quick fix writes the methods an `impl` lacks, `async` where the trait's are; signature help shows the method of the receiver's type. `any` is coloured as a keyword only before a trait's name (MYLA-2499).
 - The language server: hover, definition, completion and rename know the type of a lambda's parameter, of the variables of a loop over pairs, and of an `if`'s or a `match`'s value (MYLA-1291), and read a type where it is declared (MYLA-2580); signatures show their parameters' defaults (MYLA-1090); attributes complete after `#` (MYLA-1296); the files of a project's `tests/` resolve what they import from `src/` (MYLA-2638).
+- *Restart Language Server* starts a new server also when the old one hangs: it ended with an error and left none (MYLA-1298).
+- `vscode-languageclient` 12 with `minimatch` 11, which mends four advisories of `minimatch` 10 (MYLA-2151).
+- `<`, `>` and the arrow of `=>` are no brackets any more: VS Code showed them red, as brackets without a partner (MYLA-1298).
 
 - Snippets for `actor` (with its `impl`), `async fun`, `async let` and an async `#main` (MYLA-196).
 - The TextMate grammar is generated from the grammar description (MYLA-154): `defer` is a keyword, compound assignments (`+=`, `<<=`) are one operator, `..` a range.

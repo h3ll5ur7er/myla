@@ -73,6 +73,21 @@ export interface ThemeMessage {
   theme: ThemeName;
 }
 
+/** The panel's locale picker: a tag (`de-CH`, `qps`), "" the texts' own language (ignored by a preview that sets its own). */
+export interface LocaleMessage {
+  locale: string;
+}
+
+/** The panel's clipboard is the program's from now on: a paste asks for its text (`PasteRequest`). */
+export interface BridgeMessage {
+  bridge: "clipboard";
+}
+
+/** To the process: the text on the editor's clipboard, the answer to a `PasteRequest`. From it: the text the program copied. */
+export interface ClipboardMessage {
+  clipboard: string;
+}
+
 export interface TreeRequest {
   tree: true;
 }
@@ -94,6 +109,9 @@ export type ToProcess =
   | TextMessage
   | ResizeMessage
   | ThemeMessage
+  | LocaleMessage
+  | BridgeMessage
+  | ClipboardMessage
   | TreeRequest
   | RedrawMessage
   | QuitMessage;
@@ -176,7 +194,17 @@ export interface ErrorMessage {
   error: { message: string; file?: string; line?: number; column?: number };
 }
 
-export type FromProcess = HelloMessage | FrameMessage | TreeMessage | ErrorMessage;
+/** The pointer's shape over the preview changed (see `cssCursor`). */
+export interface CursorMessage {
+  cursor: string;
+}
+
+/** The program pastes and waits for a `ClipboardMessage` (after a `BridgeMessage` only). */
+export interface PasteRequest {
+  paste: true;
+}
+
+export type FromProcess = HelloMessage | FrameMessage | TreeMessage | ErrorMessage | CursorMessage | ClipboardMessage | PasteRequest;
 
 /** A line that isn't a message this panel knows: reported, never thrown. */
 export interface Invalid {
@@ -229,6 +257,9 @@ export function parseMessage(line: string): FromProcess | Invalid {
     };
   }
   if ("tree" in value) return { tree: value.tree };
+  if (typeof value.cursor === "string") return { cursor: value.cursor };
+  if (typeof value.clipboard === "string") return { clipboard: value.clipboard };
+  if (value.paste === true) return { paste: true };
   return { invalid: `unknown message ${Object.keys(value).join(", ") || "{}"}`, line: shown };
 }
 
@@ -272,7 +303,31 @@ export function isToProcess(value: unknown): value is ToProcess {
   if ("text" in value) return typeof value.text === "string";
   if ("resize" in value) return isObject(value.resize) && ["width", "height", "scale"].every((k) => isNum((value.resize as Record<string, unknown>)[k]));
   if ("theme" in value) return value.theme === "light" || value.theme === "dark";
+  if ("locale" in value) return typeof value.locale === "string";
+  if ("bridge" in value) return value.bridge === "clipboard";
+  if ("clipboard" in value) return typeof value.clipboard === "string";
   return value.tree === true || value.redraw === true || value.quit === true;
+}
+
+/** The protocol's names of the pointer's shapes, as CSS names them. */
+const CSS_CURSORS: Readonly<Record<string, string>> = {
+  text: "text",
+  pointer: "pointer",
+  move: "move",
+  "not-allowed": "not-allowed",
+  wait: "wait",
+  progress: "progress",
+  crosshair: "crosshair",
+  none: "none",
+  "resize-horizontal": "ew-resize",
+  "resize-vertical": "ns-resize",
+  "resize-top-left": "nwse-resize",
+  "resize-top-right": "nesw-resize",
+};
+
+/** The CSS `cursor` of a shape the process names; the arrow for one this panel doesn't know. */
+export function cssCursor(name: string): string {
+  return Object.hasOwn(CSS_CURSORS, name) ? CSS_CURSORS[name] : "default";
 }
 
 /** Where a frame goes on a canvas whose backing store is the picture's pixels. */

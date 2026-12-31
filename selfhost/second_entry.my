@@ -33,14 +33,26 @@
 // - **A method called on an object** has its own, which gets the object's cell
 //   (object_code.my).
 //
+// An ordinary call has one more entry to choose from, a method's that keeps its
+// `self` (`var v = self`, `return self`; MYLA-1390): one that owns the receiver
+// alone (`MOVED`), for a call whose receiver nobody reads afterwards. Lent, the
+// receiver has two holders in there, so a builder's first write to a list of it
+// copied the list. The receiver comes as it does to the ordinary entry (an
+// aggregate by its address: the caller's storage, whose value the entry takes
+// over), and so do the arguments, so nothing but the holder of its references is
+// different. Only the calls that `Lower.call_with` makes by name choose it
+// (`Lower.moves_self`); an operator's or a format hole's call, a function value,
+// a method table and a `become` don't know of it.
+//
 // A lambda in a function with two entries is one lambda: both make the same
 // environments (`Lower.base`).
 
-from .ast import Expr
-from .checker import FuncSig, Type, REG_ARG_WORDS, fits_shape, type_eq
-from .codegen import CodeGen, DropEntry, MonoFn, PartialJob, codegen_on, is_aggregate, is_aggregate_opt, mangle_fn, mono_token, tfunc_params, tfunc_ret
+from .ast import Block, Expr, ExprKind, FunData, StmtKind, names_in_block
+from .checker import FuncSig, Type, REG_ARG_WORDS, fits_shape, is_slice_expr, type_eq
+from .codegen import CodeGen, DropEntry, MonoFn, PartialJob, codegen_on, is_actor_t, is_aggregate, is_aggregate_opt, mangle_fn, mono_token, tfunc_params, tfunc_ret
 from .ir import ENV_WORD, Inst, Instance, Pos, Term
 from .lower import Lower, Routine, later_writes, routine
+from .parser import expr_of, fun_of  // for the cases
 from .object_code import ANY_FORMAT, VALUE_AT, call_inst, is_plain_spec
 
 // The end of a second entry's name, which no name of the source has: a module
@@ -50,6 +62,9 @@ pub const OWNED: str = "$$owned"
 // The same of a `var self` method whose receiver is no caller's variable but a
 // value it owns: one in a partial application (`Lower.keeps_self`).
 pub const KEPT: str = "$$kept"
+
+// The same of a method whose receiver alone is its own (`CodeGen.takes_self`).
+pub const MOVED: str = "$$moved"
 
 // Where the record of an environment's routines has the entry.
 const ENTRY_AT: int32 = 24
@@ -68,6 +83,33 @@ pub fun changes_self(sig: FuncSig) -> bool {
 }
 
 impl Lower {
+    // Whether the ordinary call of `sig` on the receiver `recv` of the type `t`
+    // goes to the entry that owns it: the method keeps its `self`, and `recv` is
+    // a new value, or a variable's last use (`last_use`). A receiver that turns
+    // out to be held elsewhere is passed as a copy with references of its own
+    // (`stage`), so what is asked here is what pays, not what is right.
+    fun moves_self(self, cg: CodeGen, sig: FuncSig, t: Type, recv: Expr) -> bool {
+        if !cg.takes_self.contains(sig.name) || !cg.owns_heap(t) || is_actor_t(t) || cg.byval_param(sig, 0, t) { return false }
+        return !of_variable(recv) || recv.id == self.last_use
+    }
+
+    // The parameter `self` of the type `t` of an entry that owns it, in the
+    // word `word`: an aggregate comes by its address and moves into a local. With
+    // another `name` it is that variable from the start (`self_renamed`).
+    fun moved_self(var self, cg: CodeGen, t: Type, word: int32, name: str) {
+        // (a parameter is no variable to write, as `own_params` has it)
+        let stays = !is_aggregate(t) && name == "self"
+        var s = self.new_slot("self", t, 8, word, stays)
+        if !stays {
+            let came = self.lent(s)
+            s = self.value_slot(cg, name, t, true)
+            if is_aggregate(t) { self.add(Inst.Copy(self.slot_addr(s), came, cg.size(t))) } else { self.add(Inst.Store(s, came)) }
+        }
+        self.declare_as(name, s, name == "self")
+        self.own(s)
+        self.add(Inst.Bind(name, s))
+    }
+
     // Whether the `become` at `e` of the function `sig` with the parameters
     // `params` and the result `ret` goes to its second entry: it gives a
     // parameter that only borrows a value which goes with this frame (a
@@ -265,6 +307,48 @@ impl Lower {
         self.drop_owners(0)
         self.add(c)
         self.finish(Term.Become)
+    }
+}
+
+// The variable that a method's first statement makes of its `self` for good
+// (`var v = self`, the `self` named nowhere after it), and the rest of the body:
+// in an entry that owns the receiver the two are one, so the value isn't copied
+// into another place.
+pub fun self_renamed(fd: FunData) -> Option<(str, Block)> {
+    var rest = fd.body?
+    if rest.stmts.len() == 0 { return None }
+    let first = rest.stmts[0].kind
+    rest.stmts = rest.stmts[1:]
+    if names_in_block(rest, []).contains("self") { return None }
+    return match first {
+        StmtKind.VarDecl(k, n, None, Expr { id: _, line: _, col: _, sp: _, kind: ExprKind.Name(x) }) if k == "var" && x == "self" => Some((n, rest))
+        _ => None
+    }
+}
+
+// `self_renamed` of a function with the body `text`: the name, and how many
+// statements are left.
+#test("var v = self\nv.n = 1\nreturn v")["v 2"]
+#test("var v = self\nv.n = self.n + 1\nreturn v")["-"]
+#test("var v: any T = self\nreturn v")["-"] // of another type, perhaps
+#test("let v = self\nreturn v")["-"]
+#test("var v = other\nreturn v")["-"]
+#test("")["-"]
+fun renamed_in(text: str) -> str {
+    return match self_renamed(fun_of("fun f() {" + text + "}")) { Some((n, rest)) => f"{n} {rest.stmts.len()}", None => "-" }
+}
+
+// Whether `e` is a variable or a part of one (a slice is a new value).
+#test(expr_of("v.items[i].0"))[true]
+#test(expr_of("xs[1:]"))[false]
+#test(expr_of("v.with(1).items"))[false]
+fun of_variable(e: Expr) -> bool {
+    return match e.kind {
+        ExprKind.Name(_) => true
+        ExprKind.GetField(t, _) => of_variable(t)
+        ExprKind.TupleIndex(t, _) => of_variable(t)
+        ExprKind.Index(t, i) => !is_slice_expr(i) && of_variable(t)
+        _ => false
     }
 }
 

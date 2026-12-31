@@ -10,7 +10,9 @@
 // Served: `hello`, a first frame (a PNG made here: a background and three
 // rectangles), after each pointer `down` a small damaged frame (a square at
 // the click toggles its colour), a whole frame on `resize`, `theme` and `redraw`, a
-// `tree` when asked, an `error` (then exit 1) on the key `f9`; it ends on
+// `tree` when asked, a `cursor` as the pointer enters or leaves the first
+// rectangle, a `clipboard` ("fake copy") on Ctrl+C and a `paste` on Ctrl+V (its
+// answer is in the log), an `error` (then exit 1) on the key `f9`; it ends on
 // `quit` or when its standard input closes.
 //
 // Environment:
@@ -93,6 +95,7 @@ let width = preview.width; // points
 let height = preview.height;
 let scale = 1;
 let theme = "light";
+let cursor = "default";
 const SQUARE = 16; // points: the grid of squares a click toggles
 const toggled = new Set();
 
@@ -154,6 +157,14 @@ function handle(message) {
     const w = Math.min(size, Math.round(width * scale) - px);
     const h = Math.min(size, Math.round(height * scale) - py);
     if (w > 0 && h > 0) frame(px, py, w, h);
+  } else if (message.pointer === "move") {
+    const r = RECTS[0];
+    const over = message.x >= r.x && message.x < r.x + r.w && message.y >= r.y && message.y < r.y + r.h ? "text" : "default";
+    if (over !== cursor) send({ cursor: (cursor = over) });
+  } else if (message.key === "c" && message.mods === "ctrl" && message.down) {
+    send({ clipboard: "fake copy" });
+  } else if (message.key === "v" && message.mods === "ctrl" && message.down) {
+    send({ paste: true });
   } else if (message.redraw) {
     whole();
   } else if (message.key === "f9" && message.down !== false) {
@@ -201,8 +212,9 @@ send({ hello: { protocol: 1, previews: PREVIEWS, showing: preview.name } });
 await sleep(Number(env.FAKE_PREVIEW_FRAME_DELAY ?? 0));
 // a size and a theme sent before the first frame count for it (the panel
 // sends them as it starts the process)
-while (queued.length && (queued[0].resize || queued[0].theme)) {
+while (queued.length && (queued[0].resize || queued[0].theme || "locale" in queued[0] || queued[0].bridge)) {
   const m = queued.shift();
+  if ("locale" in m || m.bridge) continue; // nothing to translate, nothing copied yet
   if (m.resize) [width, height, scale] = [m.resize.width, m.resize.height, m.resize.scale];
   else theme = m.theme;
 }
