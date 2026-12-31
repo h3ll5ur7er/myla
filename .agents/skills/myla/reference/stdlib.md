@@ -6,7 +6,7 @@ Implicit modules (methods in every program, no import): `std.str`, `std.char`, `
 
 Folders: the picture formats, `imageio` and `imgproc` are under `std.image` (a module too), `json`, `toml`, `yaml`, `xml`, `csv` and `ini` under `std.data`, `btree`, `deque`, `heap`, `bitset`, `cache`, `graph`, `grid` and `unionfind` under `std.collections`, `vector`, `matrix`, `quaternion` (and `32` twins) and `algebra` under `std.linalg`, the locales under `std.locale`; the old paths (`std.json`) are errors that name the new one.
 
-Other modules: `std.linalg.algebra`, `std.archive`, `std.args`, `std.bench`, `std.bigint`, `std.collections.bitset`, `std.collections.btree`, `std.image.bmp`, `std.bytes`, `std.collections.cache`, `std.checksum`, `std.compress`, `std.data.csv`, `std.dbus`, `std.collections.deque`, `std.digest`, `std.draw`, `std.encoding`, `std.fmt`, `std.font`, `std.fs`, `std.image.gif`, `std.glob`, `std.collections.graph`, `std.collections.grid`, `std.collections.heap`, `std.http`, `std.image`, `std.image.imgproc`, `std.image.imageio`, `std.data.ini`, `std.io`, `std.ioerror`, `std.iter`, `std.image.jpeg`, `std.data.json`, `std.log`, `std.math`, `std.net`, `std.normalize`, `std.num`, `std.path`, `std.platform` (with `std.rt`: internal), `std.image.png`, `std.image.pnm`, `std.process`, `std.image.qoi`, `std.random`, `std.regex`, `std.set`, `std.signal`, `std.simd`, `std.slice`, `std.task`, `std.term`, `std.test`, `std.text`, `std.image.tiff`, `std.time`, `std.data.toml`, `std.unicode`, `std.collections.unionfind`, `std.url`, `std.uuid`, `std.linalg.vector` (with `std.linalg.matrix`, `std.linalg.quaternion` and the `32` twins), `std.window`, `std.data.xml`, `std.data.yaml`, and the gdb helper `lib/debug/myla_gdb.py`.
+Other modules: `std.linalg.algebra`, `std.archive`, `std.args`, `std.bench`, `std.bigint`, `std.collections.bitset`, `std.collections.btree`, `std.image.bmp`, `std.bytes`, `std.collections.cache`, `std.checksum`, `std.collate`, `std.compress`, `std.data.csv`, `std.dbus`, `std.collections.deque`, `std.digest`, `std.draw`, `std.encoding`, `std.fmt`, `std.font`, `std.fs`, `std.image.gif`, `std.glob`, `std.collections.graph`, `std.collections.grid`, `std.collections.heap`, `std.http`, `std.image`, `std.image.imgproc`, `std.image.imageio`, `std.data.ini`, `std.io`, `std.ioerror`, `std.iter`, `std.image.jpeg`, `std.data.json`, `std.log`, `std.math`, `std.net`, `std.normalize`, `std.num`, `std.path`, `std.platform` (with `std.rt`: internal), `std.image.png`, `std.image.pnm`, `std.process`, `std.image.qoi`, `std.random`, `std.regex`, `std.set`, `std.signal`, `std.simd`, `std.slice`, `std.task`, `std.term`, `std.test`, `std.text`, `std.image.tiff`, `std.time`, `std.data.toml`, `std.unicode`, `std.collections.unionfind`, `std.url`, `std.uuid`, `std.linalg.vector` (with `std.linalg.matrix`, `std.linalg.quaternion` and the `32` twins), `std.window`, `std.data.xml`, `std.data.yaml`, and the gdb helper `lib/debug/myla_gdb.py`.
 
 ## Conventions
 
@@ -1120,6 +1120,11 @@ Purpose: texts that look the same as equal strings (UAX #15, UCD 15.1.0, MYLA-10
 - `nfc(s: str) -> str` (composed: store, compare), `nfd(s: str) -> str` (letters, then their marks), `nfkc(s: str) -> str`, `nfkd(s: str) -> str` (also `ﬁ` to `fi`, `²` to `2`), `is_nfc(s: str) -> bool`
 - Bytes that are no characters are copied. `nfc`/`nfd` add 37 KB to a binary, the `k` forms 18 KB more.
 - Prose: `docs/Language/Standard-library/Normalize.md`
+
+## std.collate: the order people expect
+Purpose: sorting names and titles (letters without accent and case, numbers by value, then accents, then small before capital; no CLDR table, MYLA-1654). `import std.collate as collate`.
+- `sorted(xs: [str], lang: str = "") -> [str]`, `compare(a: str, b: str, lang: str = "") -> int`, `key(s: str, lang: str = "") -> str` (for `sort_by_key`); `lang` a tag, which matters for `vi` and `es` only
+- Prose: `docs/Language/Standard-library/Collate.md`
 
 ## std.collections.unionfind
 Disjoint sets over 0..n-1 (path compression + union by rank). `import std.collections.unionfind as unionfind`.

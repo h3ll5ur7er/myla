@@ -186,7 +186,7 @@ The end of the text counts as a required one. To wrap plain text at a width, [[L
 - **Comparing without regard to case**: compare `fold(a) == fold(b)`, not `to_lower`.
 - **`to_upper` can make text longer**: `ß` becomes `SS`.
 - **The same `é` can be written in two ways**, as one character or as `e` with an accent. `==` tells them apart. `nfc` of [[Language/Standard-library/Normalize]] makes them equal.
-- **Sorting by a language's rules** isn't available: `sorted()` puts `é` after `z`.
+- **`sorted()` puts `é` after `z`**: it compares bytes. For the order people expect, use [[Language/Standard-library/Collate]].
 
 ## See also
 
