@@ -434,6 +434,70 @@ class TestMylaLspLimits(LspRequestHelpers, unittest.TestCase):
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestMylaLspIncremental(LspRequestHelpers, unittest.TestCase):
+    """Documents synced by their changes (MYLA-1268)."""
+
+    # (names in and beyond the BMP, one and two UTF-16 units; the line ends)
+    PIECES = ["ab", "x", "größe", "𝒳y", "字", " ", "  ", "\n", "\n", "\r\n", "\n\n", "(", "+", "7", "fun f() {\n", "}\n"]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.binary = myla_tool("tools/lsp/main.my", "lsp")
+
+    def server_command(self) -> list[str]:
+        return [self.binary, "--stdlib", STDLIB_ROOT]
+
+    @staticmethod
+    def position(text: str, offset: int) -> dict:
+        """The LSP position of the character `offset` of `text`."""
+        before = re.split(r"\r\n|\n|\r", text[:offset])
+        return {"line": len(before) - 1, "character": len(before[-1].encode("utf-16-le")) // 2}
+
+    def tokens(self, uri):
+        return self.request("textDocument/semanticTokens/full", uri)["data"]
+
+    def change(self, uri, version, changes):
+        self.client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": version},
+                                                     "contentChanges": changes})
+
+    def test_random_edits_give_the_text_a_full_sync_gives(self):
+        import random
+        self.assertEqual(self.capabilities["textDocumentSync"]["change"], 2)
+        rand = random.Random(1268)
+        text = "".join(rand.choice(self.PIECES) for _ in range(60))
+        by_edits, in_full = self.open(text, "edits.my"), self.open(text, "full.my")
+        told = 0
+        for version in range(2, 302):
+            changes = []
+            for _ in range(rand.choice((1, 1, 1, 2, 3))):
+                if rand.random() < 0.03:                       # the whole text among the edits
+                    text = "".join(rand.choice(self.PIECES) for _ in range(60))
+                    changes.append({"text": text})
+                    continue
+                # (no position is between a line end's \r and \n)
+                spots = [i for i in range(len(text) + 1) if text[i - 1:i + 1] != "\r\n"]
+                start = rand.choice(spots)
+                end = rand.choice([i for i in spots if start <= i <= start + rand.choice((0, 0, 4, 20))])
+                new = "".join(rand.choice(self.PIECES) for _ in range(rand.randrange(4 if len(text) < 200 else 2)))
+                changes.append({"range": {"start": self.position(text, start), "end": self.position(text, end)}, "text": new})
+                text = text[:start] + new + text[end:]
+            self.change(by_edits, version, changes)
+            self.change(in_full, version, [{"text": text}])
+            want = self.tokens(in_full)
+            self.assertEqual(self.tokens(by_edits), want, (version, changes, text))
+            told += bool(want)
+        self.assertGreater(told, 200)          # texts whose tokens tell them apart
+
+    def test_an_edit_reaches_the_checker(self):
+        uri = self.open("fun f() -> int {\n    return 1\n}\n")
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        self.change(uri, 2, [{"range": rng(1, 11, 12), "text": "true"}])
+        self.assertEqual(len(self.client.diagnostics(1)[uri]), 1)
+        self.change(uri, 3, [{"range": rng(1, 11, 15), "text": "2"}])
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class TestMylaLspProjects(ProjectScenarios, unittest.TestCase):
     """Documents in a project with a path dependency (MYLA-97)."""
 

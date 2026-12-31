@@ -1,7 +1,7 @@
 // server.my: the language server's state and its handling of messages
 // (MYLA-80).
 //
-// Documents are synced in full. Opening or saving a document checks it as
+// Documents are synced by their changes (MYLA-1268). Opening or saving a document checks it as
 // soon as no other message is waiting; a change waits until no message has
 // come for DEBOUNCE_MS, so a burst of keystrokes is checked once. A check
 // runs the self-hosted loader and checker with the text of every open
@@ -232,8 +232,12 @@ impl Server {
             let uri = str_field(field_or_null(params, "textDocument"), "uri")
             match field(params, "contentChanges") {
                 Some(Json.Array(changes)) => {
+                    // (none of a document that isn't open: there is no text
+                    // to change, unless the change is the whole text)
+                    var text = self.docs.get(uri).unwrap_or("")
+                    for c in changes { text = changed(text, c) }
                     if changes.len() > 0 {
-                        self.docs[uri] = str_field(changes[changes.len() - 1], "text")
+                        self.docs[uri] = text
                         self.mark(uri, false)
                     }
                 },
@@ -1434,7 +1438,7 @@ impl Server {
             _ => {},
         }
         let Some(d) = self.doc_of(params) else { return Json.Array([]) }
-        let line = position_of(Json.Object([("position", field_or_null(field_or_null(params, "range"), "start"))])).line
+        let line = pos_of(field_or_null(field_or_null(params, "range"), "start")).line
         let res = self.resolution(d)
         var out: [Json] = []
         for g in res.gaps {
@@ -1889,7 +1893,7 @@ fun kind_code(kind: str) -> str {
 }
 
 fun initialize_result() -> Json {
-    let sync = Json.Object([("openClose", Json.Bool(true)), ("change", Json.Int(1)),
+    let sync = Json.Object([("openClose", Json.Bool(true)), ("change", Json.Int(2)),
                             ("save", Json.Object([("includeText", Json.Bool(false))]))])
     let caps = Json.Object([("positionEncoding", Json.Str("utf-16")), ("textDocumentSync", sync),
                             ("completionProvider", Json.Object([("triggerCharacters", strings(["."]))])), ("hoverProvider", Json.Bool(true)),
@@ -1906,6 +1910,28 @@ fun initialize_result() -> Json {
 // The open document a request is about: `text` is what to look up tokens in
 // and `symbols` its outline (both maybe the last good text's, see doc_of).
 struct Doc { uri: str, path: str, text: str, symbols: [Symbol] }
+
+// `text` after the change `change` of a `didChange` (MYLA-1268): its range
+// (UTF-16 positions, one past a line's end is its end, past the last line the
+// text's) replaced by its text, or without a range all of it.
+fun changed(text: str, change: Json) -> str {
+    let new = str_field(change, "text")
+    return match field(change, "range") {
+        Some(r) => apply(text, [Edit { path: "", range: Range { start: pos_of(field_or_null(r, "start")), end: pos_of(field_or_null(r, "end")) }, text: new }]),
+        None => new,
+    }
+}
+
+#test("ab\ncd", 0, 1, 1, 1, "X")["aXd"]
+#test("ab\r\ncd", 0, 2, 1, 0, "")["abcd"]
+#test("a😀b", 0, 3, 0, 4, "c")["a😀c"]
+#test("ab\ncd", 0, 9, 0, 9, "!")["ab!\ncd"]
+#test("ab\n", 1, 0, 1, 0, "c")["ab\nc"]
+#test("ab", 7, 0, 9, 3, "c")["abc"]
+fun changed_at(text: str, line: int32, character: int32, end_line: int32, end_character: int32, new: str) -> str {
+    let r = Range { start: Pos { line: line, character: character }, end: Pos { line: end_line, character: end_character } }
+    return changed(text, Json.Object([("range", range_json(r)), ("text", Json.Str(new))]))
+}
 
 // The path `p` normalized and without a symbolic link (fs.canonical), so that
 // a file reached through a link and by its own path is one file (MYLA-1383):
@@ -1951,7 +1977,11 @@ fun workspace_roots(params: Json) -> [str] {
 }
 
 fun position_of(params: Json) -> Pos {
-    let p = field_or_null(params, "position")
+    return pos_of(field_or_null(params, "position"))
+}
+
+// A Position.
+fun pos_of(p: Json) -> Pos {
     var line = 0
     var character = 0
     match field(p, "line") { Some(Json.Int(n)) => { line = n as int32 }, _ => {} }
@@ -1961,7 +1991,7 @@ fun position_of(params: Json) -> Pos {
 
 // The line a diagnostic starts at.
 fun start_line(diagnostic: Json) -> int32 {
-    return position_of(Json.Object([("position", field_or_null(field_or_null(diagnostic, "range"), "start"))])).line
+    return pos_of(field_or_null(field_or_null(diagnostic, "range"), "start")).line
 }
 
 fun range_json(r: Range) -> Json {
