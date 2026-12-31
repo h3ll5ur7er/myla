@@ -50,7 +50,7 @@ function repoStdlib(): string | undefined {
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-  // a log channel: vscode-languageclient 10 writes its own log lines to it
+  // a log channel: vscode-languageclient writes its own log lines to it
   output = vscode.window.createOutputChannel("Myla", { log: true });
   status = vscode.languages.createLanguageStatusItem("myla.languageServer", { language: "myla" });
   status.name = "Myla language server";

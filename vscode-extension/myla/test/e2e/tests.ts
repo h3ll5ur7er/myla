@@ -26,7 +26,7 @@ export async function runTests(tests: Test[], window: Page): Promise<void> {
   const done: { name: string; ms: number; error?: string }[] = fs.existsSync(report) ? JSON.parse(fs.readFileSync(report, "utf8")) : [];
   let failed = false;
   for (const [name, run] of tests) {
-    if (only && !name.includes(only)) continue;
+    if (only && !only.split("|").some((o) => name.includes(o))) continue;
     const t0 = Date.now();
     let error: string | undefined;
     try {
