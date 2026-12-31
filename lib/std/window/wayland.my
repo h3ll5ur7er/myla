@@ -52,9 +52,9 @@ pub enum WlEvent {
     State(bool, bool, bool, bool)
     Close
     Focus(bool)
-    // the symbol that names the key, the one it gives now, the modifiers as
-    // X11 has them, whether it was pressed
-    Key(int64, int64, int, bool)
+    // the symbol that names the key, the one it gives now, its code and the
+    // modifiers as X11 has them, whether it was pressed
+    Key(int64, int64, int, int, bool)
     Move(float, float)
     Leave
     // a button by X11's number
@@ -1385,7 +1385,7 @@ impl Conn {
             name = k.name(code, self.mods)
             sym = k.symbol(code, self.mods)
         }
-        self.events.push(WlEvent.Key(if name != 0 { name } else { -(code as int64) }, sym, self.mods, down))
+        self.events.push(WlEvent.Key(if name != 0 { name } else { -(code as int64) }, sym, code, self.mods, down))
     }
 
     // When the key held down types again, on the system's clock; None: none is.
@@ -1636,6 +1636,16 @@ impl Conn {
         }
     }
 
+    // Whether the compositor speaks to an input method for its windows.
+    fun composes(self) -> bool {
+        return self.text_input != 0
+    }
+
+    // `n` pixels in points.
+    fun in_points(self, n: int) -> int {
+        return ((n as float) / self.scale()) as int
+    }
+
     // Where text is typed now; None: nowhere.
     fun set_place(var self, p: Option<TextPlace>) {
         if p != self.place {
@@ -1650,8 +1660,7 @@ impl Conn {
             return
         }
         if let Some(p) = self.place {
-            let k = self.scale()
-            let points = (v: int) => ((v as float) / k) as int64
+            let points = (v: int) => self.in_points(v) as int64
             if !self.text_on {
                 self.call(self.text_input, 1, [])
             }
@@ -1690,6 +1699,11 @@ impl Conn {
         let es = self.events
         self.events = []
         return es
+    }
+
+    // The events `es`, taken and not used yet, before those that came since.
+    fun put_back(var self, es: [WlEvent]) {
+        self.events = es.concat(self.events)
     }
 
     fun close(var self) {

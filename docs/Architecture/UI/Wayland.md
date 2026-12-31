@@ -96,7 +96,7 @@ The size a program asks for is its body's ([[MYLA-1948]]): lib/ui asks for 2 by 
 
 `text-input-v3` ([[Architecture/UI/Input-methods]]): the compositor speaks to IBus or Fcitx itself, so lib/ui's client of IBus isn't started. A place to type enables it, a secret one or none disables it. A composition the program ends (`cancel_composition`) is forgotten by disabling and enabling again; GNOME types it all the same, so the same text with no key between is dropped once, as on Windows.
 
-A compositor without the protocol (Weston) has no input method here, but dead keys and the compose key ([[MYLA-1949]]).
+A compositor without the protocol (Weston) leaves it to the window: there lib/ui's client of IBus is started as on X11 ([[Architecture/UI/Input-methods#linux-ibus]], [[MYLA-1949]]). Sway has the protocol but nothing to say when no input method of Wayland's own runs, IBus among them ([[MYLA-2573]]).
 
 ## What is verified, and where
 
@@ -116,6 +116,7 @@ A compositor without the protocol (Weston) has no input method here, but dead ke
 | The pointer's shape, by name and from a theme | yes | taken without an error; nobody looked |
 | Clipboard, both ways, a megabyte | yes | Sway with `wl-copy` and `wl-paste` |
 | Input method | yes | Sway, with an input method of the test's; **no real one** (IBus, Fcitx) |
+| Input method of lib/ui's own client | a fake IBus, and IBus 1.5.29 with Unikey (Telex) | Weston: the client is started; nobody types there |
 | Minimise, the window's menu | the request | Mutter minimises |
 | Protocol errors, an old compositor, one that hangs | yes | |
 

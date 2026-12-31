@@ -1233,10 +1233,10 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             let started = await g.spawn(bridge_task(uia.uia_bridge(w.id()), port))
         }
     }
-    if ibus.ON_LINUX && ibus.ibus_wanted(w.shown_by()) {
-        // Linux's input methods (MYLA-1873); a Wayland compositor speaks to
-        // them itself
-        let (method, client) = ibus.ibus_method(w.waker())
+    if ibus.ON_LINUX && ibus.ibus_wanted(w) {
+        // Linux's input methods (MYLA-1873); most Wayland compositors speak
+        // to them themselves
+        let (method, client) = ibus.ibus_method(w.waker(), w.shown_by() == "wayland")
         w.set_input_method(method)
         let started = await g.spawn(client)
     }
