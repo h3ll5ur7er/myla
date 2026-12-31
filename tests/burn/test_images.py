@@ -21,8 +21,8 @@ fuzz runs), and `Harness` checks the rest: the PAM it writes, `err` and
 caught with its case, seeded mutations, the benchmark's picture.
 
 `CODECS` is where a codec lane plugs in: a driver `tests/burn/drivers/<name>.my`
-(the protocol is in `_images.py`) for a module `lib/std/image/<module>.my`. Each
-codec gets a test class that is skipped until both exist: the format's
+(the protocol is in `_images.py`) for a module `std.image.<module>`. Each
+codec gets a test class: the format's
 corpus natively and `--checked`, the smallest files in the interpreter, and
 the fuzz runs (truncations up to 512 bytes and 10,000 seeded mutations, plain
 and `--checked`; MYLA_FUZZ_SEED and MYLA_FUZZ_CASES change them). With
@@ -88,8 +88,8 @@ class Codec:
 
 # The codec lanes add or change their rows here (MYLA-960 to MYLA-965): a
 # driver per decoder function (std.image.png's `decode` and `decode16`, TIFF's
-# `decode_f32` would be a third with `serve_f32`), each skipped until its
-# module and its driver exist.
+# `decode_f32`). A row whose driver doesn't build fails: once it was skipped, and
+# JPEG's was everywhere from the day its module became a folder (MYLA-2558).
 CODECS: list[Codec] = [
     Codec("pnm", "pnm", "pnm"),
     Codec("pnm16", "pnm", "pnm", notes="(decode16)"),
@@ -115,14 +115,6 @@ def _tiff_last_pages() -> list[dict]:
             del e["pages"]
         out.append(e)
     return out
-
-
-def _missing(codec: Codec) -> str | None:
-    if not os.path.exists(os.path.join(STDLIB_ROOT, "std", "image", codec.module + ".my")):
-        return f"lib/std/image/{codec.module}.my doesn't exist yet"
-    if not os.path.exists(im.driver_source(codec.driver)):
-        return f"tests/burn/drivers/{codec.driver}.my doesn't exist yet"
-    return None
 
 
 def _has_pillow() -> bool:
@@ -319,9 +311,6 @@ class _CodecTests:
     def setUpClass(cls) -> None:
         if not CAN_BUILD_NATIVE:
             raise unittest.SkipTest(SKIP_REASON)
-        why = _missing(cls.codec)
-        if why:
-            raise unittest.SkipTest(why)
         cls.tmp = tempfile.TemporaryDirectory()
         src = im.driver_source(cls.codec.driver)
         cls.plain_argv = im.build_driver(src, cls.tmp.name)
