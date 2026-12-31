@@ -958,23 +958,26 @@ class TestNative(unittest.TestCase):
                                  (interp.stdout, interp.stderr, interp.returncode))
 
 
-@unittest.skipUnless(CAN_BUILD_NATIVE and shutil.which("qemu-aarch64") and shutil.which("clang")
-                     and shutil.which("ld.lld"), "needs qemu-aarch64, clang and ld.lld")
+@unittest.skipUnless(CAN_BUILD_NATIVE and (HOST_TARGET == "aarch64-linux" or all(map(shutil.which, ("qemu-aarch64", "clang", "ld.lld")))),
+                     "needs qemu-aarch64, clang and ld.lld, or an aarch64 machine")
 class TestAarch64(unittest.TestCase):
-    def test_the_report_under_qemu(self):
+    """The reports of `--target aarch64-linux`: the harness runs under
+    qemu-aarch64, on an aarch64 machine as it is."""
+
+    def test_the_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = _write(tmp, "funcs.my", _FUNCTIONS)
             proc = _myla(["test", path, "--target", "aarch64-linux"], tmp)
             self.assertEqual(proc.returncode, 1, proc.stderr)
             self.assertEqual(proc.stdout, _FUNCTIONS_WANT)
 
-    def test_failing_reports_under_qemu(self):
+    def test_failing_reports(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = _write(tmp, "failing.my", _FAILING)
             proc = _myla(["test", path, "--target", "aarch64-linux"], tmp)
             self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (_FAILING_WANT, _FAILING_STDERR, 1))
 
-    def test_the_records_of_a_test_child_under_qemu(self):
+    def test_the_records_of_a_test_child(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = _framed(tmp, "--target", "aarch64-linux")
             self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (_FRAMED_WANT, _FRAMED_STDERR, 1))

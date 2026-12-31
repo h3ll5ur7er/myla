@@ -25,7 +25,7 @@ _SPEC.loader.exec_module(script)
 class Workflow(unittest.TestCase):
     def test_every_job_installs_by_a_group(self) -> None:
         used = set()
-        for name, text in jobs().items():
+        for name, text in [*jobs().items(), *jobs("benchmarks").items()]:
             with self.subTest(name):
                 self.assertNotRegex(text, r"apt-get|--with-deps", "install by .github/actions/packages: it is cached and checked")
                 groups = re.findall(r"uses: \./\.github/actions/packages\n        with:\n          group: (\S+)\n", text)

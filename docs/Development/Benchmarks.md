@@ -18,6 +18,16 @@ It needs gcc, and ideally clang and valgrind. Each benchmark is a directory unde
 
 `tests/burn/test_benchmarks.py` runs every version at `test_size` and requires the same output, so the set can't drift into measuring wrong programs.
 
+### Other targets
+
+`run.py` measures the machine it runs on, x86-64 or aarch64. `--target wasm32-wasi` builds each version for wasm and runs it under Node through `tools/wasm/run.mjs` ([[MYLA-270]]): Myla's, and C by clang with the wasm features Myla uses, idiomatic, with Myla's semantics, and that at `-O0`. For the C versions clang needs a libc for WASI, on Ubuntu `wasi-libc` and `libclang-rt-18-dev-wasm32` (`WASI_SYSROOT` names another place than `/usr`); without one they are left out. What reads otherwise there:
+
+- the time includes Node's start and the module's compilation; the head of the output says how long a program that does nothing takes;
+- the peak memory is the program's linear memory, not Node's;
+- there are no instruction counts. For aarch64 without the hardware, `benchmarks/qemu_count.py` counts them.
+
+**Times on hardware** come from CI's `Benchmarks` workflow, started by hand (Actions, Benchmarks, "Run workflow"; it takes names and a number of runs). It measures x86-64 (`ubuntu-24.04`) and aarch64 (`ubuntu-24.04-arm`), both natively and on wasm32 under Node. The tables are on the run's page and the JSON files in its artifacts. A runner's processor varies from run to run, so compare versions within one table, not between runs; the head names the processor.
+
 ## Method
 
 - **Same algorithm on both sides, written plainly.** No hand-tuned C, single-threaded. The compiler isn't tuned for the benchmarks before they are measured.
@@ -691,6 +701,30 @@ The module is 176,080 bytes, 197,798 with the bodies.
 | CRC-32, ms a MiB; 200 increments of a map's entries, ns each | 0.92; 57 | 0.92; 58 | |
 
 CRC-32 goes by tables, and a map's hash rotated with a primitive already (`__rotl`). Interpreted, the four digests of 6,000 bytes take 0.47 s, 0.64 before: the interpreter rotates by itself. With the bodies it was 0.94.
+
+## wasm32 under Node beside C (2026-12-31)
+
+A first look, [[MYLA-270]], at `424726bf`: every benchmark built for wasm32 and run under Node 22 on the development container (4 cores of an Intel Xeon at 2.1 GHz, busy with other work). So these are milliseconds of **processor time**, not of the wall clock, the median of 3 runs, Node's start among them; good for the ratios, not for a comparison with the tables above. The times on hardware, aarch64's too, are for the first run of the `Benchmarks` workflow.
+
+| Benchmark (size) | Myla | C, clang `-O2` | C + semantics, clang `-O2` | Same, clang `-O0` | Myla ÷ C + semantics | Myla's linear memory (÷ C + semantics) |
+|---|---:|---:|---:|---:|---:|---:|
+| ackermann (11) | 349 | 616 | 503 | 1,373 | 0.7× | 48 MB (6.0×) |
+| binary trees (18) | 6,099 | 1,912 | 2,728 | 3,629 | 2.2× | 208 MB (5.2×) |
+| closures (4,000,000) | 840 | 626 | 861 | 1,648 | 1.0× | 144 MB (2.0×) |
+| fannkuch (10) | 1,160 | 616 | 695 | 2,009 | 1.7× | 48 MB (6.0×) |
+| fib (36) | 162 | 105 | 102 | 226 | 1.6× | 48 MB (6.0×) |
+| game of life (1,000) | 1,157 | 743 | 811 | 3,018 | 1.4× | 48 MB (4.8×) |
+| mandelbrot (3,000) | 1,146 | 438 | 456 | 779 | 2.5× | 48 MB (6.0×) |
+| map remove (32,000) | 89 | 54 | 79 | 109 | 1.1× | 48 MB (4.7×) |
+| n body (1,000,000) | 293 | 146 | 143 | 654 | 2.0× | 48 MB (6.0×) |
+| quicksort (1,000,000) | 1,023 | 325 | 422 | 1,297 | 2.4× | 112 MB (3.5×) |
+| sieve (40,000,000) | 1,536 | 1,101 | 1,439 | 2,999 | 1.1× | 209 MB (1.5×) |
+| string build (2,000,000) | 444 | 583 | 995 | 1,104 | 0.4× | 163 MB (2.3×) |
+| word freq (5,000,000) | 1,203 | 398 | 606 | 1,655 | 2.0× | 194 MB (2.7×) |
+
+- **Myla takes 1.4× the time of C with its semantics** on the geometric mean, and is ahead of clang's unoptimized code everywhere but on Mandelbrot and binary trees.
+- **Furthest:** Mandelbrot, quicksort, binary trees, n body and word frequency, at 2.0× to 2.5×. Binary trees takes what C takes natively (in the first table above), and here 1.7× clang's `-O0`: why is [[MYLA-2577]].
+- **Memory:** 48 MB is the least a Myla program has here, 8 MB a C one: the heap grows by 16 MiB chunks.
 
 ## How the first round went
 
