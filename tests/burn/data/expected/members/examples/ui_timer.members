@@ -1,5 +1,5 @@
 return time.now_ms()
-    now_ms  pub fun now_ms() -> int64 {  (lib/std/time.my)
+    now_ms  pub fun now_ms() -> int64 {  (lib/std/time/time.my)
 await task.sleep(ms)
     sleep  pub async fun sleep(ms: int) {  (lib/std/task.my)
 self.ms += 100
