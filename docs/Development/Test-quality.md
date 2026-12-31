@@ -91,6 +91,24 @@ A pass that acts wrongly gives a wrong program, so its cases are above all progr
 
 Where many small functions ask the same question of every instruction (`only_reads`, `is_word_atomic`), one case a question lists all for which it holds (`insts_that` of [[selfhost/ir.my]]), and what an instruction reads and writes is compared with the temporaries its text names (`misread`).
 
+### A rule of the checker
+
+A wrong decision there lets a wrong program through, or refuses a right one. Its cases are small programs in and what the checker says out, each rule as a pair: a program that breaks nothing but the rule, and its neighbour that keeps it. Four helpers in [[selfhost/checker.my]], one line a case ([[MYLA-2593]]):
+
+- `said(program)`: every error and warning with its line and column, or `ok`. For what is asked of declarations and statements.
+- `typed(program, expression, wanted)`: the expression's type at the end of the program's last function, where a `wanted` (`""` for none) is expected, or its error. For the rules of expressions.
+- `said_beside(library, program)`: `said` of a program that imports a module of another package; `said_apart` of one that doesn't.
+- `at_end(program)`: the checker itself, standing at the end of the last function with its variables, bounds, result and actor known: the receiver of a method's own cases. No state is built by hand.
+
+```text
+#test("fun f(xs: [int]) { xs.push(2) }")["1:20 push() needs a mutable list (declare it with 'var')"]
+#test("fun f(xs: [int]) { var ys = xs\nys.push(2) }")["ok"]
+#test("fun f(a: int8) { }", "a << 7", "")["int8"]
+#test("fun f(a: int8) { }", "a << 8", "")["1:6 shift amount 8 is out of range for 'int8' (valid range is 0..7)"]
+```
+
+`before_phase(program, n)` is the checker before a phase of the declarations with room for one more error, for the phases, which give nothing but "go on" or "stop". The programs have no prelude: one that needs `Option` or `Hash` declares it, or the case would pass for a bound that was dropped as unknown. A case's text is written by hand and its answer read before it is kept: three wrong answers of the checker were found that way.
+
 ### A case that passes for the wrong reason
 
 `BigInt.cmp` compares the signs first, then the sizes. Its case for the signs was -7 and 2, expected -1. Without the comparison of signs the sizes give 7 > 2, turned round for a negative number: -1 as well. The case that tells the two apart has the smaller size on the negative side:
