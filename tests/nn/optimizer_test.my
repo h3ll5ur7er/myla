@@ -149,6 +149,19 @@ fun along_a_cosine() {
     }
 }
 
+// A memory isn't trained: weight decay, in the gradient or beside it, and
+// clipping leave it alone.
+#test
+fun memories_stay() {
+    for o in [sgd(0.1).with_decay(0.5), adamw(0.1, 0.5), sgd(0.1).with_clip(0.1)] {
+        var g = graph(1)
+        let w = g.param("w", tensor([1, 1], [1.0]))
+        let m = g.memory("m", tensor([1, 1], [1.0]))
+        g = stepped(g, w, 0.5, o)
+        t.expect(g.value(m).data[0] == 1.0 && g.value(w).data[0] < 1.0)
+    }
+}
+
 // An update shortens the gradients first, all by the same share, and only
 // where they are longer than the limit.
 #test
