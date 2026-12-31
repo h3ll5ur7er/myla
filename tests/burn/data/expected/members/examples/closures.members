@@ -1,1 +1,2 @@
-100:14 f  struct Adder: f: (int) -> int,  (examples/closures.my)
+return a.f(n)                               // called through the field
+    f  struct Adder: f: (int) -> int,  (examples/closures.my)

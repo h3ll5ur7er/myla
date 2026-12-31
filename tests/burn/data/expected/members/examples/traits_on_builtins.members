@@ -1,26 +1,48 @@
-39:26 Success  enum ErrorCode: Success,  (examples/traits_on_builtins.my)
-47:30 Success  enum ErrorCode: Success,  (examples/traits_on_builtins.my)
-48:30 Unauthorized  enum ErrorCode: Unauthorized,  (examples/traits_on_builtins.my)
-49:30 NotFound  enum ErrorCode: NotFound,  (examples/traits_on_builtins.my)
-50:30 ImATeapot  enum ErrorCode: ImATeapot,  (examples/traits_on_builtins.my)
-51:30 InternalServerError  enum ErrorCode: InternalServerError,  (examples/traits_on_builtins.my)
-52:28 ParseError  enum ErrorCode: ParseError(int),  (examples/traits_on_builtins.my)
-60:23 Success  enum ErrorCode: Success,  (examples/traits_on_builtins.my)
-61:23 Unauthorized  enum ErrorCode: Unauthorized,  (examples/traits_on_builtins.my)
-62:23 NotFound  enum ErrorCode: NotFound,  (examples/traits_on_builtins.my)
-63:23 ImATeapot  enum ErrorCode: ImATeapot,  (examples/traits_on_builtins.my)
-64:23 InternalServerError  enum ErrorCode: InternalServerError,  (examples/traits_on_builtins.my)
-65:23 ParseError  enum ErrorCode: ParseError(int),  (examples/traits_on_builtins.my)
-66:23 ParseError  enum ErrorCode: ParseError(int),  (examples/traits_on_builtins.my)
-75:13 combine_with_seven  impl Garbage<int32> for int32: fun combine_with_seven(self) -> int32 {  (examples/traits_on_builtins.my)
-77:13 combine_with_seven  impl Garbage<int32> for int32: fun combine_with_seven(self) -> int32 {  (examples/traits_on_builtins.my)
-78:15 parse  impl Parsable<ErrorCode> for int: fun parse(self) -> ErrorCode {  (examples/traits_on_builtins.my)
-78:23 describe  impl Describe for ErrorCode: fun describe(self) -> str {  (examples/traits_on_builtins.my)
-79:14 parse  impl Parsable<ErrorCode> for int: fun parse(self) -> ErrorCode {  (examples/traits_on_builtins.my)
-79:22 describe  impl Describe for ErrorCode: fun describe(self) -> str {  (examples/traits_on_builtins.my)
-80:14 parse  impl Parsable<ErrorCode> for int: fun parse(self) -> ErrorCode {  (examples/traits_on_builtins.my)
-80:22 describe  impl Describe for ErrorCode: fun describe(self) -> str {  (examples/traits_on_builtins.my)
-82:18 parse  impl Parsable<ErrorCode> for int: fun parse(self) -> ErrorCode {  (examples/traits_on_builtins.my)
-83:16 describe  impl Describe for ErrorCode: fun describe(self) -> str {  (examples/traits_on_builtins.my)
-84:16 resolve  impl ErrorCode: fun resolve(self) -> ErrorCode {  (examples/traits_on_builtins.my)
-84:26 describe  impl Describe for ErrorCode: fun describe(self) -> str {  (examples/traits_on_builtins.my)
+return ErrorCode.Success
+    Success  enum ErrorCode: Success,  (examples/traits_on_builtins.my)
+200 => ErrorCode.Success,
+    Success  enum ErrorCode: Success,  (examples/traits_on_builtins.my)
+401 => ErrorCode.Unauthorized,
+    Unauthorized  enum ErrorCode: Unauthorized,  (examples/traits_on_builtins.my)
+404 => ErrorCode.NotFound,
+    NotFound  enum ErrorCode: NotFound,  (examples/traits_on_builtins.my)
+418 => ErrorCode.ImATeapot,
+    ImATeapot  enum ErrorCode: ImATeapot,  (examples/traits_on_builtins.my)
+500 => ErrorCode.InternalServerError,
+    InternalServerError  enum ErrorCode: InternalServerError,  (examples/traits_on_builtins.my)
+_ => ErrorCode.ParseError(self),
+    ParseError  enum ErrorCode: ParseError(int),  (examples/traits_on_builtins.my)
+ErrorCode.Success => "Success",
+    Success  enum ErrorCode: Success,  (examples/traits_on_builtins.my)
+ErrorCode.Unauthorized => "Unauthorized",
+    Unauthorized  enum ErrorCode: Unauthorized,  (examples/traits_on_builtins.my)
+ErrorCode.NotFound => "Not Found",
+    NotFound  enum ErrorCode: NotFound,  (examples/traits_on_builtins.my)
+ErrorCode.ImATeapot => "I'm a teapot",
+    ImATeapot  enum ErrorCode: ImATeapot,  (examples/traits_on_builtins.my)
+ErrorCode.InternalServerError => "Internal Server Error",
+    InternalServerError  enum ErrorCode: InternalServerError,  (examples/traits_on_builtins.my)
+ErrorCode.ParseError(42) => "This is not the error you are looking for. It is the answer to life, the universe, and everything.",
+    ParseError  enum ErrorCode: ParseError(int),  (examples/traits_on_builtins.my)
+ErrorCode.ParseError(code) => f"This is not the error you are looking for. It is {code}",
+    ParseError  enum ErrorCode: ParseError(int),  (examples/traits_on_builtins.my)
+print(y.combine_with_seven())
+    combine_with_seven  impl Garbage<int32> for int32: fun combine_with_seven(self) -> int32 {  (examples/traits_on_builtins.my)
+print(x.combine_with_seven())
+    combine_with_seven  impl Garbage<int32> for int32: fun combine_with_seven(self) -> int32 {  (examples/traits_on_builtins.my)
+print(418.parse().describe())
+    parse  impl Parsable<ErrorCode> for int: fun parse(self) -> ErrorCode {  (examples/traits_on_builtins.my)
+    describe  impl Describe for ErrorCode: fun describe(self) -> str {  (examples/traits_on_builtins.my)
+print(42.parse().describe())
+    parse  impl Parsable<ErrorCode> for int: fun parse(self) -> ErrorCode {  (examples/traits_on_builtins.my)
+    describe  impl Describe for ErrorCode: fun describe(self) -> str {  (examples/traits_on_builtins.my)
+print(13.parse().describe())
+    parse  impl Parsable<ErrorCode> for int: fun parse(self) -> ErrorCode {  (examples/traits_on_builtins.my)
+    describe  impl Describe for ErrorCode: fun describe(self) -> str {  (examples/traits_on_builtins.my)
+let code = z.parse()
+    parse  impl Parsable<ErrorCode> for int: fun parse(self) -> ErrorCode {  (examples/traits_on_builtins.my)
+print(code.describe())
+    describe  impl Describe for ErrorCode: fun describe(self) -> str {  (examples/traits_on_builtins.my)
+print(code.resolve().describe())
+    resolve  impl ErrorCode: fun resolve(self) -> ErrorCode {  (examples/traits_on_builtins.my)
+    describe  impl Describe for ErrorCode: fun describe(self) -> str {  (examples/traits_on_builtins.my)

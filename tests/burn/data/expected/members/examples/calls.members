@@ -1,14 +1,26 @@
-19:23 Regular  enum Weight: Regular  (examples/calls.my)
-19:74 Regular  enum Weight: Regular  (examples/calls.my)
-20:56 Regular  enum Weight: Regular  (examples/calls.my)
-24:40 Bold  enum Weight: Bold  (examples/calls.my)
-25:39 Regular  enum Weight: Regular  (examples/calls.my)
-27:26 weight  struct Style: weight: Weight,  (examples/calls.my)
-28:10 Regular  enum Weight: Regular  (examples/calls.my)
-29:10 Bold  enum Weight: Bold  (examples/calls.my)
-31:17 size  struct Style: size: int,  (examples/calls.my)
-31:36 color  struct Style: color: str,  (examples/calls.my)
-58:13 Typed  enum Event: Typed(str)  (examples/calls.my)
-61:10 Typed  enum Event: Typed(str)  (examples/calls.my)
-66:43 Bold  enum Weight: Bold  (examples/calls.my)
-70:38 Typed  enum Event: Typed(str)  (examples/calls.my)
+#test("x", 12, Weight.Regular, "black")[Style { size: 12, weight: Weight.Regular, color: "black" }]
+    Regular  enum Weight: Regular  (examples/calls.my)
+    Regular  enum Weight: Regular  (examples/calls.my)
+fun style(name: str, size: int = 12, weight: Weight = .Regular, color: str = "black") -> Style {
+    Regular  enum Weight: Regular  (examples/calls.my)
+#test(Style { size: 12, weight: Weight.Bold, color: "red" })["12pt bold red"]
+    Bold  enum Weight: Bold  (examples/calls.my)
+#test(Style { size: 9, weight: Weight.Regular, color: "gray" })["9pt gray"]
+    Regular  enum Weight: Regular  (examples/calls.my)
+let weight = match s.weight {
+    weight  struct Style: weight: Weight,  (examples/calls.my)
+.Regular => ""
+    Regular  enum Weight: Regular  (examples/calls.my)
+.Bold => " bold"
+    Bold  enum Weight: Bold  (examples/calls.my)
+return f"{s.size}pt{weight} {s.color}"
+    size  struct Style: size: int,  (examples/calls.my)
+    color  struct Style: color: str,  (examples/calls.my)
+#test(Event.Typed("a"))["typed a"]
+    Typed  enum Event: Typed(str)  (examples/calls.my)
+.Typed(s) => f"typed {s}"
+    Typed  enum Event: Typed(str)  (examples/calls.my)
+println(shown(style("title", weight: .Bold, color: "red")))
+    Bold  enum Weight: Bold  (examples/calls.my)
+let make: (str) -> Event = Event.Typed
+    Typed  enum Event: Typed(str)  (examples/calls.my)

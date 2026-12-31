@@ -1,2 +1,4 @@
-42:17 s  fun byte_sum(s: str) -> int {  (examples/strings.my)
-161:17 n  fun digits(n: int) -> str {  (examples/strings.my)
+for i in 0..s.len() {
+    s  fun byte_sum(s: str) -> int {  (examples/strings.my)
+for i in 0..n {
+    n  fun digits(n: int) -> str {  (examples/strings.my)

@@ -18,7 +18,7 @@
 
 from std.fs import read_to_string
 from ...selfhost.lexer import lex
-from ...selfhost.parser import parse_source, parse_ids_with, named_arg_name, IMPLICIT_ENUM, BLOCK_ARG, ACTION_BLOCK
+from ...selfhost.parser import parse_ids_with, expr_of, named_arg_name, IMPLICIT_ENUM, BLOCK_ARG, ACTION_BLOCK
 from ...selfhost.tokens import Token, TokenKind, no_span
 from ...selfhost.loader import normalize, LoadOptions, load_options, source_text, implicit_modules, is_std_module, is_reserved_name, package_of, program_package
 from ...selfhost.ast import Program, Decl, DeclKind, FunData, TypeExpr, TypeKind, Expr, ExprKind, ExprOrBlock, Stmt, StmtKind, Block, ElseTail, Pattern, PatternKind, MatchArm, Param, BindElem, TypeParam, Attribute, ImportPath, FieldInit
@@ -117,6 +117,7 @@ struct Resolver {
     opts: LoadOptions,             // the standard library, packages, project root, open documents
     toks: [Token],                 // the identifiers, in order
     lines: LineIndex,
+    symbols: [Symbol],             // the document's outline
     scopes: [[Def]],
     globals: [str: Global],
     modules: [str: str],           // alias -> module path
@@ -182,9 +183,37 @@ pub fun resolve_at(path: str, source: str, opts: LoadOptions, known: [str: Outli
     return resolve_parsed(path, source, toks, parsed.program, opts, known, true, want)
 }
 
+// The declarations the cases below ask about.
+const SHAPES: str = "const LIMIT: int64 = 5\ntypealias Row = [Box<int>]\nenum Shape { Dot, Ring(int) }\nstruct Box<T> { v: T }\nimpl<T> Box<T> {\n    fun get(self) -> T { return self.v }\n    fun same(self) -> Box<T> { return self }\n}\nstruct Steps<A> { a: A }\nimpl<A> Iterator<A> for Steps<A> {\n    fun next(var self) -> Option<A> { return None }\n}\nstruct Scale { k: float }\nimpl Mul<Scale> for Scale {\n    fun mul(self, other: Scale) -> Scale { return other }\n}\nimpl Mul<float, float> for Scale {\n    fun mul(self, other: float) -> float { return other }\n}\nfun make() -> Box<int> { return Box { v: 1 } }\nfun rows() -> [Row] { return [] }\nfun scale() -> Scale { return Scale { k: 1.0 } }"
+
+// A resolver that has walked the program `source`, for the cases: it reads
+// no import. (Its expressions' ids start past `expr_of`'s.)
+fun resolver_on(source: str) -> Resolver {
+    let toks = lex(source).expect("it lexes")
+    let program = match parse_ids_with(toks, 100000, false) {
+        Ok(p) => p.program
+        Err(ds) => { panic(ds[0].msg) }
+    }
+    return walked("/p/main.my", source, toks, program, load_options(""), [:], false, Pos { line: -1, character: 0 })
+}
+
+fun global_in(source: str, name: str) -> Def {
+    return resolver_on(source).lookup(name).expect("it is declared")
+}
+
+// Each local and parameter of `source` with its type, as hover shows it.
+#test("fun f(xs: [str]) {\n    let (a, b) = (xs, 1)\n    let c = if b > 0 { a } else { [] }\n    for x in c {}\n}")[["xs: [str]", "let a: [str]", "let b: int", "let c: [str]", "let x: str"]]
+#test("fun on<T, U>(x: T, f: (T) -> U) -> U { return f(x) }\nfun g() {\n    let r = on(1u8, (y) => (y, \"\"))\n}")[["x: T", "f: (T) -> U", "y: uint8", "let r: (uint8, str)"]]
+#test("struct B<T> { v: T }\nfun g() {\n    let a = B { v: 'c' }\n    let b = a.v\n}")[["let a: B<char>", "let b: char"]]
+#test("fun g(f: async (int) -> str) {\n    let h = f\n    let r = async (x: int) => { return [x] }\n}")[["f: async (int) -> str", "let h: async (int) -> str", "x: int", "let r: async (int) -> [int]"]]
+#test("fun f(o: Option<(int, str)>) {\n    match o {\n        Some((n, s)) => {}\n        None => {}\n    }\n    let q = Some(o)\n}")[["o: Option<(int, str)>", "let n: int", "let s: str", "let q: Option<Option<(int, str)>>"]]
+fun locals_of(source: str) -> [str] {
+    return resolver_on(source).defs.filter((d) => !is_global(d) && !is_type_param(d)).map(render_local)
+}
+
 // A resolver of the file `path` that has read nothing of it yet.
 fun new_resolver(path: str, source: str, opts: LoadOptions, known: [str: Outline]) -> Resolver {
-    return Resolver { path: path, opts: opts, toks: [], lines: line_index(source), scopes: [], globals: [:], modules: [:], known: known, methods: [:], methods_named: [:], with_methods: [:],
+    return Resolver { path: path, opts: opts, toks: [], lines: line_index(source), symbols: [], scopes: [], globals: [:], modules: [:], known: known, methods: [:], methods_named: [:], with_methods: [:],
                       self_type: "", want: Pos { line: -1, character: 0 }, completion: no_completion(), uses: [], defs: [], used: [:], source: source, lexed: [:],
                       expected: "", ret: "", read: [:], links: [], unresolved: [], exported: [:], gaps: [], types: [:], peeking: false, returned: "", collected: "", list_type: "",
                       sigs: [:], states: [:], view: "", files: [], typed_texts: [:], shown_types: [:], nested: 0, scoping: false }
@@ -218,6 +247,14 @@ pub fun local_ranges(path: str, source: str, toks: [Token], program: Program) ->
 }
 
 fun resolve_parsed(path: str, source: str, toks: [Token], program: Program, opts: LoadOptions, known: [str: Outline], imports: bool, want: Pos) -> Resolution {
+    let r = walked(path, source, toks, program, opts, known, imports, want)
+    let deps = r.read.keys().filter((f) => f != path).sorted()
+    return Resolution { uses: r.uses, defs: r.defs, ok: true, known: r.known, completion: r.completion, symbols: r.symbols, deps: deps, links: r.links,
+                       unresolved: r.unresolved, toks: toks, gaps: r.gaps }
+}
+
+// A resolver that has walked the document, its imports read where `imports`.
+fun walked(path: str, source: str, toks: [Token], program: Program, opts: LoadOptions, known: [str: Outline], imports: bool, want: Pos) -> Resolver {
     let symbols = outline_parsed(source, toks, program)
     // only identifiers: an f-string's expansion puts its `(`, commas and `)`
     // at the string's start, out of order
@@ -232,6 +269,7 @@ fun resolve_parsed(path: str, source: str, toks: [Token], program: Program, opts
     }
     var r = new_resolver(path, source, opts, known)
     r.toks = idents
+    r.symbols = symbols
     r.globals = globals_of(path, symbols)
     r.defs = defs
     r.want = want
@@ -242,12 +280,7 @@ fun resolve_parsed(path: str, source: str, toks: [Token], program: Program, opts
     }
     for d in program.decls { r.decl(d) }
     r.untag()
-    var deps: [str] = []
-    for f in r.read.keys() {
-        if f != path { deps.push(f) }
-    }
-    return Resolution { uses: r.uses, defs: r.defs, ok: true, known: r.known, completion: r.completion, symbols: symbols, deps: deps.sorted(), links: r.links,
-                       unresolved: r.unresolved, toks: toks, gaps: r.gaps }
+    return r
 }
 
 // The definition of the symbol `s` of the file `path`.
@@ -1525,6 +1558,9 @@ impl Resolver {
 
     // The type `e` names, `Mode` or `geo.Mode` in `Mode.Fast` and
     // `geo.Mode.Fast`, "" where it is a value.
+    #test(resolver_on(SHAPES), expr_of("Shape"))["Shape"]
+    #test(resolver_on(SHAPES), expr_of("int"))["int"]
+    #test(resolver_on(SHAPES), expr_of("make"))[""]
     fun type_named(var self, e: Expr) -> str {
         match e.kind {
             ExprKind.Name(n) => {
@@ -1713,6 +1749,8 @@ impl Resolver {
 
     // The prelude's functions and variants called by the name `n`, where
     // `exp` is expected.
+    #test(resolver_on(SHAPES), "Err", "Result<int, P>")[Sig { tps: ["T", "E"], bound: ["int", "P"], names: [], params: ["E"], ret: "Result<T, E>", iters: [], target: "" }]
+    #test(resolver_on(SHAPES), "make", "")[no_sig()]
     fun prelude_sig(var self, n: str, exp: str) -> Sig {
         var s = no_sig()
         if n == "StringBuilder" { s.ret = n }
@@ -1726,6 +1764,8 @@ impl Resolver {
     }
 
     // The compiler's own method `name` of a value of type `recv`.
+    #test(resolver_on(SHAPES), "[P]", "push")[Sig { tps: [], bound: [], names: [], params: ["P"], ret: "()", iters: [], target: "" }]
+    #test(resolver_on(SHAPES), "[P]", "nowhere")[no_sig()]
     fun builtin_sig(self, recv: str, name: str) -> Sig {
         var s = no_sig()
         s.ret = builtin_result(recv, name)
@@ -1756,6 +1796,8 @@ impl Resolver {
 
     // What the call of `s` with `args` gives; the function of its holes for
     // a partial application (`f(_, 2)`).
+    #test(resolver_on(SHAPES), Sig { tps: ["T", "U"], bound: ["int", ""], names: [], params: ["T", "U"], ret: "Pair<T, U>", iters: [], target: "" }, [])["Pair<int, _>"]
+    #test(resolver_on(SHAPES), Sig { tps: ["T"], bound: ["int"], names: [], params: ["T", "str"], ret: "[T]", iters: [], target: "" }, [expr_of("1"), Expr { id: 0, line: 0, col: 0, sp: no_span(), kind: ExprKind.Hole }])["(str) -> [int]"] // `f(1, _)`
     fun result(self, s: Sig, args: [Expr]) -> str {
         let bound = filled(s.bound)
         let ret = known(subst(s.ret, s.tps, bound))
@@ -1770,6 +1812,8 @@ impl Resolver {
     }
 
     // What the iterator type `t` gives at each step ("" when it is none).
+    #test(resolver_on(SHAPES), "Steps<str>")["str"] // what its `next` gives
+    #test(resolver_on(SHAPES), "Box<int>")[""]
     fun item_of(var self, t: str) -> str {
         // (an impl half written may be of its own type parameter: `impl<I:
         // Iterator<T>, T> … for I`)
@@ -1863,6 +1907,8 @@ impl Resolver {
     }
 
     // `t` with the type alias it names replaced by its target.
+    #test(resolver_on(SHAPES), "Row")["[Box<int>]"]
+    #test(resolver_on(SHAPES), "[Row]")["[Row]"]
     fun unalias(var self, t: str) -> str {
         var out = t
         for _ in 0..8 {
@@ -2189,6 +2235,9 @@ impl Resolver {
         return t
     }
 
+    #test(resolver_on(SHAPES), "make")["() -> Box<int>"]
+    #test(resolver_on(SHAPES), "LIMIT")["int64"]
+    #test(resolver_on(SHAPES), "Shape")[""]
     fun name_type(var self, n: str) -> str {
         if n == "self" { return self.self_type }
         return match self.lookup(n) {
@@ -2224,6 +2273,13 @@ impl Resolver {
     }
 
     // `type_of` of an expression with parts.
+    #test(resolver_on(SHAPES), expr_of("make().get()"))["int"]
+    #test(resolver_on(SHAPES), expr_of("make().v"))["int"]
+    #test(resolver_on(SHAPES), expr_of("(1, make())"))["(int, Box<int>)"]
+    #test(resolver_on(SHAPES), expr_of("rows()[0]"))["Row"]
+    #test(resolver_on(SHAPES), expr_of("rows()[0:1]"))["[Row]"]
+    #test(resolver_on(SHAPES), expr_of("[1, LIMIT]"))["[int64]"] // not the bare literal's
+    #test(resolver_on(SHAPES), expr_of("nowhere()"))[""]
     fun compound_type(var self, e: Expr) -> str {
         match e.kind {
             ExprKind.StructLit(name, fields) => { return name },
@@ -2279,6 +2335,8 @@ impl Resolver {
 
     // The type of a literal's elements: the first's that is known, a bare
     // literal's only where no other says more; `_` when none is.
+    #test(resolver_on(SHAPES), [expr_of("nowhere()"), expr_of("1"), expr_of("LIMIT")])["int64"]
+    #test(resolver_on(SHAPES), [])["_"]
     fun common_type(var self, es: [Expr]) -> str {
         var out = "_"
         for x in es {
@@ -2292,6 +2350,11 @@ impl Resolver {
     }
 
     // The type of `l op r`.
+    #test(resolver_on(SHAPES), "*", expr_of("scale()"), expr_of("2.0"))["float"] // the impl with that operand (D200)
+    #test(resolver_on(SHAPES), "*", expr_of("scale()"), expr_of("scale()"))["Scale"]
+    #test(resolver_on(SHAPES), "+", expr_of("1"), expr_of("LIMIT"))["int64"]
+    #test(resolver_on(SHAPES), "<", expr_of("1"), expr_of("LIMIT"))["bool"]
+    #test(resolver_on(SHAPES), "-", expr_of("'b'"), expr_of("'a'"))["int"]
     fun binary_type(var self, op: str, l: Expr, r: Expr) -> str {
         if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "&&" || op == "||" { return "bool" }
         let a = self.type_of(l)
@@ -2316,6 +2379,9 @@ impl Resolver {
 
     // The result of the method `name` of a value of type `t`, "" when
     // unknown.
+    #test(resolver_on(SHAPES), "Box<[str]>", "get")["[str]"]
+    #test(resolver_on(SHAPES), "Box<int>", "same")["Box<int>"]
+    #test(resolver_on(SHAPES), "Box<int>", "v")[""] // a field
     fun method_result(var self, t: str, name: str) -> str {
         match pick_member(self.value_members_named(t, name).unwrap_or([]), name, true) {
             Some(m) => { return if is_method_def(m) { self.result(self.sig_of(m, t), []) } else { "" } },
@@ -2558,6 +2624,8 @@ fun is_type_char(c: uint8) -> bool {
 }
 
 // Whether `d` declares a type or a trait.
+#test(global_in("struct P { x: int }", "P"))[true]
+#test(global_in("fun f() {}", "f"))[false]
 fun is_type_def(d: Def) -> bool {
     return match d.kind {
         DefKind.Global(k) => match k {
@@ -2568,6 +2636,8 @@ fun is_type_def(d: Def) -> bool {
     }
 }
 
+#test(Def { name: "T", path: "", range: no_range(), kind: DefKind.TypeParam, detail: "", ty: "" })[true]
+#test(global_in("struct T {}", "T"))[false]
 fun is_type_param(d: Def) -> bool {
     return match d.kind {
         DefKind.TypeParam => true
@@ -2577,6 +2647,11 @@ fun is_type_param(d: Def) -> bool {
 
 // Whether `e` is a number's literal without a suffix, whose type the
 // context picks.
+#test(expr_of("-1"))[true]
+#test(expr_of("1i64"))[false]
+#test(expr_of("'a'"))[false]
+#test(expr_of("2.0"))[true]
+#test(expr_of("x"))[false]
 fun is_bare_literal(e: Expr) -> bool {
     return match e.kind {
         ExprKind.IntLit(v, suffix, is_char, big) => suffix.is_none() && !is_char

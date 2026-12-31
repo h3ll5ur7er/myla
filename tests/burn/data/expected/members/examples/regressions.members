@@ -1,2 +1,4 @@
-64:7 v  struct Box: v: int,  (examples/regressions.my)
-65:17 v  struct Box: v: int,  (examples/regressions.my)
+c.v = 99
+    v  struct Box: v: int,  (examples/regressions.my)
+return orig.v
+    v  struct Box: v: int,  (examples/regressions.my)

@@ -1,2 +1,4 @@
-11:26 cents  struct Money: cents: int,  (examples/slices_and_formats.my)
-12:25 cents  struct Money: cents: int,  (examples/slices_and_formats.my)
+let units = self.cents / 100
+    cents  struct Money: cents: int,  (examples/slices_and_formats.my)
+let rest = self.cents % 100
+    cents  struct Money: cents: int,  (examples/slices_and_formats.my)

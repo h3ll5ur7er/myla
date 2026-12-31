@@ -1871,8 +1871,10 @@ class TestResolutionCorpus(unittest.TestCase):
         self.assertEqual(stray("members"), [])
 
     def _members(self, path: str, lines: list[str]) -> str:
-        """The pin of `path`'s members: `line:column name  declaration`, from
-        `lsp --resolve`'s `lines` for it, in the order of the source."""
+        """The pin of `path`'s members, from `lsp --resolve`'s `lines` for
+        it: each line of the source that has some, and below it each one's
+        name and declaration. No line numbers, so that an edit of the example
+        changes only what it touches."""
         with open(path, encoding="utf-8") as fh:
             source = fh.read().splitlines()
         found = {}
@@ -1887,7 +1889,11 @@ class TestResolutionCorpus(unittest.TestCase):
                 where, line_there = _repo_path(parts[4]), int(parts[5].split(":")[0])
                 target = f"module {where}" if parts[-1] == "module" else f"{_owner_and_line(os.path.join(_REPO, where), line_there)}  ({where})"
                 found[(at, start)] = (parts[2], target)
-        return "\n".join(f"{at + 1}:{start + 1} {name}  {target}" for (at, start), (name, target) in sorted(found.items()))
+        out = []
+        for at in sorted({at for at, _ in found}):
+            out.append(source[at].strip())
+            out.extend(f"    {name}  {target}" for (line, _), (name, target) in sorted(found.items()) if line == at)
+        return "\n".join(out)
 
 
 LEGEND_TYPES = ["namespace", "type", "enum", "interface", "struct", "typeParameter", "parameter", "variable",

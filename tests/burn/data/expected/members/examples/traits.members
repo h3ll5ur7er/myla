@@ -1,28 +1,44 @@
-17:31 x  struct Vec2 { x: int, y: int }  (examples/traits.my)
-17:41 x  struct Vec2 { x: int, y: int }  (examples/traits.my)
-17:52 y  struct Vec2 { x: int, y: int }  (examples/traits.my)
-17:62 y  struct Vec2 { x: int, y: int }  (examples/traits.my)
-22:21 x  struct Vec2 { x: int, y: int }  (examples/traits.my)
-22:32 x  struct Vec2 { x: int, y: int }  (examples/traits.my)
-22:42 y  struct Vec2 { x: int, y: int }  (examples/traits.my)
-22:53 y  struct Vec2 { x: int, y: int }  (examples/traits.my)
-27:22 x  struct Vec2 { x: int, y: int }  (examples/traits.my)
-27:31 y  struct Vec2 { x: int, y: int }  (examples/traits.my)
-27:43 x  struct Vec2 { x: int, y: int }  (examples/traits.my)
-27:53 y  struct Vec2 { x: int, y: int }  (examples/traits.my)
-68:14 x  struct Vec2 { x: int, y: int }  (examples/traits.my)
-68:20 y  struct Vec2 { x: int, y: int }  (examples/traits.my)
-80:59 Red  enum Color { Red, Green, Blue }  (examples/traits.my)
-81:59 Red  enum Color { Red, Green, Blue }  (examples/traits.my)
-82:59 Blue  enum Color { Red, Green, Blue }  (examples/traits.my)
-102:13 x  struct Vec2 { x: int, y: int }  (examples/traits.my)
-103:13 y  struct Vec2 { x: int, y: int }  (examples/traits.my)
-106:13 describe  impl Describe for Vec2: fun describe(self) -> str { return "vec" }  (examples/traits.my)
-109:17 Green  enum Color { Red, Green, Blue }  (examples/traits.my)
-109:32 Green  enum Color { Red, Green, Blue }  (examples/traits.my)
-110:17 Green  enum Color { Red, Green, Blue }  (examples/traits.my)
-110:32 Blue  enum Color { Red, Green, Blue }  (examples/traits.my)
-111:59 Red  enum Color { Red, Green, Blue }  (examples/traits.my)
-112:62 Red  enum Color { Red, Green, Blue }  (examples/traits.my)
-118:14 x  struct Vec2 { x: int, y: int }  (examples/traits.my)
-119:14 y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+return Vec2 { x: self.x + other.x, y: self.y + other.y }
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+return self.x == other.x && self.y == other.y
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+return (self.x + self.y) - (other.x + other.y)
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+return v.x + v.y                                          // 3k
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+let a = Pixel { at: Vec2 { x: 1, y: 1 }, color: Color.Red }
+    Red  enum Color { Red, Green, Blue }  (examples/traits.my)
+let b = Pixel { at: Vec2 { x: 1, y: 1 }, color: Color.Red }
+    Red  enum Color { Red, Green, Blue }  (examples/traits.my)
+let c = Pixel { at: Vec2 { x: 1, y: 1 }, color: Color.Blue }
+    Blue  enum Color { Red, Green, Blue }  (examples/traits.my)
+print(v.x)                                // 4
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+print(v.y)                                // 6
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+print(v.describe())                       // vec   (user trait method)
+    describe  impl Describe for Vec2: fun describe(self) -> str { return "vec" }  (examples/traits.my)
+print(Color.Green == Color.Green)         // true
+    Green  enum Color { Red, Green, Blue }  (examples/traits.my)
+    Green  enum Color { Red, Green, Blue }  (examples/traits.my)
+print(Color.Green == Color.Blue)          // false
+    Green  enum Color { Red, Green, Blue }  (examples/traits.my)
+    Blue  enum Color { Red, Green, Blue }  (examples/traits.my)
+let p = Pixel { at: Vec2 { x: 0, y: 0 }, color: Color.Red }
+    Red  enum Color { Red, Green, Blue }  (examples/traits.my)
+print(p == Pixel { at: Vec2 { x: 0, y: 0 }, color: Color.Red })   // true
+    Red  enum Color { Red, Green, Blue }  (examples/traits.my)
+print(vs.x)                               // 3
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+print(vs.y)                               // 4
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)

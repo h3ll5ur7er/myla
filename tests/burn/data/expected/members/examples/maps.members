@@ -1,6 +1,11 @@
-57:13 get  impl<K: Eq + Hash, V> [K: V]: fun get(self, k: K) -> Option<V> {  (lib/std/map.my)
-68:13 get  impl<K: Eq + Hash, V> [K: V]: fun get(self, k: K) -> Option<V> {  (lib/std/map.my)
-162:10 x  struct Point { x: int, y: int }  (examples/maps.my)
-163:17 x  struct Point { x: int, y: int }  (examples/maps.my)
-163:26 y  struct Point { x: int, y: int }  (examples/maps.my)
-196:13 get  impl<K: Eq + Hash, V> [K: V]: fun get(self, k: K) -> Option<V> {  (lib/std/map.my)
+match m.get(1) {
+    get  impl<K: Eq + Hash, V> [K: V]: fun get(self, k: K) -> Option<V> {  (lib/std/map.my)
+match m.get(99) {
+    get  impl<K: Eq + Hash, V> [K: V]: fun get(self, k: K) -> Option<V> {  (lib/std/map.my)
+n[1].x = 99           // clones the shared table; m untouched
+    x  struct Point { x: int, y: int }  (examples/maps.my)
+return m[1].x + m[1].y
+    x  struct Point { x: int, y: int }  (examples/maps.my)
+    y  struct Point { x: int, y: int }  (examples/maps.my)
+match m.get("c") {
+    get  impl<K: Eq + Hash, V> [K: V]: fun get(self, k: K) -> Option<V> {  (lib/std/map.my)
