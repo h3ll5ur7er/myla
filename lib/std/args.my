@@ -303,8 +303,9 @@ impl Spec {
         var width = 0
         for rows in [arg_rows, opt_rows, cmd_rows] {
             for r in rows {
-                if r.0.len() > width {
-                    width = r.0.len()
+                let n = r.0.chars().len()
+                if n > width {
+                    width = n
                 }
             }
         }
@@ -630,7 +631,7 @@ fun section(title: str, rows: [(str, str)], width: int) -> str {
         sb.append("\n  ")
         sb.append(r.0)
         if r.1 != "" {
-            var pad = width - r.0.len() + 2
+            var pad = width - r.0.chars().len() + 2
             while pad > 0 {
                 sb.append_byte(' ')
                 pad -= 1
@@ -965,6 +966,9 @@ fun help_text() {
         "  -h, --help     print this help"
     assert(bare.help() == bare_want, f"the help:\n{bare.help()}")
     let own = spec("own").flag("help", 'h', "my own help")
+    // aligned by characters, not bytes
+    let wide = spec("wide").flag("größe", 'g', "how large")
+    assert(wide.help() == "usage: wide [options]\n\nOptions:\n  -g, --größe  how large\n  -h, --help   print this help", f"the help:\n{wide.help()}")
     assert(own.help() == "usage: own [options]\n\nOptions:\n  -h, --help  my own help", f"the help:\n{own.help()}")
 }
 
