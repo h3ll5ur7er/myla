@@ -9244,7 +9244,6 @@ impl Checker {
         if contains_str(self.allowed, "early_defer") { return }
         var handed: [Expr] = []
         match callee.kind {
-            // (a variant is no call that `become` takes)
             ExprKind.GetField(recv, _) => { handed = self.handed_on(recv, handed) },
             _ => {},
         }

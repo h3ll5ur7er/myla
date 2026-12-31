@@ -1919,6 +1919,7 @@ impl Holder {
 
 actor Keeper { t: Tree, h: Holder }
 
+#allow(reentrancy)
 impl Keeper {
     fun now(var self, s: str) -> Tree {
         self.t.put(s)

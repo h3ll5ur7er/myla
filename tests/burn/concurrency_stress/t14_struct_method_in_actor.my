@@ -45,6 +45,7 @@ actor Shop {
     t: Tally,
 }
 
+#allow(reentrancy)
 impl Shop {
     async fun sell(var self, g: Gate, wait: bool) -> int {
         return await self.t.bump(g, wait)
