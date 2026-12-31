@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 import unittest
 
+from ._native import shown
 from ._tools import STDLIB_ROOT, selfhost_tool
 
 _REPO = os.path.dirname(STDLIB_ROOT)
@@ -181,7 +182,7 @@ class Fonts(unittest.TestCase):
     def test_a_driver_is_given_a_font(self) -> None:
         with tempfile.TemporaryDirectory() as elsewhere:
             font = os.path.join(_REPO, "tests", "burn", "data", "images", "fonts", "MylaTestSans.ttf")
-            out = self.run_from(elsewhere, f"""let path = "{font}"
+            out = self.run_from(elsewhere, f"""let path = "{shown(font)}"
 let plain = ui.test(Word {{ n: 0 }}, ())
 let f = font.parse(fs.read_bytes(path).expect("read"), 0).expect("a font")
 expect(width(plain.face(f)) != width(plain))

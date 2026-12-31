@@ -347,7 +347,7 @@ impl Lower {
         self.add_load(table2, own, 0)
         self.add(Inst.CallTable(-1, table2, self.object_place(cg, BACK), -1, [own, self.offset(ended, frame_self(cg, ret))]))
         self.add(Inst.Rt(-1, "__free", [ended]))
-        if in_actor {
+        if in_actor && !self.put_back(cg, recv, self.read_cell(held)) {
             let dst = self.place(cg, recv)
             self.add(Inst.DropAt(ot, dst))
             self.add_store(dst, 0, self.read_cell(held))

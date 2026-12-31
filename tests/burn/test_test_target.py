@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -115,6 +116,16 @@ class Schedule(unittest.TestCase):
         self.assertEqual(script.length(["tests.burn.test_a", "tests.burn.test_b"]), 100)
         self.assertEqual(script.length(["tests.burn." + n for n in ("test_a", "test_b", "test_c", "test_http")]), 130)
         self.assertEqual(script.length(["tests.burn.test_b"] * 8), 120)
+
+    def test_suites_may_follow_the_options(self):
+        # as CI's browser job names them: argparse took them for unknown
+        # arguments before Python 3.13 (what CI's machines have is 3.12)
+        for python in dict.fromkeys([sys.executable, shutil.which("python3.12") or sys.executable]):
+            with self.subTest(python=python):
+                proc = subprocess.run([python, os.path.join(_REPO, "scripts", "test-target.py"), "host", "-j", "1", "test_nothing_of_that_name"],
+                                      capture_output=True, text=True, timeout=60)
+                self.assertNotIn("unrecognized arguments", proc.stderr)
+                self.assertIn("test_nothing_of_that_name", proc.stdout + proc.stderr)
 
     def test_a_shard_is_written_k_of_n(self):
         self.assertEqual(script.shard_of("2/3"), (2, 3))
