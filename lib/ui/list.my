@@ -448,12 +448,12 @@ fun rows_of(count: int, columns: int) -> int {
 }
 
 // The rows to build for a viewport `view` points high at the offset `y`,
-// the rows' heights in the index `x`, `count` rows now (items may have
-// come or gone since `x` was made): from the first to before the last, a
-// margin each way.
-fun measured_shown(x: RowIndex, y: float, view: float, count: int) -> (int, int) {
-    let last = (x.row_at(y + view) + 1 + MARGIN).min(count)
-    let first = (x.row_at(y) - MARGIN).max(0)
+// the rows' heights in the index `x`, those now `down` rows further down
+// and `count` of them (items may have come or gone since `x` was made): from
+// the first to before the last, a margin each way.
+fun measured_shown(x: RowIndex, y: float, view: float, down: int, count: int) -> (int, int) {
+    let last = (x.row_at(y + view) + down + 1 + MARGIN).clamp(0, count)
+    let first = (x.row_at(y) + down - MARGIN).max(0)
     return (first.min(last), last)
 }
 
@@ -492,18 +492,21 @@ impl Matcher {
         var (first, last) = rows_shown(st.y, st.view.height, spec.row_height as float, rows_of(spec.count, spec.columns))
         first = first * spec.columns
         last = (last * spec.columns).min(spec.count)
-        if spec.measured && st.view.height > 0.0 {
-            if let Some(hs) = self.scroll.heights.get(eid) {
-                let (a, b) = measured_shown(hs.index, st.y, st.view.height, spec.count)
-                first = a
-                last = b
-            }
-        }
         var at_top = (st.y / (spec.row_height as float)).floor() as int
         if spec.measured {
-            at_top = match self.scroll.heights.get(eid) {
-                Some(hs) => hs.index.row_at(st.y)
-                None => 0
+            at_top = 0
+            if let Some(hs) = self.scroll.heights.get(eid) {
+                // the rows that came in above moved those shown down: they
+                // are built where they are now, their elements kept
+                at_top = hs.index.row_at(st.y)
+                let was = hs.key_seen(at_top)
+                let down = if was.len() > 0 { moved_by(spec.key_at, spec.count, hs.index.n, at_top, was).unwrap_or(0) } else { 0 }
+                at_top += down
+                if st.view.height > 0.0 {
+                    let (a, b) = measured_shown(hs.index, st.y, st.view.height, down, spec.count)
+                    first = a
+                    last = b
+                }
             }
         }
         spec.first = first
@@ -931,7 +934,7 @@ impl Engine {
         // measured (under the anchor, as any above it is); looking every key
         // up instead takes 5 ms and more at 100,000 rows (MYLA-1446).
         var down = 0
-        if moved && a_key.len() > 0 && hs.by_key.len() <= 2 * n + 64 {
+        if (moved || (n != hs.index.n && !overlap)) && a_key.len() > 0 && hs.by_key.len() <= 2 * n + 64 {
             if let Some(d) = moved_by(spec.key_at, n, hs.index.n, a0, a_key) {
                 down = d
                 for j in base..kids.len() {

@@ -298,7 +298,7 @@ async fun an_insert_above_finds_the_rows_without_every_key() {
     var app = ui.test(Feed { items: items(1000), asked: asked }, ()).size(200, 150)
     await app.scroll(by.id("list"), 0.0, 25.0)
     app.fresh()
-    let shown = app.nodes().filter((n) => n.role == Role.Row)
+    let shown = app.nodes().filter((n) => n.role == Role.Row && n.rect.y < 150.0 && n.rect.max_y() > 0.0)
     while await asked.wait_timeout(0) {}
     // more than the rows near the view: found by their number
     var m = app.rt.model
@@ -323,7 +323,8 @@ async fun an_insert_above_finds_the_rows_without_every_key() {
             }
         }
     }
-    t.expect(shown.any((a) => after.any((b) => a.eid == b.eid)))
+    // (their elements kept, though none of them is where rows were built)
+    t.expect_eq(shown.filter((a) => after.any((b) => a.eid == b.eid)).len(), shown.len())
     // up to the top: each row as high as it is, the first at the top
     await app.scroll(by.id("list"), 0.0, -200.0)
     app.fresh()
