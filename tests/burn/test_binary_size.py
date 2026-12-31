@@ -58,7 +58,10 @@ SIZES = {
     # asked, Tab into rows not built, grids of cells, baselines, long menus
     (TODO, "x86_64-linux"): 3_220_912,
     # (5,410,448 before temporaries had registers, MYLA-1021)
-    (TODO, "aarch64-linux"): 3_001_448,
+    # 150 KB since then are lib/ui's and std's (2026-12-31); 21 of them lists
+    # in sections, letters typed on a list and the disclosure (MYLA-1356,
+    # MYLA-1444, MYLA-1445, MYLA-1490)
+    (TODO, "aarch64-linux"): 3_156_392,
     # 71 KB of it the UI Automation bridge (MYLA-1591): ui.uia 53 KB,
     # std.window.com 6 KB, the runtime's stubs 1 KB, what they use of std
     (TODO, "x86_64-windows"): 2_757_120,
