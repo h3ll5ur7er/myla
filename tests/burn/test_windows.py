@@ -31,8 +31,8 @@ the three that build, and MYLA_REQUIRE_TARGETS makes a missing one fail
 there; it has no Wine, D940, so its Linux machines skip what runs a program). On Windows
 itself (MYLA-926 step 2) `wine_run()` is [] and `[*wine_run(), exe]` runs the
 program directly: the classes that only need a Windows program to run run
-there too; what is Wine's (its prefix, its console on a Unix pty, /proc,
-pgrep) is Linux's (`linux_only`).
+there too; what is Wine's (its prefix, its console on a Unix pty, /proc) is
+Linux's (`linux_only`).
 """
 from __future__ import annotations
 
@@ -72,6 +72,30 @@ class WindowsTools(unittest.TestCase):
 
     def test_the_tools_are_there(self):
         self.assertTrue(all(shutil.which(t) for t in TOOLS), "building for Windows needs clang, llvm-dlltool and lld-link")
+
+
+def running(words: str) -> list[int]:
+    """The processes whose command line has `words`: pgrep's under Wine, on
+    Windows itself Win32_Process's (but the PowerShell that asks, whose
+    command line has them too)."""
+    if ON_WINDOWS:
+        argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                f"(Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*{words}*' "
+                "-and $_.ProcessId -ne $PID }).ProcessId"]
+        return [int(w) for w in subprocess.run(argv, capture_output=True, text=True, check=True, timeout=60).stdout.split()]
+    return [int(w) for w in subprocess.run(["pgrep", "-f", words], capture_output=True, text=True).stdout.split()]
+
+
+def gone(words: str, seconds: float) -> bool:
+    """Whether no such process is left within `seconds`; those left are ended."""
+    end = time.monotonic() + seconds
+    while left := running(words):
+        if time.monotonic() > end:
+            for pid in left:
+                os.kill(pid, signal.SIGTERM)
+            return False
+        time.sleep(0.1)
+    return True
 
 
 def pe_facts(path: str) -> dict:
@@ -1897,16 +1921,15 @@ class PlatformFollowUps(unittest.TestCase):
             proc.wait()
         self.assertEqual(chunks, 0, "chunks of the heap committed whole")
 
-    @linux_only("pgrep finds the child among Wine's processes")
     def test_a_job_of_its_own_takes_its_children_along(self):
         # MYLA-819: std.test's test child is in a job of its own on Windows
         # (`own_job`, killing what is in it once its one handle closes), as
         # it leads a process group on Linux: a case killed past its time
         # limit left its children running. Under Wine `myla test` kills the
         # case's Unix process group, children included, so the case itself
-        # can't show it here: a program in a job of its own ends, and the
+        # can't show it there: a program in a job of its own ends, and the
         # child it started, which outlives a program without one, is gone
-        # with it (only CI's Windows job runs a timed-out case's)
+        # with it
         self.build("helper", HELPER)
         self.build("prog", 'import std.process as process\nimport std.platform as os\nfrom std.process import Stdio\n\n'
                            'fun main() {\n    print(os.own_job())\n'
@@ -1915,15 +1938,7 @@ class PlatformFollowUps(unittest.TestCase):
                            '        Ok(child) => print("started")\n        Err(e) => print(f"{e}")\n    }\n}\n')
         ran = self.run_exe()
         self.assertEqual((ran.stdout.decode(), ran.stderr.decode(), ran.returncode), ("true\nstarted\n", "", 0))
-        left = ""
-        for _ in range(50):
-            left = subprocess.run(["pgrep", "-f", "helper.exe sleep 60123"], capture_output=True, text=True).stdout
-            if not left:
-                break
-            time.sleep(0.1)
-        if left:
-            subprocess.run(["pkill", "-f", "helper.exe sleep 60123"])
-        self.assertEqual(left, "", "the child outlived its parent's job")
+        self.assertTrue(gone(" sleep 60123", 5), "the child outlived its parent's job")
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -2383,7 +2398,6 @@ class HostModules(unittest.TestCase):
     def test_check(self):
         self.assertEqual(self.myla("check", "c.my"), ("ok\n", "", 0))
 
-    @linux_only("pgrep finds the child among Wine's processes")
     def test_killed_it_takes_what_its_cases_started_along(self):
         # MYLA-819: `myla test` is in a job object of its own (`own_job`,
         # driver.my's `test_in_own_job`), so killed it takes what it
@@ -2392,25 +2406,14 @@ class HostModules(unittest.TestCase):
         proc = subprocess.Popen([*wine_run(), os.path.join(self.tmp, "myla.exe"), "test", "k.my", "--timeout", "0"],
                                 cwd=self.tmp, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            started = ""
-            for _ in range(300):
-                started = subprocess.run(["pgrep", "-f", "helper.exe sleep 60126"], capture_output=True, text=True).stdout
-                if started:
-                    break
+            end = time.monotonic() + 30
+            while not (started := running(" sleep 60126")) and time.monotonic() < end:
                 time.sleep(0.1)
-            self.assertNotEqual(started, "", "the case's child never started")
+            self.assertTrue(started, "the case's child never started")
         finally:
             proc.kill()
             proc.wait()
-        left = ""
-        for _ in range(100):
-            left = subprocess.run(["pgrep", "-f", "helper.exe sleep 60126"], capture_output=True, text=True).stdout
-            if not left:
-                break
-            time.sleep(0.1)
-        if left:
-            subprocess.run(["pkill", "-f", "helper.exe sleep 60126"])
-        self.assertEqual(left, "", "the case's child outlived a killed `myla test`")
+        self.assertTrue(gone(" sleep 60126", 10), "the case's child outlived a killed `myla test`")
 
     def test_repl(self):
         out, err, code = self.myla("repl", stdin=b'import std.path as path\npath.parent("a\\\\b")\n')
