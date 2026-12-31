@@ -30,6 +30,7 @@
 
 from .checker import Type, subst_type, type_name
 from .codegen import CodeGen, codegen_on
+from .second_entry import MOVED
 from .ir import IrFunc, IrBlock, Inst, Term, Slot, inst_uses, inst_defs, term_uses, successors, is_ptr, is_word, plain_scalar, ir_func_of, test_slot
 
 // Where a temporary leads: `kind` NOWHERE known, ADDR (the address `lo` bytes
@@ -177,6 +178,27 @@ fun copy_retained(insts: [Inst], k: int32) -> bool {
         }
         _ => false
     }
+}
+
+// The instruction after `at` in `insts`, but for the address of its result,
+// when it calls a method that takes over the value at the address `p`, its
+// receiver (`MOVED`, second_entry.my); else -1.
+#test([Inst.Retain(Type.TStr, 1), Inst.Addr(3, 0), Inst.CallSret("V.with$$moved", 3, [1, 2])], 0, 1)[2]
+#test([Inst.Retain(Type.TStr, 1), Inst.CallSret("V.with$$moved", 3, [1, 2])], 0, 2)[-1] // an argument it borrows
+#test([Inst.Retain(Type.TStr, 1), Inst.CallSret("V.with", 3, [1, 2])], 0, 1)[-1]
+#test([Inst.Retain(Type.TStr, 1), Inst.Print(Type.TStr, 2), Inst.CallSret("V.with$$moved", 3, [1, 2])], 0, 1)[-1]
+#test([Inst.Retain(Type.TStr, 1), Inst.Addr(3, 0)], 0, 1)[-1]
+fun taker(insts: [Inst], at: int32, p: int32) -> int32 {
+    for k in at + 1..insts.len() as int32 {
+        match insts[k] {
+            Inst.Addr(d, s) => {},
+            Inst.Load(d, s) => {},
+            Inst.Call(d, name, args) => { return if name.ends_with(MOVED) && args[0] == p { k } else { -1 } },
+            Inst.CallSret(name, r, args) => { return if name.ends_with(MOVED) && args[0] == p { k } else { -1 } },
+            _ => { return -1 },
+        }
+    }
+    return -1
 }
 
 // Whether a call of `name` may return an address into what it is given (a
@@ -454,6 +476,11 @@ impl Parts {
                 return self.movable(cg, f, Taken { block: b, at: i, ty: t, slot: r.slot, lo: r.lo, hi: r.hi, into: into, value: v, tags: [] })
             },
             Inst.Retain(t, p) => {
+                // the slot's own value, for the method called next to take over
+                if taker(insts, i, p) >= 0 && self.defs[p] == 1 && self.roots[p].kind == ADDR {
+                    let r = self.roots[p]
+                    return self.movable(cg, f, Taken { block: b, at: i, ty: t, slot: r.slot, lo: r.lo, hi: r.lo + cg.size(t), into: -1, value: -1, tags: [] })
+                }
                 if i == 0 || !copy_retained(insts, i - 1) { return None }
                 match insts[i - 1] {
                     Inst.Copy(d, src, size) => {
@@ -580,6 +607,8 @@ impl Parts {
                 if let Some(e) = self.end_at(cg, f, insts[i], c, lent) {
                     ends.push(End { block: b, at: i, ty: e.ty, base: e.base, ptr: e.ptr, back: e.back })
                     open = false
+                } else if b == c.block && self.given(insts, i, c) {
+                    // (its taker reads it, and nothing else of the slot)
                 } else if self.touches_part(cg, insts[i], c) { return None }
                 i += 1
             }
@@ -625,6 +654,19 @@ impl Parts {
             if both.contains(b) && !(b == c.block && ends[k].at > c.at) { return Some(Walk { ends: ends, mixed: k }) }
         }
         return Some(Walk { ends: ends, mixed: -1 })
+    }
+
+    // Whether instruction `i` is the call that takes the value of `c` over where
+    // it is (`taker`), and is given no other way to it.
+    #test(pair_parts([]), given_insts(2), 1, given_taken())[true]
+    #test(pair_parts([]), given_insts(0), 1, given_taken())[false] // the pair as an argument too
+    #test(pair_parts([]), given_insts(2), 0, given_taken())[false]
+    fun given(self, insts: [Inst], i: int32, c: Taken) -> bool {
+        let Inst.Retain(t, p) = insts[c.at] else { return false }
+        if i <= c.at || taker(insts, c.at, p) != i { return false }
+        var ways = 0
+        for u in inst_uses(insts[i]) { if self.uses_part(u, -FAR, 2 * (FAR - 1), c) { ways += 1 } }
+        return ways == 1
     }
 
     // How `inst` ends the part's life, if it does (`block` and `at` unset).
@@ -940,6 +982,12 @@ fun pair_parts(extra: [Inst]) -> Parts { return parts_of(pair_cg(), pair_func(ex
 fun pair_taken() -> Taken {
     return Taken { block: 0, at: 2, ty: Type.TStr, slot: 0, lo: 0, hi: 8, into: 1, value: 1, tags: [] }
 }
+
+// The pair retained for a method that takes it over, given the temporary `x`
+// too, and that whole pair as it is taken.
+fun given_insts(x: int32) -> [Inst] { return [Inst.Retain(Type.TStruct("Pair", []), 0), Inst.CallSret("Pair.with$$moved", 3, [0, x])] }
+
+fun given_taken() -> Taken { return Taken { block: 0, at: 0, ty: Type.TStruct("Pair", []), slot: 0, lo: 0, hi: 16, into: -1, value: -1, tags: [] } }
 
 // The first string of an `Either`'s payload, its variant known by `tags`.
 fun payload_taken(tags: [(int32, int32)]) -> Taken {

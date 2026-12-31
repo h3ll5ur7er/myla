@@ -310,6 +310,13 @@ pub struct CodeGen {
     scan_args: [ScanArg],           // MYLA-127: the calls found by the scan
     owning: [str: bool],            // MYLA-127: the functions with an owned parameter
     no_owned: [bool],
+    // MYLA-1390: the methods that keep their `self` as a whole value, whose
+    // calls may hand the receiver over (`Lower.moves_self`); while scanning,
+    // the methods each returns a call of on its `self`, and whether a body
+    // has a `become`
+    takes_self: [str: bool],
+    scan_passed: [str],
+    scan_becomes: bool,
     // MYLA-128, D87: per function, the parameters a `become` hands a value
     // over to (owned), as the checker found them
     handed: [str: [int32]],
@@ -531,7 +538,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         dbg_fn_end: "", dbg_mark: "", dbg_n: 0, dbg_script: "",
         keep_ir: false, wants_ftoa: false, inlining: true, inl_bodies: [:], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: [], compiling: nobody(), trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
         pend_store: "", pend_temp: -1, ext_at: -1, temp_uses: [], temp_remat: [], temp_fconst: [:], fconst_labels: [:], temp_src: [], temp_imm: [], temp_frame: [], temp_mem: [], temp_off: [],
-        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, passes_frames: c.passes_frames, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], handed: handed, second: c.second_entries(), fn_links: c.fn_links, comes_back: [], with_entry: [:], plain_envs: [], composes: [], tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls, objects: object_tables(c),
+        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, passes_frames: c.passes_frames, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], takes_self: [:], scan_passed: [], scan_becomes: false, handed: handed, second: c.second_entries(), fn_links: c.fn_links, comes_back: [], with_entry: [:], plain_envs: [], composes: [], tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls, objects: object_tables(c),
     }
 }
 
@@ -1371,6 +1378,7 @@ impl CodeGen {
     // parameter a `become` hands a heap value over to is owned (nothing
     // would keep the value alive; D87).
     fun find_kept_params(var self) {
+        var passes: [(str, [str])] = []         // the methods whose last word is another's on their `self`
         for sig in self.funcs {
             if !sig.has_decl { continue }
             // a body of the standard library that nothing called neither
@@ -1378,6 +1386,8 @@ impl CodeGen {
             // is built mustn't depend on which were (MYLA-552)
             if self.unmarked.contains(sig.name) { continue }
             self.scan_kept = []
+            self.scan_passed = []
+            self.scan_becomes = false
             match sig.decl.body {
                 Some(b) => { self.scan_block(b) },
                 None => {},
@@ -1389,8 +1399,26 @@ impl CodeGen {
                 flags.push(k)
                 if k { any = true }
             }
+            // (a `become` would have to leave by a second entry where the
+            // ordinary one jumps with what its caller holds; what makes a
+            // frame owns its `self` as it is)
+            if sig.decl.receiver == Some("self") && !sig.decl.is_async && !self.scan_becomes {
+                if list_has_str(self.scan_kept, "self") { self.takes_self[sig.name] = true }
+                else if self.scan_passed.len() > 0 { passes.push((sig.name, self.scan_passed)) }
+            }
             self.kept_params[sig.name] = flags
             if any { self.keeping[method_part(sig.name)] = true }
+        }
+        // a method that returns another's result on its own `self` keeps it
+        // as that one does
+        var more = passes.len() > 0
+        while more {
+            more = false
+            for (name, callees) in passes {
+                if self.takes_self.contains(name) || !callees.any((c) => self.takes_self.contains(c)) { continue }
+                self.takes_self[name] = true
+                more = true
+            }
         }
         // the arguments passed to the functions that keep one, counted by
         // the name a call uses (methods of one name on different types vote
@@ -1465,8 +1493,10 @@ impl CodeGen {
                 self.scan_expr(value, false)
             },
             StmtKind.ReturnS(ov, tail) => {
+                if tail { self.scan_becomes = true }
                 match ov {
                     Some(e) => {
+                        if !tail { self.note_passed(e) }
                         self.keep_name(e)
                         self.scan_expr(e, true)
                     },
@@ -1502,6 +1532,17 @@ impl CodeGen {
         match e.kind {
             ExprKind.Name(n) => { self.scan_kept.push(n) },
             _ => {},
+        }
+    }
+
+    // `scan_passed` gets the method that the method calls `e` is made of start
+    // with, when they start from `self`.
+    fun note_passed(var self, e: Expr) {
+        let ExprKind.Call(callee, _, _) = e.kind else { return }
+        let ExprKind.GetField(recv, m) = callee.kind else { return }
+        match recv.kind {
+            ExprKind.Name(n) => { if n == "self" { self.scan_passed.push(format("{}.{}", self.type_key(self.type_of(recv.id)), m)) } },
+            _ => { self.note_passed(recv) },
         }
     }
 
