@@ -11,12 +11,12 @@
 // builds a harness: the file's text kept, so that every position in it
 // stays, and code appended that hands the previews to lib/ui's host
 // (`ui.host.serve`). The program is run on this process's standard input
-// and output; its standard error is read, and a runtime error, which ends
-// it, is reported as the protocol's `error` line with its file and line.
+// and output; its standard error is read and passed on as it comes, and a
+// runtime error, which ends it, is reported as the protocol's `error` line with its file and line.
 
-from std.io import eprintln, println, write
+from std.io import eprintln, println, write, Read
 from std.fs import read_to_string, remove_dir_all
-from std.process import command, Stdio, ExitStatus
+from std.process import command, Stdio, ExitStatus, ChildStderr
 from std.platform import own_job
 import std.data.json as json
 from std.data.json import Json
@@ -229,9 +229,9 @@ pub fun cmd_preview(file: str, opts: LoadOptions, list: bool, only: str, font: s
 }
 
 // The built preview run with `args` (its `args()[0]` the file), on this
-// process's standard input and output; its standard error passed on once
-// it has ended, and a runtime error reported as an `error` line: its
-// status, 1 for a runtime error. On Windows this process is first put in a
+// process's standard input and output; its standard error passed on as it
+// comes, and a runtime error reported as an `error` line once it has ended:
+// its status, 1 for a runtime error. On Windows this process is first put in a
 // job object of its own (std.platform's `own_job`, MYLA-819), so killing
 // `myla preview` ends the program too: its input is the editor's pipe,
 // which stays open, and lib/ui's host watches its parent only where /proc
@@ -248,16 +248,18 @@ fun run_preview(program: str, file: str, args: [str]) -> int32 {
             return 1
         },
     }
-    let out = match child.wait_with_output() {
-        Ok(o) => o,
+    let err = match child.take_stderr() {
+        Some(pipe) => pass_on(pipe),
+        None => "",
+    }
+    let status = match child.wait() {
+        Ok(st) => st,
         Err(e) => {
             eprintln("myla: cannot wait for the preview")
             return 1
         },
     }
-    let err = decode(out.stderr)
-    let shown = write(2, err)
-    let code = match out.status {
+    let code = match status {
         ExitStatus.Exited(n) => n,
         ExitStatus.Signaled(sig) => 128 + sig,
     }
@@ -272,6 +274,26 @@ fun run_preview(program: str, file: str, args: [str]) -> int32 {
     }
     return code
 }
+
+// What comes from `pipe`, a program's standard error, written to this
+// process's as it comes, until the program's end; its last part, which has
+// the runtime error that ended it.
+fun pass_on(pipe: ChildStderr) -> str {
+    var stream = pipe
+    var tail = ""
+    while let Ok(chunk) = stream.read(4096) {
+        if chunk.len() == 0 { break }
+        let text = decode(chunk)
+        let shown = write(2, text)
+        tail = tail + text
+        if tail.len() > 2 * KEPT_ERROR { tail = tail[tail.len() - KEPT_ERROR:] }
+    }
+    return tail
+}
+
+// How many bytes of a preview's standard error are kept to find the runtime
+// error in: more than its message and place take.
+const KEPT_ERROR: int32 = 65536
 
 // The protocol's `error` line of a program's standard error that ends with
 // a runtime error (`runtime error: <message>`, then `  --> file:line:col`);
