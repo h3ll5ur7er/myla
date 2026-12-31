@@ -12,7 +12,7 @@
 
 import std.image as image
 import std.window as window
-from std.window import Event, Button, Cursor, WindowState, WindowRequest, WindowEdge, WindowPart
+from std.window import Window, Event, Button, Cursor, WindowState, WindowRequest, WindowEdge, WindowPart
 from .geometry import Rect, Alignment, rect
 from .theme import Color, Font
 from .view import View, Kind, Mod, Env, Action, ButtonState, view_of, no_action, plain_text, text, button_view, empty, hstack, vstack, zstack, divider, with_env, rectangle
@@ -89,11 +89,14 @@ pub struct WindowButtonState {
 
 // ---- the views ------------------------------------------------------------
 
+// The usual height of a title bar, in points.
+const BAR_HEIGHT: int = 40
+
 // A title bar: what you put into it, then the window's buttons; the window's
 // title when you put nothing into it. Dragging it moves the window and a
 // double click maximises it, except on the controls inside. Where the system
 // draws a title bar, only what you put into this one is left of it.
-pub fun title_bar(height: int = 40, children: [View] = []) -> View {
+pub fun title_bar(height: int = BAR_HEIGHT, children: [View] = []) -> View {
     return with_env((e) => {
         let w = e.window
         if w.framed && children.len() == 0 {
@@ -250,6 +253,17 @@ pub fun bar_plan(t: TitleBar) -> BarPlan {
         Drawn => BarPlan { own: true, make: Some(() => title_bar()), else_make: None }
         Own => BarPlan { own: true, make: None, else_make: None }
     }
+}
+
+// The window `win`, before its first picture, larger by the bar the library
+// puts there because the system draws none, and by the line around both
+// (`framed_body`): the size the program asked for is its body's.
+pub fun roomy(win: Window, plan: BarPlan) -> Window {
+    var w = win
+    if w.lacks_frame() && plan.else_make.is_some() {
+        w.make_room(2, BAR_HEIGHT + 2)
+    }
+    return w
 }
 
 // The body `v` as the window shows it: below the library's bar, with a line
