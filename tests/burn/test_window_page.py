@@ -285,7 +285,7 @@ def _have_playwright() -> bool:
 # their pictures at scale 1): the counter's "+", the settings' name field
 # and its dark-mode toggle.
 POINTS = {"plus": [143, 88], "name": [200, 116], "toggle": [305, 212]}
-PAGE_FILES = ("window.html", "window_host.mjs", "canvas.mjs", "mirror.mjs", "wasi.mjs", "mem_fs.mjs")
+PAGE_FILES = ("window.html", "window_host.mjs", "canvas.mjs", "mirror.mjs", "wasi.mjs", "mem_fs.mjs", "visitor.mjs")
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -323,6 +323,34 @@ class PageInBrowser(unittest.TestCase):
                     frames.append(fh.read())
                 n += 1
             return frames
+
+    # the languages and the zone a program finds
+    VISITOR = """import std.i18n as i18n
+import std.time as time
+import std.time.zone as zone
+
+fun main() {
+    for l in i18n.system_locales() { print(l) }
+    let z = zone.local()
+    print(f"{z.name} {z.at(time.from_unix_ns(1780000000000000000))}")
+}
+"""
+
+    def test_a_program_knows_its_visitor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for f in PAGE_FILES:
+                shutil.copy(os.path.join(_REPO, "tools", "wasm", f), tmp)
+            src = os.path.join(tmp, "visitor.my")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(self.VISITOR)
+            build_wasm(src, os.path.join(tmp, "visitor.wasm"))
+            p = subprocess.run(["node", os.path.join(_REPO, "tests", "burn", "data", "visitor_browser.js"), tmp],
+                               capture_output=True, text=True, timeout=300)
+            self.assertEqual(p.returncode, 0, p.stderr)
+        # and what the page gives the program goes before what it knows
+        self.assertEqual(json.loads(p.stdout), {
+            "visitor": {"exit": 0, "stdout": "de-CH\nAmerica/St_Johns 2026-05-28T17:56:40-02:30\n", "stderr": ""},
+            "asked": {"exit": 0, "stdout": "fr\nAsia/Tokyo 2026-05-29T05:26:40+09:00\n", "stderr": ""}})
 
     def test_the_examples_in_a_page(self):
         import base64

@@ -123,6 +123,8 @@ SUITES = [
     # std.window in a page, on a fake canvas under Node (MYLA-1145): wasm32's
     # alone, excused on the others
     "tests.burn.test_window_page",
+    # std.time.zone against zoneinfo, and Windows' own zones (MYLA-1639)
+    "tests.burn.test_time_zones",
     # std.http's router (D202)
     "tests.burn.test_router",
     "tests.burn.test_ui_automation",

@@ -20,6 +20,7 @@
 
 import { Wasi } from "./wasi.mjs";
 import { MemFs } from "./mem_fs.mjs";
+import { visitorEnv, zoneFiles } from "./visitor.mjs";
 
 const ENTRY = "main.my";
 
@@ -37,14 +38,14 @@ export class Myla {
 
   // `play <args…>` run over `files`: what it printed, its exit code.
   async call(args, files, { stdin = "", env = {} } = {}) {
-    const fs = new MemFs(typeof files === "string" ? { [ENTRY]: files } : files);
+    const fs = new MemFs(typeof files === "string" ? { [ENTRY]: files } : files, { lazy: zoneFiles });
     const input = new TextEncoder().encode(stdin);
     let at = 0;
     const out = [];
     const err = [];
     const wasi = new Wasi({
       args: ["play", ...args],
-      env: { PWD: "/", ...env },
+      env: { PWD: "/", ...visitorEnv(), ...env },
       fs,
       stdin: (u8) => {
         const n = Math.min(u8.length, input.length - at);

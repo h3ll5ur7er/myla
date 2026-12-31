@@ -32,6 +32,7 @@
 
 import { compileError, Wasi } from "./wasi.mjs";
 import { MemFs } from "./mem_fs.mjs";
+import { visitorEnv, zoneFiles } from "./visitor.mjs";
 import { WindowImports, KIND, keyCode, mods, ENOTSUP } from "./canvas.mjs";
 import { PageMirror } from "./mirror.mjs";
 
@@ -451,7 +452,8 @@ export function motionWanted() {
 
 // The program of `source` (a Response, the bytes, or a compiled Module)
 // run with a window on `canvas`: `args` its arguments after its name,
-// `files` the files it sees (a MemFs's: `{"path": text or bytes}`), `stdout`
+// `files` the files it sees (a MemFs's: `{"path": text or bytes}`), `env`
+// its environment over the visitor's languages and time zone, `stdout`
 // and `stderr` given what it writes, `mirror` whether the page keeps an
 // accessibility mirror over the canvas. Gives `{ host, exit }`: the canvas's
 // host and a promise of the exit code (a trap is a runtime error on
@@ -468,8 +470,8 @@ export async function runWindowProgram(canvas, source, { args = [], files = {}, 
     throw compileError(e);
   }
   const dec = new TextDecoder();
-  const wasi = new Wasi({ args: ["program", ...args], env: { PWD: "/", ...motionWanted(), ...env }, fs: new MemFs(files), jspi: true,
-    stdin: () => 0, stdout: (u8) => stdout(dec.decode(u8)), stderr: (u8) => stderr(dec.decode(u8)) });
+  const wasi = new Wasi({ args: ["program", ...args], env: { PWD: "/", ...visitorEnv(), ...motionWanted(), ...env },
+    fs: new MemFs(files, { lazy: zoneFiles }), jspi: true, stdin: () => 0, stdout: (u8) => stdout(dec.decode(u8)), stderr: (u8) => stderr(dec.decode(u8)) });
   const host = new PageCanvas(canvas, { fill, title, mirror }).attach(wasi);
   const instance = await WebAssembly.instantiate(module, { ...wasi.imports(), ...host.imports() });
   const exit = wasi.startAsync(instance).catch((e) => {

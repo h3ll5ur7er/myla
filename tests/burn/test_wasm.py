@@ -330,7 +330,7 @@ class WasmBrowser(unittest.TestCase):
         # through the API, nothing logged as an error
         import json
         with tempfile.TemporaryDirectory() as tmp:
-            for f in ("page.html", "myla.mjs", "wasi.mjs", "mem_fs.mjs"):
+            for f in ("page.html", "myla.mjs", "wasi.mjs", "mem_fs.mjs", "visitor.mjs"):
                 shutil.copy(os.path.join(_REPO, "tools", "wasm", f), tmp)
             build_wasm("selfhost/play_main.my", os.path.join(tmp, "play.wasm"))
             p = subprocess.run(["node", os.path.join(_REPO, "tests", "burn", "data", "wasm_browser.js"), tmp],
