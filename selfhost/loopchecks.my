@@ -500,6 +500,7 @@ fun plus(a: Form, b: Form, n: int64) -> Form {
 
 // The atoms `xs` + `n` times `ys`, by their numbers.
 #test([Atom { e: 1, n: 1 }], [Atom { e: 0, n: 1 }, Atom { e: 1, n: 1 }], -1)[[Atom { e: 0, n: -1 }]]
+#test([Atom { e: 1, n: 1 }], [Atom { e: 1, n: 4 }], 2)[[Atom { e: 1, n: 9 }]]
 fun added(xs: [Atom], ys: [Atom], n: int64) -> [Atom] {
     if ys.len() == 0 { return xs }
     var out: [Atom] = []
@@ -2332,6 +2333,7 @@ fun to_block(t: Term, from_b: int32, to: int32) -> Term {
 
 #test(1, [-1, 5])[5]
 #test(0, [-1, 5])[0]
+#test(1, [-1, 0])[0]
 fun renamed(t: int32, to: [int32]) -> int32 { return if to[t] >= 0 { to[t] } else { t } }
 
 // The temporary an instruction writes, or -1 (`inst_defs` without a list).
@@ -2411,6 +2413,8 @@ fun changes_nothing(inst: Inst) -> bool {
 // it writes renamed by `to`.
 #test(Inst.Load(1, 0), [-1, 7])[Inst.Load(7, 0)]
 #test(Inst.Store(1, 1), [-1, 7])[Inst.Store(1, 1)]
+#test(Inst.Intr(0, Intrinsic.Sqrt, [1]), [7, -1])[Inst.Intr(7, Intrinsic.Sqrt, [1])]
+#test(Inst.Intr(-1, Intrinsic.Sqrt, [1]), [7, -1])[Inst.Intr(-1, Intrinsic.Sqrt, [1])]
 fun with_result(inst: Inst, to: [int32]) -> Inst {
     return match inst {
         Inst.Const(d, t, v) => Inst.Const(to[d], t, v)
@@ -2619,11 +2623,14 @@ fun told_a64(params: str, body: str) -> str {
 #test("[[int]]", "for i in 0..n { self[2][i] = self[3][i] }")["if len(unique(self)) u<= MAX && 2 u< len(unique(self)) && unique(unique(self) + 2 * 8 + 16) && 4 u<= len(unique(self)) && 3 u< len(unique(self)) && len([unique(self) + 3 * 8 + 16]) u<= MAX && n u<= len([unique(self) + 3 * 8 + 16]) && len(unique(unique(self) + 2 * 8 + 16)) u<= MAX && n u<= len(unique(unique(self) + 2 * 8 + 16)) { [unique(self) + 3 * 8 + 16] + i * 4 + 16 read, unique(unique(self) + 2 * 8 + 16) + i * 4 + 16 written }"] // read again once it is made unique
 #test("[[int]]", "for i in 0..n { s += self[2][i]; self[3] = ys }")["if len(unique(self)) u<= MAX && 4 u<= len(unique(self)) { unique(self) + 32 read, [unique(self) + 32][i] checked, [unique(self) + 32] + i * 4 + 16 read, unique(self) + 40 written }"] // 3 may be 2
 #test("[[int]]", "for i in 0..n { self[2][i] = i; self[3] = ys }")["if len(unique(self)) u<= MAX && 4 u<= len(unique(self)) { unique(self) + 32 made unique, unique(unique(self) + 32)[i] checked, unique(unique(self) + 32) + i * 4 + 16 written, unique(self) + 40 written }"]
+#test("R", "for i in 0..n { s += self.p.xs[i] }")["if len([self + 8 + 8]) u<= MAX && n u<= len([self + 8 + 8]) { [self + 8 + 8] + i * 4 + 16 read }"] // a struct in a struct
+#test("R", "for i in 0..n { s += self.p.xs[i]; self.p.xs = ys }")[""]
+#test("R", "for i in 0..n { s += self.p.xs[i]; self.p.ys = ys }")["if len([self + 8 + 8]) u<= MAX && n u<= len([self + 8 + 8]) { [self + 8 + 8] + i * 4 + 16 read }"]
 fun told_self(on: str, body: str) -> str {
-    return told_by(codegen_on(f"{TOLD_TYPES}impl {on} {{ fun f(var self, ys: [int], n: int) -> int {{ var s = 0; {body}; return s }} }}"), if on == "P" { "P.f" } else { "__list.f" })
+    return told_by(codegen_on(f"{TOLD_TYPES}impl {on} {{ fun f(var self, ys: [int], n: int) -> int {{ var s = 0; {body}; return s }} }}"), if on[0] == '[' { "__list.f" } else { on + ".f" })
 }
 
-const TOLD_TYPES: str = "struct P { n: int, xs: [int], ys: [int] }\nstruct Q { e: E, xs: [int] }\nenum E { A(int), B }\nfun g() {}\n"
+const TOLD_TYPES: str = "struct P { n: int, xs: [int], ys: [int] }\nstruct Q { e: E, xs: [int] }\nstruct R { m: int, p: P }\nenum E { A(int), B }\nfun g() {}\n"
 
 fun told_cg(params: str, body: str) -> CodeGen { return codegen_on(f"{TOLD_TYPES}fun f({params}) -> int {{ var s = 0; {body}; return s }}") }
 

@@ -25,6 +25,8 @@ python3 scripts/test_faults.py lib/std/draw/stroke.my --at 274:20 --suite test_d
 python3 scripts/test_faults.py selfhost/anf.my --list         # name them, run nothing
 ```
 
+A run that the system killed (signal 9: the machine was out of memory) says nothing about its fault: the report counts it neither way and names it, to be run again with `--at`. All runs of one call together may take 3 GB.
+
 A module's 40 faults take between 2 seconds (std.path) and about 10 minutes (the checker, the interpreter) on two processes. The module's own cases run first, then the test files of its area, then the burn suites named with `--suite`. For a module of the compiler a suite rebuilds the compiler for every fault: name few (`--at`).
 
 **`scripts/test_coverage.py --one-answer`** lists the functions whose cases always see the same answer. It reads the source only and takes a second. A function made to be compared (`reads_back(…)[true]`) is listed too, so it is a list to read.
@@ -69,6 +71,26 @@ With `return false` as its body, everything passed. It now sees both answers, an
 
 The rewriting itself, which had no case, got one function that gives its result as text and sixteen programs of one line. The same 40 faults: 19 noticed before, 33 after.
 
+### A pass of the optimizer
+
+A pass that acts wrongly gives a wrong program, so its cases are above all programs in which it must not act: each condition the pass asks for gets one where nothing but that condition fails. Two forms, one line each ([[MYLA-2592]]):
+
+- **IR in, what changed out** ([[selfhost/ir_text.my]]): `ir_of` reads the IR's text form, `ir_changes` says per block what a pass made of what, and "" for nothing.
+
+```text
+#test("%t1 = load $1; %t2 = + int %t1, %t1; store.1 [%t9], %t2", "ret")["L1: %t2 = + int32 %t1, %t1 => %t2 = + int64 %t1, %t1"]
+#test("%t1 = load $1; %t2 = + int %t1, %t1; %t3 = / int %t2, %t1", "ret")[""] // a division reads all of it
+```
+
+- **Source in, what it decided out**, where the IR of one loop is a page: `told` of [[selfhost/loopchecks.my]] gives the tests before a loop and the elements it then reads unchecked, as expressions of the program's variables, so that a reader can check them; `lowered` of [[selfhost/vectors.my]] the code of one statement with a small std.simd of its own.
+
+```text
+#test("xs: [int], n: int", "for i in 0..n { if i > 0 { s += xs[i - 1] } }")["if len(xs) u<= MAX && (n - 1) u<= len(xs) { xs + i * 4 + 16 - 4 read }"]
+#test("xs: [int], n: int", "for i in 0..n { if i > 0 || s == 3 { s += xs[i - 1] } }")[""]
+```
+
+Where many small functions ask the same question of every instruction (`only_reads`, `is_word_atomic`), one case a question lists all for which it holds (`insts_that` of [[selfhost/ir.my]]), and what an instruction reads and writes is compared with the temporaries its text names (`misread`).
+
 ### A case that passes for the wrong reason
 
 `BigInt.cmp` compares the signs first, then the sizes. Its case for the signs was -7 and 2, expected -1. Without the comparison of signs the sizes give 7 > 2, turned round for a negative number: -1 as well. The case that tells the two apart has the smaller size on the negative side:
@@ -110,7 +132,7 @@ Measured on 2026-12-31 at `9e44a8aa`, seed 1, 40 faults a module (60 for std.pat
 | Compiler: x86 code, interpreter | 33 of 78 (42 %) | 29 of 41 (70 %) | `interp` 18 of 38, `ir_x86` 15 |
 | Tools | 68 of 120 (56 %) | 50 of 60 (83 %) | `ebnf` 8, `rename` 33, `text` 27 |
 
-`menu` and `interp` stopped at the time limit. `anf`, `url`, `rename` and `ebnf` are as they were found; after their repair they are at 33, 38, 38 and 38.
+`menu` and `interp` stopped at the time limit. `anf`, `url`, `rename` and `ebnf` are as they were found; after their repair they are at 33, 38, 38 and 38. Since [[MYLA-2592]] the optimizer's passes are at (before): `lowbits` 36 (27), `ranges` 39 (35), `rechecks` 35 (21), `ir` 38 (29), `fieldloads` 32 (20), `vector_values` 36 (27), `loopchecks` LC (20), `partmoves` PM (24), `anf` AN (33), `vectors` VE (it had no case); what is left there was read and is nearly all equivalent but for `loopchecks` and `vectors`, whose rest `test_loop_checks` and `test_simd` run as programs.
 
 The survivors were sorted by reading the line, not by proof: of the 522, about 100 change nothing, about 110 are in functions whose cases miss them, and about 310 are gaps.
 

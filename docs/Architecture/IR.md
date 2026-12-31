@@ -52,6 +52,7 @@ Since D85 the IR is stable: the instruction set, the terminators, the model of s
 | [[selfhost/rechecks.my]] | An element's check left out where an earlier one makes it certain (`drop_rechecks`, [[MYLA-1401]]) |
 | [[selfhost/ranges.my]] | A counter's `+ 1` that can't overflow (`i < x` held for an int32 `x`) retyped int64, so no backend re-extends it (`widen_counters`, [[MYLA-251]]) |
 | [[selfhost/lowbits.my]] | A narrow sum re-extended where its value is read, not at each step (`drop_extensions`, [[MYLA-1401]]) |
+| [[selfhost/ir_text.my]] | The text form read back (`ir_of`), and what a pass changed as text (`ir_changes`): only the passes' cases use it ([[MYLA-2592]], [[Development/Test-quality#a-pass-of-the-optimizer]]) |
 | [[selfhost/vector_ops.my]], [[selfhost/vectors.my]], [[selfhost/vectors_x86.my]], [[selfhost/vectors_a64.my]] | std.simd ([[MYLA-2242]], [[MYLA-2243]]): the methods the compiler knows, their calls in the lowering, and SSE2's and NEON's instructions for them |
 | [[selfhost/vectors_wasm.my]], [[selfhost/wasm_flow.my]] | simd128's instructions for them ([[MYLA-2244]]), and a wasm function's blocks as nested loops ([[MYLA-2295]], [[MYLA-2296]]) |
 | [[selfhost/int_ops.my]] | std.int's methods that are an instruction ([[MYLA-2240]], [[#stdints-bit-operations]]) |
