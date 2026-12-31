@@ -282,6 +282,7 @@ fun any_true(xs: [bool]) -> bool {
 }
 
 #test(Type.TInt(32, true))[true]
+#test(Type.TBool)[false]
 #test(Type.TInt(32, false))[false]
 #test(Type.TInt(64, true))[false]
 fun is_i32(t: Type) -> bool {

@@ -116,6 +116,7 @@ fun constants(f: IrFunc) -> [int64] {
 #test("+", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, -1])[Kind.Sum]
 #test("+", Type.TInt(64, true), Type.TInt(64, true), 0, 1, [-1, -1])[Kind.Other] // no extension to leave out
 #test("<<", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, 31])[Kind.Sum]
+#test("<<", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, 32])[Kind.Other]
 #test("<<", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, 33])[Kind.Other] // the count is taken modulo the width
 #test("<<", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, -1])[Kind.Other]
 #test("&", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, 255])[Kind.Mask]
@@ -387,6 +388,8 @@ fun sum_loop(extra: [Inst]) -> IrFunc {
 #test("%t1 = load $0; %t2 = load $1; %t3 = + int %t1, %t2; store $0, %t3; %t4 = cmp < int %t3, %t2", "ret")["$0 int32 => int64"] // the sum itself compared
 #test("%t1 = load $0; %t2 = load $1; %t3 = + int %t1, %t2; store $0, %t3; %t6 = load $0; %t7 = - int %t6, %t2; store $0, %t7; %t4 = load $0; %t5 = cmp < int %t4, %t2", "ret")["$0 int32 => int64\nL1: %t3 = + int32 %t1, %t2; store $0, %t3; %t6 = load $0; %t7 = - int32 %t6, %t2; store $0, %t7; %t4 = load $0 => %t3 = + int64 %t1, %t2; store $0, %t3; %t6 = load $0; %t7 = - int64 %t6, %t2; store $0, %t7; %t20 = load $0; %t4 = cast int64 -> int32 %t20"] // two saved for one spent
 #test("%t1 = load $0; %t2 = load $1; %t3 = + int %t1, %t2; store $0, %t3; %t4 = load $0; store $2, %t4; %t5 = load $2; %t6 = cmp < int %t5, %t2", "ret")[""] // $2 doesn't pay, so $0, copied into it, doesn't either
+#test("%t1 = load $0; %t2 = load $1; %t3 = + int %t1, %t2; %t4 = - int %t1, %t2; %t5 = ^ int %t3, %t4; store $0, %t5; %t6 = load $0; %t7 = cmp < int %t6, %t2", "ret")["$0 int32 => int64\nL1: %t3 = + int32 %t1, %t2; %t4 = - int32 %t1, %t2; %t5 = ^ int32 %t3, %t4; store $0, %t5; %t6 = load $0 => %t3 = + int64 %t1, %t2; %t4 = - int64 %t1, %t2; %t5 = ^ int64 %t3, %t4; store $0, %t5; %t20 = load $0; %t6 = cast int64 -> int32 %t20"] // both of what is put together
+#test("%t1 = load $0; %t2 = load $1; %t3 = + int %t1, %t2; %t4 = - int %t3; %t5 = ~ int %t4; store $0, %t5; %t6 = load $0; %t7 = cmp < int %t6, %t2", "ret")["L1: %t3 = + int32 %t1, %t2 => %t3 = + int64 %t1, %t2"] // one saved for one spent: no gain
 #test("%t1 = load $1; %t2 = + int %t1, %t1; store $1, %t2", "ret")[""] // a parameter keeps its width
 #test("%t1 = load $0; %t2 = + int %t1, %t1; store $0, %t2; %t3 = addr $0", "ret")[""] // so does a variable whose address is taken
 #test("%t1 = load $1; %t2 = + int %t1, %t1; %t3 = / int %t2, %t1", "ret")[""] // a division reads all of it

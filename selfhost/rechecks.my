@@ -309,6 +309,10 @@ fun rechecked(between: [Inst]) -> bool {
 #test("%t0 = load $0; %t1 = load $1; %t2 = elem %t0[%t1] 4; %t3 = pop %t0 4; %t6 = elem %t0[%t1] 4")[""] // it is shorter
 #test("%t0 = load $5; %t9 = addr $5; %t1 = load $1; %t2 = elem %t0[%t1] 8; %t3: [[int]] = cow [[int]] [%t9]; %t6 = elem %t3[%t1] 8")["L1: %t6 = elem %t3[%t1] 8 @0:0 => %t6 = elem %t3[%t1] 8 unchecked"] // a copy is as long
 #test("%t9 = addr $5; %t1 = load $1; %t3: [[int]] = cow [[int]] [%t9]; %t2 = elem %t3[%t1] 8; %t0 = load $5; %t6 = elem %t0[%t1] 8")["L1: %t6 = elem %t0[%t1] 8 @0:0 => %t6 = elem %t0[%t1] 8 unchecked"] // and it is what the variable holds
+#test("%t0 = load $0; %t1 = load $1; %t2 = + int %t1, %t1; %t3 = - int %t1, %t1; %t4 = elem %t0[%t2] 4; %t5 = elem %t0[%t3] 4; %t6 = elem %t0[%t2] 4")["L1: %t6 = elem %t0[%t2] 4 @0:0 => %t6 = elem %t0[%t2] 4 unchecked"] // computed indexes, each its own
+#test("%t0 = load $0; %t1: ptr = call f(); %t2: ptr = call f(); %t3 = load [%t1]; %t4 = load [%t2]; %t5 = elem %t0[%t3] 4; %t6 = elem %t0[%t4] 4; %t7 = load [%t1]; %t8 = elem %t0[%t7] 4")["L1: %t8 = elem %t0[%t7] 4 @0:0 => %t8 = elem %t0[%t7] 4 unchecked"] // at two addresses, one of them twice
+#test("%t0 = load $0; %t1 = load $4; %t3 = load [%t1]; %t1: ptr = call f(); %t4 = load [%t1]; %t5 = elem %t0[%t3] 4; %t6 = elem %t0[%t4] 4")[""]
+#test("%t0 = load $0; %t1 = load $4; %t1: ptr = call f(); %t3 = load [%t1]; %t4 = load [%t1]; %t5 = elem %t0[%t3] 4; %t6 = elem %t0[%t4] 4")[""] // (not followed when written twice)
 fun loop_rechecks(body: str) -> str {
     let f = ir_of(f"$0 [int]; $1 int; $2 int; $3 P size 32; $4 ptr; $5 [[int]]; L0: jmp L1; L1: {body}; br %t19, L1, L2; L2: ret")
     return ir_changes(f, drop_rechecks(f))

@@ -9,6 +9,11 @@
 // lane number that is no constant, a function of the program) takes the way
 // every struct takes, through an address.
 
+from .checker import build_checker_lazy  // this and the next three: for #test cases
+from .codegen import new_codegen
+from .ir import render_inst
+from .loader import load_program_with
+from .lower import lower_function
 from .ast import Expr, ExprKind, StmtKind, BindElem
 from .checker import Type, subst_type
 from .codegen import CodeGen, is_list_t, place_root, args_have_hole
@@ -323,3 +328,92 @@ fun with_receiver(recv: Expr, args: [Expr]) -> [Expr] {
     for a in args { out.push(a) }
     return out
 }
+
+// --- Tests ------------------------------------------------------------------
+
+// What the lowering makes of `body` in a program that imports a small std.simd
+// (`SMALL_SIMD`): `v`, `w` and `m` are vectors, `xs` a list of `float32`, `i`
+// and `x` numbers, parameters all; the code without the position marks.
+#test("let a = v + w")["%t1 = v; %t0 = load.16 [%t1 + 0]; %t3 = w; %t2 = load.16 [%t3 + 0]; %t4 = intr vec add float32x4(%t0, %t2); a = %t4"]
+#test("let a = v - w")["%t1 = v; %t0 = load.16 [%t1 + 0]; %t3 = w; %t2 = load.16 [%t3 + 0]; %t4 = intr vec sub float32x4(%t0, %t2); a = %t4"]
+#test("let a = v.twice() + w")["%t1 = v; %t2 = &__result; call myla_std$simd$float32x4.twice(%t1) sret %t2; %t0 = load.16 [%t2 + 0]; %t4 = w; %t3 = load.16 [%t4 + 0]; %t5 = intr vec add float32x4(%t0, %t3); a = %t5"] // a method of the program's own is called
+#test("let a = -v")["%t1 = v; %t0 = load.16 [%t1 + 0]; %t2 = intr vec neg float32x4(%t0); a = %t2"]
+#test("let a = v * x")["%t1 = v; %t2 = x; %t3 = &__result; call myla_std$simd$float32x4.mul$float32(%t1, %t2) sret %t3; %t0 = load.16 [%t3 + 0]; a = %t0"] // so is its operator
+#test("let a = m.min(m)")["%t1 = m; %t2 = m; %t3 = &__result; call myla_std$simd$int32x4.min(%t1, %t2) sret %t3; %t0 = load.16 [%t3 + 0]; a = %t0"] // and one that takes the name of an instruction
+#test("let a = x + 1.0")["%t0 = x; %t1 = const float32 1065353216; %t2 = + float32 %t0, %t1 @7:94; a = %t2"] // of numbers
+#test("let a = float32x4.splat(x)")["%t0 = x; %t1 = intr vec splat float32x4(%t0); a = %t1"]
+#test("let a = float32x4.load(xs, i)")["%t1 = xs; %t2 = i; %t4 = const int32 3; %t3 = + int32 %t2, %t4; %t5 = elem %t1[%t3] 4 @7:106; %t6 = elem %t1[%t2] 4 @7:106; %t0 = load.16 [%t6 + 0]; a = %t0"] // the last element is checked first, as the body does
+#test("let a = float32x4.load(xs, 3)")["%t1 = xs; %t2 = const int32 3; %t3 = const int32 6; %t4 = elem %t1[%t3] 4 @7:106; %t5 = elem %t1[%t2] 4 @7:106; %t0 = load.16 [%t5 + 0]; a = %t0"]
+#test("let a = float32x4.load(xs, two())")["%t1 = xs; %t2 = call myla_two(); %t4 = const int32 3; %t3 = + int32 %t2, %t4; %t5 = elem %t1[%t3] 4 @7:106; %t6 = elem %t1[%t2] 4 @7:106; %t0 = load.16 [%t6 + 0]; a = %t0"] // the index is evaluated once
+#test("let a = float32x4.width()")["%t0 = const int32 4; a = %t0"]
+#test("let a = native()")["%t0 = const bool 1; a = %t0"]
+#test("let a = v.lane(0)")["%t1 = v; %t0 = load.16 [%t1 + 0]; %t2 = const int32 0; %t3 = intr vec lane float32x4 0(%t0); a = %t3"]
+#test("let a = v.lane(3)")["%t1 = v; %t0 = load.16 [%t1 + 0]; %t2 = const int32 3; %t3 = intr vec lane float32x4 3(%t0); a = %t3"]
+#test("let a = v.lane(4)")["%t1 = v; %t0 = load.16 [%t1 + 0]; %t2 = const int32 4; %t3 = &__vector; store.16 [%t3 + 0], %t0; %t4 = call myla_std$simd$float32x4.lane(%t3, %t2); a = %t4"] // the body says what is wrong
+#test("let a = v.lane(-1)")["%t1 = v; %t0 = load.16 [%t1 + 0]; %t2 = const int32 -1; %t3 = &__vector; store.16 [%t3 + 0], %t0; %t4 = call myla_std$simd$float32x4.lane(%t3, %t2); a = %t4"]
+#test("let a = v.lane(i)")["%t1 = v; %t0 = load.16 [%t1 + 0]; %t2 = i; %t3 = &__vector; store.16 [%t3 + 0], %t0; %t4 = call myla_std$simd$float32x4.lane(%t3, %t2); a = %t4"]
+#test("let a = m.shl(3)")["%t1 = m; %t0 = load.16 [%t1 + 0]; %t2 = const int32 3; %t3 = intr vec shl int32x4 3(%t0); a = %t3"]
+#test("let a = m.shl(35)")["%t1 = m; %t0 = load.16 [%t1 + 0]; %t2 = const int32 35; %t3 = intr vec shl int32x4 3(%t0); a = %t3"] // modulo the lane's width
+#test("let a = m.shl(i)")["%t1 = m; %t0 = load.16 [%t1 + 0]; %t2 = i; %t3 = intr vec shl_by int32x4(%t0, %t2); a = %t3"]
+#test("let a = m.bits()")["%t1 = m; %t0 = load.16 [%t1 + 0]; %t2 = %t0; a = %t2"] // the same bits as another type
+#test("let a = m.any()")["%t1 = m; %t0 = load.16 [%t1 + 0]; %t2 = intr vec any int32x4(%t0); a = %t2"]
+#test("let a = float32x4_of(x, 1.0, x, 2.0)")["%t0 = x; %t1 = const float32 1065353216; %t2 = x; %t3 = const float32 1073741824; %t4 = &__vector; store.4 [%t4 + 0], %t0; store.4 [%t4 + 4], %t1; store.4 [%t4 + 8], %t2; store.4 [%t4 + 12], %t3; %t5 = load.16 [%t4 + 0]; a = %t5"]
+#test("var a = v; a = a + w")["%t1 = v; %t0 = load.16 [%t1 + 0]; a = %t0; %t2 = a; %t4 = w; %t3 = load.16 [%t4 + 0]; %t5 = intr vec add float32x4(%t2, %t3); a = %t5"] // in a variable
+#test("let t = (v, w); let a = t.1 + t.0")["%t0 = &t; %t2 = v; %t1 = load.16 [%t2 + 0]; store.16 [%t0 + 0], %t1; %t4 = w; %t3 = load.16 [%t4 + 0]; store.16 [%t0 + 16], %t3; %t6 = &t; %t7 = %t6 + 16; %t5 = load.16 [%t7 + 0]; %t9 = &t; %t10 = %t9 + 0; %t8 = load.16 [%t10 + 0]; %t11 = intr vec add float32x4(%t5, %t8); a = %t11"] // and in a struct
+#test("var zs = xs; zs.store(i, v + w)")["%t0 = xs; zs = %t0; retain [float32] %t0; %t1 = &zs; %t2 = i; %t4 = v; %t3 = load.16 [%t4 + 0]; %t6 = w; %t5 = load.16 [%t6 + 0]; %t7 = intr vec add float32x4(%t3, %t5); %t8 = cow [float32] [%t1]; %t10 = const int32 3; %t9 = + int32 %t2, %t10; %t11 = elem %t8[%t9] 4 @7:105; %t12 = elem %t8[%t2] 4 @7:105; store.16 [%t12 + 0], %t7; drop [float32] $6"] // made unique behind the arguments
+#test("var gs = [xs]; gs[two()].store(two(), v)")["%t0 = const int64 24; %t1 = rt __alloc(%t0); %t2 = const int64 1; %t3 = const int64 0; store [%t1 + 0], %t3; store [%t1 + 8], %t2; __temp = %t1; %t4 = xs; store [%t1 + 16], %t4; retain [float32] %t4; %t5 = const int64 1; store [%t1 + 0], %t5; moved $7; gs = %t1; %t6 = call myla_two(); %index51_45 = %t6; %t7 = call myla_two(); %t9 = v; %t8 = load.16 [%t9 + 0]; %t10 = &gs; %t11 = cow [[float32]] [%t10]; %t12 = %index51_45; %t13 = elem %t11[%t12] 8 @7:101; %t14 = cow [float32] [%t13]; %t16 = const int32 3; %t15 = + int32 %t7, %t16; %t17 = elem %t14[%t15] 4 @7:114; %t18 = elem %t14[%t7] 4 @7:114; store.16 [%t18 + 0], %t8; drop [[float32]] $6"] // and found behind them, its index before
+#test("let (a, b) = (v + w, i)")["%t1 = v; %t0 = load.16 [%t1 + 0]; %t3 = w; %t2 = load.16 [%t3 + 0]; %t4 = intr vec add float32x4(%t0, %t2); %t5 = i; a = %t4; b = %t5"] // no tuple between them
+fun lowered(body: str) -> str { return lowering("", body) }
+
+// The same in a function whose errors are its caller's.
+#test("let a = float32x4.load(xs, i)")["%t1 = xs; %t2 = i; %t3 = &__result; call myla_std$simd$float32x4.load(%t1, %t2) sret %t3; %t0 = load.16 [%t3 + 0]; a = %t0"] // its error is at the call of `f`
+#test("var zs = xs; zs.store(i, v)")["%t0 = xs; zs = %t0; retain [float32] %t0; %t1 = &zs; %t2 = i; %t3 = v; call myla___list.store__4.f3218std$simd$float32x4(%t1, %t2, %t3); drop [float32] $7"]
+#test("let a = v + w")["%t1 = v; %t0 = load.16 [%t1 + 0]; %t3 = w; %t2 = load.16 [%t3 + 0]; %t4 = intr vec add float32x4(%t0, %t2); a = %t4"]
+fun lowered_for_a_caller(body: str) -> str { return lowering("#track_caller\n", body) }
+
+// Whether what `body` takes apart is made as a tuple first.
+#test("let (a, b) = (v, i)")[false]
+#test("let (a, b) = (i, x)")[true] // no vector among them
+#test("let (a, b) = (v, xs)")[true] // one that owns
+#test("let (a, (b, c)) = (v, (i, i))")[true]
+fun makes_a_tuple(body: str) -> bool { return lowered(body).contains("__tuple") }
+
+fun lowering(attribute: str, body: str) -> str {
+    return match load_program_with("v/main.my", "v/lib", ["v/main.my": f"{PROGRAM}{attribute}fun f(v: float32x4, w: float32x4, m: int32x4, xs: [float32], i: int, x: float32) {{ {body} }}\n", "v/lib/std/simd.my": SMALL_SIMD]) {
+        Err(r) => "not loaded: " + r.msg
+        Ok(prog) => match build_checker_lazy(prog.decls, prog.next_id, false, prog.std_impls, prog.bodies) {
+            Err(errs) => "not checked: " + errs[0].msg
+            Ok(c) => {
+                var cg = new_codegen(c)
+                cg.set_sources(prog.spans, prog.next_id)
+                cg.vectors = true
+                cg.simd_path = cg.path_of(cg.sig_of(SIMD + "float32x4.load").decl_id)
+                match lower_function(cg, cg.sig_of("f").decl, "f") {
+                    Err(e) => "not lowered: " + e.why
+                    Ok(l) => {
+                        var out: [str] = []
+                        for b in l.f.blocks {
+                            for inst in b.insts {
+                                match inst {
+                                    Inst.Loc(p) => {},
+                                    Inst.Bind(n, sl) => {},
+                                    Inst.Scope(open) => {},
+                                    Inst.Load(d, sl) => { out.push(f"%t{d} = {l.f.slots[sl].name}") },
+                                    Inst.Addr(d, sl) => { out.push(f"%t{d} = &{l.f.slots[sl].name}") },
+                                    Inst.Store(sl, a) => { out.push(f"{l.f.slots[sl].name} = %t{a}") },
+                                    _ => { out.push(render_inst(inst)) },
+                                }
+                            }
+                        }
+                        out.join("; ")
+                    }
+                }
+            }
+        }
+    }
+}
+
+const PROGRAM: str = "from std.simd import float32x4, int32x4, float32x4_of, native\nimpl float32x4 { fun twice(self) -> float32x4 { return self + self } }\nimpl int32x4 { fun min(self, o: int32x4) -> int32x4 { return self } }\nimpl Mul<float32> for float32x4 { fun mul(self, k: float32) -> float32x4 { return self } }\nimpl int32x4 { fun load(self, i: int) -> int { return i } }\nfun two() -> int { return 2 }\n"
+
+// What the lowering knows of std.simd: its names, with bodies that say nothing.
+const SMALL_SIMD: str = "pub fun native() -> bool { return false }\npub struct float32x4 { l0: float32, l1: float32, l2: float32, l3: float32 }\npub struct int32x4 { l0: int32, l1: int32, l2: int32, l3: int32 }\npub fun float32x4_of(a: float32, b: float32, c: float32, d: float32) -> float32x4 { return float32x4 { l0: a, l1: b, l2: c, l3: d } }\npub trait Vector<T> { fun width() -> int; fun splat(x: T) -> Self; fun load(xs: [T], i: int) -> Self; fun lane(self, k: int) -> T }\nimpl Vector<float32> for float32x4 { fun width() -> int { return 4 }; fun splat(x: float32) -> float32x4 { return float32x4_of(x, x, x, x) }; fun load(xs: [float32], i: int) -> float32x4 { return float32x4_of(xs[i], xs[i], xs[i], xs[i]) }; fun lane(self, k: int) -> float32 { return self.l0 } }\nimpl Add for float32x4 { fun add(self, o: float32x4) -> float32x4 { return self } }\nimpl Sub for float32x4 { fun sub(self, o: float32x4) -> float32x4 { return self } }\nimpl Neg for float32x4 { fun neg(self) -> float32x4 { return self } }\nimpl int32x4 { fun shl(self, n: int) -> int32x4 { return self }; fun bits(self) -> int32x4 { return self }; fun any(self) -> bool { return true } }\nimpl<T> [T] { fun store<V: Vector<T>>(var self, i: int, v: V) { self[i] = v.lane(0) } }\n"

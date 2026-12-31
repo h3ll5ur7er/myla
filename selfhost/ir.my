@@ -359,6 +359,7 @@ fun render_call(d: int32, name: str, args: [int32]) -> str {
 
 // `what`, an operation, on the words `args`, its result in `d`.
 #test(2, "rt __alloc", [1])["%t2 = rt __alloc(%t1)"]
+#test(0, "rt f", [])["%t0 = rt f()"]
 #test(-1, "rt __free", [])["rt __free()"]
 fun render_words(d: int32, what: str, args: [int32]) -> str {
     var sb = StringBuilder()
@@ -769,6 +770,7 @@ pub fun render_term(t: Term) -> str {
 
 // `s` as a double-quoted string with `"`, `\` and control characters escaped.
 #test("a\"b\n")["\"a\\\"b\\n\""]
+#test("\\\t")["\"\\\\\\t\""]
 fun quoted(s: str) -> str {
     var sb = StringBuilder()
     sb.append("\"")
@@ -1349,6 +1351,7 @@ pub fun successors(t: Term) -> [int32] {
 #test(Inst.Copy(1, 2, 8))[[1, 2]]
 #test(Inst.CallIndSret(3, 4, [5, 5]))[[3, 4, 5, 5]]
 #test(Inst.CallTable(-1, 3, 32, 4, [5]))[[3, 4, 5]]
+#test(Inst.CallTable(-1, 3, 32, 0, [5]))[[3, 0, 5]]
 #test(Inst.CallTable(6, 3, 32, -1, [5]))[[3, 5]]
 #test(Inst.Const(0, Type.TBool, 1))[[]]
 pub fun inst_uses(inst: Inst) -> [int32] {
@@ -1682,6 +1685,7 @@ fun retained_slot(f: IrFunc, insts: [Inst], at: int32) -> int32 {
 // `insts[at]`, in this block; -1 when it wasn't, or was set otherwise.
 #test([Inst.Loc(Pos { line: 31, col: 5, file: 0 }), Inst.Load(20, 2), Inst.RetainVal(Type.TList(Type.TInt(32, true)), 20), Inst.DropSlot(Type.TList(Type.TInt(32, true)), 2)], 2, 20)[2]
 #test([Inst.Load(20, 2), Inst.Load(20, 1), Inst.Load(21, 3), Inst.RetainVal(Type.TStr, 20)], 3, 20)[1] // the last one before
+#test([Inst.Load(20, 2), Inst.RetainVal(Type.TStr, 20)], 1, 20)[2]
 #test([Inst.Load(20, 2), Inst.Str(20, "x"), Inst.RetainVal(Type.TStr, 20)], 2, 20)[-1]
 fun defining_load(insts: [Inst], at: int32, t: int32) -> int32 {
     var j = at - 1
@@ -1699,6 +1703,7 @@ fun defining_load(insts: [Inst], at: int32, t: int32) -> int32 {
 
 // Likewise for a slot's address (`addr $s`).
 #test([Inst.Addr(6, 3), Inst.Addr(5, 2), Inst.Copy(7, 6, 16)], 2, 6)[3]
+#test([Inst.Addr(6, 3), Inst.Copy(7, 6, 16)], 1, 6)[3]
 #test([Inst.Addr(6, 3), Inst.Load(6, 2), Inst.Copy(7, 6, 16)], 2, 6)[-1] // set to something else since
 #test([Inst.Addr(6, 3), Inst.Copy(7, 6, 16)], 0, 6)[-1] // not yet
 fun defining_addr(insts: [Inst], at: int32, t: int32) -> int32 {
