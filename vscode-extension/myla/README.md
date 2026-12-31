@@ -31,7 +31,9 @@ fun settings_dark() -> ui.Preview {
 }
 ```
 
-*Myla: Open Preview to the Side* (the preview button in the editor title of a `.my` file; with `Alt`, *Open Preview* in the same column) or the **Preview** code lens above a `#preview` function opens a panel. It runs `myla preview file.my` (built natively, the program's own window loop in memory) and draws its frames; pointer, wheel and keys go to the preview while the picture has the focus (VS Code keeps its own chords: `Ctrl`/`Cmd` with anything but editing keys, and `F1`). The toolbar picks the file's preview, light or dark or VS Code's theme, scale 1× or 2× (sharp on a high-density display) and a size; ⟳ starts it again.
+*Myla: Open Preview to the Side* (the preview button in the editor title of a `.my` file; with `Alt`, *Open Preview* in the same column) or the **Preview** code lens above a `#preview` function opens a panel. It runs `myla preview file.my` (built natively, the program's own window loop in memory) and draws its frames; pointer, wheel and keys go to the preview while the picture has the focus (VS Code keeps its own chords: `Ctrl`/`Cmd` with anything but editing keys, and `F1`). `Ctrl+C`, `Ctrl+X` and `Ctrl+V` copy and paste between the preview and everything else. The toolbar picks the file's preview, light or dark or VS Code's theme, a language, scale 1× or 2× (sharp on a high-density display) and a size; ⟳ starts it again.
+
+The languages are those of the project's catalogs (`locales/*.ftl`), those of the library's own words, and *Pseudo (qps)*, whose accented, longer texts show what isn't translated and what gets cut. A preview that sets its own (`.locale(tag)`) keeps it.
 
 The theme picker reaches a view; a preview whose model sets its own theme (`.theme(t)`, as the Settings example's dark-mode toggle does) keeps it. Text is drawn with `myla.preview.font` if set, else the font the tools carry (Myla Mono, as a program that names no font draws), so a preview looks the same on every machine. Without a `myla` CLI that has `myla preview` (`build/myla` from `scripts/bootstrap.sh`, or `myla.cliPath`), the panel says how to get one.
 
