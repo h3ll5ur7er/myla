@@ -188,6 +188,11 @@ class AgainstAFake(_Program):
 
     def quit(self, c: Fake, out: Output) -> None:
         c.send(c.find("xdg_toplevel"), "close")
+        self.ends(c, out)
+
+    def ends(self, c: Fake, out: Output) -> None:
+        """The program closes its window and ends. (Its last line may come
+        after the end of the connection, at which `says` gives up.)"""
         while c.open:                                 # the program closes the connection
             c.pump(1)
         self.assertEqual((out.proc.wait(20), out.proc.stderr.read()), (0, ""))
@@ -467,7 +472,7 @@ class AgainstAFake(_Program):
         self.assertIsNotNone(c.told("wl_touch.release"))
         c.focus()
         c.key(F[12])
-        self.says(c, out, "closed")
+        self.ends(c, out)
 
     def cursor(self, c: Fake) -> tuple:
         """The last buffer with an alpha that was shown: the pointer's."""
