@@ -6,12 +6,12 @@
 //     3 |     let x = "a" + 1
 //       |             ^^^^^^^
 //
-// (src/myla/errors.py: MylaError.render). The carets underline the error's
+// The carets underline the error's
 // range on its line, to the end of the line when the range goes on (MYLA-65).
 // The file is read again for the source line; without a position only the
 // first line is printed. A report may carry the errors found after it (`more`,
 // MYLA-65, D80): each is printed the same way, a blank line apart, then
-// `error: aborting due to <n> previous errors` (src/myla/cli.py: report_text).
+// `error: aborting due to <n> previous errors`.
 // An error's notes (MYLA-65) follow it: a note with the line it is about, a
 // help line on its own.
 

@@ -1,5 +1,5 @@
-// loader.my -- the self-hosted module loader (MYLA-30): links a program's
-// modules the way src/myla/loader.py does (wiki: Architecture/Module-loader).
+// loader.my -- the module loader (MYLA-30): links a program's modules (wiki:
+// Architecture/Module-loader).
 //
 //   1. Load: read, lex and parse each reachable module once, following imports
 //      depth-first. parse_ids threads node ids through the modules, so they
