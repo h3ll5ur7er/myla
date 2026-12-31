@@ -427,7 +427,7 @@ What [[Architecture/Reference-notes]] describes, from the second pass ([[MYLA-17
 
 ## ui.dnd
 
-- `TestApp.drag_over`: The element `source` dragged over the centre of `to` and held there (`drop_held` lets go): for pictures of a drag under way. A failure when the window doesn't show either centre (`drag_aim`).
+- `TestApp.drag_over`: The element `source` dragged over the centre of `to` and held there (`drop_held` lets go): for pictures of a drag under way. A failure when the pointer doesn't reach either centre (`TestApp.aim`).
 - `View.reorderable`: On a list: its rows can be dragged to another place in it (and, carrying `kind` and their key, to other targets); a drop in the list fires `on_move(key, index)`, the index the row takes once moved.
 
 ## ui.fonts

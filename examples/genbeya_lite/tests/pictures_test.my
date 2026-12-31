@@ -11,7 +11,6 @@ from ui import TestApp, Model, by, dark
 from ui.mylamono import myla_mono
 from app.model import Msg
 import msg
-from app.headless import test_font
 from views.previews import sample_column, sample_sidebar, sample_pane, sample_tree, sample_app, cards, column_shown, sidebar_shown, pane_shown, tree_shown
 from views.host import Still
 import views.sidebar as sidebar
@@ -29,10 +28,7 @@ fun pinned(name: str) -> str {
 
 // `t` with the test font, at `w` by `h` points and scale 2.
 async fun sized<S: Model<M, ()>, M>(start: TestApp<S, M, ()>, w: int, h: int) -> TestApp<S, M, ()> {
-    var t = start
-    t.face = test_font()
-    t = t.size(w, h).scale(2.0)
-    return t
+    return start.size(w, h).scale(2.0)
 }
 
 #test

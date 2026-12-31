@@ -49,7 +49,12 @@ async fun the_fields_work_out_no_edit_until_a_change_fires() {
     let first = t.picture()
     await t.press(by.id("priority-menu"))
     assert(t.exists(by.within(by.role(Role.Menu), by.label("low"))))
+    // (a press outside an open menu only closes it)
+    await t.key(.Escape)
     await t.press(by.id("type-menu"))
+    // (the sample board names no types)
+    assert(t.count(by.within(by.role(Role.Menu), by.role(Role.MenuItem))) == 1)
+    await t.key(.Escape)
     await t.press(by.id("status-menu"))
     assert(t.exists(by.within(by.role(Role.Menu), by.label("in-progress"))))
 }

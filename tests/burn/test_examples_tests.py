@@ -1,8 +1,11 @@
 """Burn test enforcing the project's `#test` convention for examples.
 
 Convention (docs/Development/Conventions.md): every `.my` example must (a) have all of its embedded
-`#test` cases pass, and (b) attach at least one `#test` to every value-returning
-function. Entry points / void helpers are exempt (they cannot be unit-tested).
+`#test` cases pass, and (b) test every value-returning function, `pub` or not:
+with a `#test` case of its own, or by a `#test` function that calls it.
+Entry points / void helpers are exempt (they cannot be unit-tested), and so is a
+function that returns a `View` or a `Job`, which have no `==`: it is tested
+through the program that shows or runs it (MYLA-1243).
 
 Once Myla is self-hosting, these in-language tests are the regression suite that
 guards the compiler against breakage, so we keep them green from day one.
@@ -18,8 +21,10 @@ EXAMPLES_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), os.pardir, os.pardir, "examples")
 )
 
-# a top-level function declaration: at the start of a line, maybe async
-_FUN = re.compile(r"^(async\s+)?fun\s+(\w+)")
+# a top-level function declaration: at the start of a line, maybe pub or async
+_FUN = re.compile(r"^(?:pub\s+)?(async\s+)?fun\s+(\w+)")
+# the result types with no `==`, so that no case can expect one
+_NO_EQ = {"View", "ui.View", "Job", "ui.Job"}
 
 
 def _example_files() -> list[str]:
@@ -30,8 +35,8 @@ def _functions(source: str) -> list[dict]:
     """The top-level functions of `source`, found by a scan of its text (the
     examples are formatted consistently: top-level declarations start in the
     first column, their attributes on the lines right above them): for each,
-    its name, whether it is async, generic or returns a value, and whether a
-    `#test` is attached."""
+    its name, whether it is async or generic, the type it returns ("" for
+    none), and whether a `#test` is attached or a `#test` function calls it."""
     lines = source.splitlines()
     found = []
     for i, line in enumerate(lines):
@@ -48,7 +53,7 @@ def _functions(source: str) -> list[dict]:
             pos += 1
             if depth == 0:
                 break
-        returns = rest[pos:rest.index("{", pos)].strip().startswith("->")
+        returns = rest[pos:rest.index("{", pos)].strip().removeprefix("->").strip()
         # attributes sit on the lines above, maybe among comments and blanks
         tested = preview = False
         for above in reversed(lines[:i]):
@@ -60,8 +65,24 @@ def _functions(source: str) -> list[dict]:
             elif not (above.startswith("#") or above.startswith("//") or above == ""):
                 break
         found.append({"name": m.group(2), "async": bool(m.group(1)), "generic": generic,
-                      "returns": returns, "tested": tested, "preview": preview})
+                      "returns": returns, "tested": tested, "preview": preview,
+                      "body": rest[pos:rest.index("\n}", pos)] if "\n}" in rest[pos:] else ""})
+    called = {name for fn in found if fn["tested"] for name in re.findall(r"(?<![\w.])(\w+)\(", fn["body"])}
+    for fn in found:
+        fn["tested"] = fn["tested"] or fn["name"] in called
     return found
+
+
+def _untested(source: str) -> list[str]:
+    """The functions of `source` the convention asks a test for and that have none."""
+    # Generic functions have no single concrete instantiation, so they can't
+    # carry a `#test`; they are covered through tested concrete wrappers
+    # instead. `#test` can't expect an async function's result (D89); its
+    # example's output covers it. A `#preview` (MYLA-1263) returns a view or a
+    # preview: `myla preview` shows it.
+    return [fn["name"] for fn in _functions(source)
+            if fn["returns"] and fn["returns"] not in _NO_EQ
+            and not (fn["generic"] or fn["async"] or fn["preview"] or fn["tested"])]
 
 
 def _run_tests(name: str) -> tuple[str, str, int]:
@@ -79,30 +100,52 @@ class TestExamplesTestSuite(unittest.TestCase):
         seen = 0
         for name in _example_files():
             with open(os.path.join(EXAMPLES_DIR, name), encoding="utf-8") as fh:
-                functions = _functions(fh.read())
-            seen += len(functions)
-            for fn in functions:
-                if not fn["returns"]:
-                    continue
-                # Generic functions have no single concrete instantiation, so
-                # they can't carry a `#test`; they are covered through tested
-                # concrete wrappers instead.
-                if fn["generic"]:
-                    continue
-                # `#test` can't run an async function (D89); its example's
-                # output covers it
-                if fn["async"]:
-                    continue
-                # a `#preview` (MYLA-1263) returns a view or a preview,
-                # which has no `==`: `myla preview` shows it
-                if fn["preview"]:
-                    continue
-                self.assertTrue(
-                    fn["tested"],
-                    f"{name}: function '{fn['name']}' returns a value but has "
-                    f"no #test case (project convention requires one)",
-                )
+                source = fh.read()
+            seen += len(_functions(source))
+            with self.subTest(example=name):
+                self.assertEqual(_untested(source), [], "these return a value, and no #test case or #test function tests them")
         self.assertGreater(seen, 0, "the scan found no top-level functions in the examples")
+
+    def test_the_convention_sees_what_it_should(self):
+        source = """
+pub fun shown(x: int) -> str {
+    return f"{x}"
+}
+
+fun hidden() -> int {
+    return 1
+}
+
+pub fun row(b: Binding<bool>) -> View {
+    return text("")
+}
+
+fun started() -> State {
+    return State { n: helped() }
+}
+
+fun helped() -> int {
+    return 0
+}
+
+#test(1)[2]
+pub fun next(x: int) -> int {
+    return x + 1
+}
+
+#test
+fun it_starts_at_nothing() {
+    expect_eq(started().n, 0)
+    expect_eq(app.hidden(), 1)
+}
+
+fun main() {
+    print(shown(1))
+}
+"""
+        # `row` returns a view and `it_starts_at_nothing` calls `started`;
+        # a method of the same name, or a call from `main`, tests nothing
+        self.assertEqual(_untested(source), ["shown", "hidden", "helped"])
 
     def test_all_embedded_tests_pass(self):
         total = 0

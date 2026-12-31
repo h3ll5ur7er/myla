@@ -2,7 +2,7 @@
 id: MYLA-995
 title: "Pages that still say a chain needs parentheses"
 type: chore
-status: review
+status: done
 priority: low
 labels: [docs]
 ---

@@ -153,13 +153,18 @@ class Operations(unittest.TestCase):
         # a load's error and a store's are their call's, also through a function that passes
         # its own caller's on
         path = write_program(self.tmp, ERRORS)
-        for args, want in ((["store", "13", "16"], "list index 16 out of bounds (len 16)"), (["passed_on", "1", "4"], "list index 4 out of bounds (len 4)"),
-                           (["load", "13", "16"], "list index 16 out of bounds (len 16)"), (["load_passed_on", "1", "4"], "list index 4 out of bounds (len 4)"),
-                           (["generic", "13", "16"], "list index 16 out of bounds (len 16)")):
-            _, err, code = selfhost_run(path, args)
-            self.assertEqual(code, 1)
-            self.assertIn(want, err)
-            self.assertIn("main.my:", err)
+        for args, error, call in ((["store", "13", "16"], "list index 16 out of bounds (len 16)", "xs.store(i, float32x4.splat(9.0))"),
+                                  (["passed_on", "1", "4"], "list index 4 out of bounds (len 4)", "passed_on(floats(n), at)"),
+                                  (["load", "13", "16"], "list index 16 out of bounds (len 16)", "float32x4.load(floats(n), at)"),
+                                  (["load_passed_on", "1", "4"], "list index 4 out of bounds (len 4)", "load_passed_on(floats(n), at)"),
+                                  (["generic", "13", "16"], "list index 16 out of bounds (len 16)", "V.load(xs, i)")):
+            with self.subTest(args[0]):
+                # a call's position is its opening bracket's
+                before = ERRORS[:ERRORS.index(call) + call.index("(")]
+                _, err, code = selfhost_run(path, args)
+                self.assertEqual(code, 1)
+                self.assertEqual(err.splitlines()[:2], [f"runtime error: {error}",
+                                                        f"  --> {path}:{before.count(chr(10)) + 1}:{len(before) - before.rfind(chr(10))}"])
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
