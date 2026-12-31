@@ -90,7 +90,7 @@ fun sample_count() -> int {
     return sample().notes.len()
 }
 
-pub fun sample() -> Notes {
+fun sample() -> Notes {
     let notes = [Note { id: 1, title: "Welcome", body: "Select a note to edit it." },
                  Note { id: 2, title: "Ideas", body: "A timer, a converter." }]
     return Notes { notes: notes, selected: 1, next: 3, dirty: [], saving: false, progress: 0, writes: 0 }
@@ -117,7 +117,7 @@ impl Notes {
 
 // A note's row in the list: its title, marked while unsaved, highlighted
 // when selected. Pressing it selects the note.
-pub fun row(n: Note, dirty: bool) -> View {
+fun row(n: Note, dirty: bool) -> View {
     let title = if n.title.len() > 0 { n.title } else { "Untitled" }
     return hstack(spacing: 4) {
         text(title)
@@ -133,7 +133,7 @@ pub fun row(n: Note, dirty: bool) -> View {
 // A note's deletion behind a question: `anchor` made with the binding that
 // opens it (a button, a row's menu), the alert while it is true. Whether
 // it is asked is the view's own (a slot); `asking` is how it starts.
-pub fun asking_delete(anchor: (Binding<bool>) -> View, delete: Action, asking: bool = false) -> View {
+fun asking_delete(anchor: (Binding<bool>) -> View, delete: Action, asking: bool = false) -> View {
     return local("asking", asking) { (ask) =>
         anchor(ask)
             .alert("Delete the note?", "It can't be undone.", is_presented: ask) {

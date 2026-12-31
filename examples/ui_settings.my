@@ -57,7 +57,7 @@ impl Settings {
 
 // A titled group of rows on a card: a container of the program's own. Its
 // last parameter is a list of views, so a trailing block collects them.
-pub fun section(title: str, rows: [View]) -> View {
+fun section(title: str, rows: [View]) -> View {
     return vstack(spacing: 6, alignment: .Leading) {
         text(title)
             .font(.Headline)
@@ -71,7 +71,7 @@ pub fun section(title: str, rows: [View]) -> View {
 }
 
 // A slider with a label before it and its value after it.
-pub fun labelled_slider(label: str, shown: str, b: ui.Binding<float>, lo: float, hi: float) -> View {
+fun labelled_slider(label: str, shown: str, b: ui.Binding<float>, lo: float, hi: float) -> View {
     return hstack {
         text(label)
         // the text before it says what it is; a screen reader needs it said
