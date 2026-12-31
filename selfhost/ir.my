@@ -2095,7 +2095,7 @@ pub fun every_inst() -> [Inst] {
 // The temporaries (`mark` is `%t`) or slots (`$`) that `text` names.
 #test("%t9 = + int32 %t2, %t31", "%t")[[9, 2, 31]]
 #test("store $1, %t2", "$")[[1]]
-pub fun named_in(text: str, mark: str) -> [int32] {
+fun named_in(text: str, mark: str) -> [int32] {
     var out: [int32] = []
     for i in 0..text.len() {
         if text[i:i + mark.len()] != mark { continue }
@@ -2194,6 +2194,22 @@ fun every_intrinsic() -> [Intrinsic] {
         Intrinsic.Unique("c"), Intrinsic.RtAddr("a"), Intrinsic.RtWaddr("a"), Intrinsic.RunFrame, Intrinsic.CallCode, Intrinsic.Fits("-", true), Intrinsic.Select,
         Intrinsic.Vec("add", "float32x4", 0),
     ]
+}
+
+// Neither list has one twice, which would hide one that is missing.
+#test
+fun each_once() {
+    var seen: [str: bool] = [:]
+    for inst in every_inst() {
+        let text = render_inst(inst)
+        assert(!seen.contains(text), text)
+        seen[text] = true
+    }
+    for op in every_intrinsic() {
+        let text = "intrinsic " + intrinsic_name(op)
+        assert(!seen.contains(text), text)
+        seen[text] = true
+    }
 }
 
 // The primitives of the runtime's code whose intrinsic has another name, or

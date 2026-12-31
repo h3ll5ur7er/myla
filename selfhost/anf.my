@@ -412,6 +412,8 @@ impl Norm {
         }
     }
 
+    #test(new_norm(0), None)[None]
+    #test(new_norm(0), Some(ElseTail.ElseBlock(block_of("{ a() }"))))[Some(ElseTail.ElseBlock(block_of("{ a() }")))]
     fun else_tail(var self, el: Option<ElseTail>) -> Option<ElseTail> {
         return match el {
             Some(et) => match et {
@@ -529,10 +531,14 @@ impl Norm {
         }
     }
 
+    #test(new_norm(500), None)[None]
+    #test(new_norm(500), Some(expr_of("f()")))[Some(expr_of("f()"))] // nothing waits
     fun opt_expr(var self, e: Option<Expr>) -> Option<Expr> {
         return match e { Some(x) => Some(self.expr(x)), None => None }
     }
 
+    #test(new_norm(500), None)[None]
+    #test(new_norm(500), Some(expr_of("x")))[Some(expr_of("x"))] // a name reads the same later
     fun opt_hoist(var self, e: Option<Expr>) -> Option<Expr> {
         return match e { Some(x) => Some(self.hoist(x)), None => None }
     }
@@ -577,6 +583,7 @@ impl Norm {
 
     // `es` evaluated left to right: those before the last with an `await`
     // are put into temporaries.
+    #test(new_norm(500), [expr_of("a()"), expr_of("b()")])[[expr_of("a()"), expr_of("b()")]] // nothing waits: as they are
     fun seq(var self, es: [Expr]) -> [Expr] {
         var last = -1
         var i = 0

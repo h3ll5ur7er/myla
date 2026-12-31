@@ -4,6 +4,7 @@
 
 from .checker import Type
 from .ir import IrFunc, IrBlock, Inst, Term, successors, inst_defs, ir_func_of  // ir_func_of: IR for #test cases (MYLA-184)
+from .ir import every_inst, render_inst  // for #test cases
 
 // The blocks reachable from the entry.
 #test(ir_func_of([], [], []))[[]] // no blocks
@@ -168,5 +169,13 @@ pub fun ordered_moves(dst: [str], src: [str], spare: str) -> [(str, str)] {
             }
         }
     }
+    return out
+}
+
+// The instructions for which `written_by` says other than `inst_defs`.
+#test()[[]]
+fun other_writes() -> [str] {
+    var out: [str] = []
+    for inst in every_inst() { if (if written_by(inst) < 0 { [] } else { [written_by(inst)] }) != inst_defs(inst) { out.push(render_inst(inst)) } }
     return out
 }

@@ -133,13 +133,19 @@ impl Reader {
 
     fun skip(var self) { while self.at < self.src.len() && self.src[self.at] == ' ' { self.at += 1 } }
 
+    #test(reader_of("  "))[true]
+    #test(reader_of(" ;"))[false]
     fun is_done(var self) -> bool {
         self.skip()
         return self.at == self.src.len()
     }
 
+    #test(reader_of(" ; ret"))[true]
+    #test(reader_of("ret"))[false]
     fun at_end(var self) -> bool { return self.is_done() || self.src[self.at] == ';' }
 
+    #test(reader_of(" ret"), "ret")[true]
+    #test(reader_of("re"), "ret")[false]
     fun sees(var self, text: str) -> bool {
         self.skip()
         return self.src[self.at:self.at + text.len()] == text
@@ -154,6 +160,8 @@ impl Reader {
 
     fun takes(var self, text: str) { if !self.eats(text) { self.fail(f"'{text}'") } }
 
+    #test(reader_of("-120]"))[-120]
+    #test(reader_of("9223372036854775807"))[9223372036854775807]
     fun number(var self) -> int64 {
         let negative = self.eats("-")
         self.skip()
@@ -168,6 +176,7 @@ impl Reader {
     }
 
     // What is next up to a space, a bracket or punctuation.
+    #test(reader_of(" ab.c$d(%t1)"))["ab.c$d"]
     fun word(var self) -> str {
         self.skip()
         let start = self.at
@@ -176,6 +185,7 @@ impl Reader {
         return self.src[start:self.at]
     }
 
+    #test(reader_of("%t12"))[12]
     fun temp(var self) -> int32 {
         self.takes("%t")
         let t = self.number() as int32
@@ -186,11 +196,14 @@ impl Reader {
         return t
     }
 
+    #test(reader_of("$3,"))[3]
     fun slot(var self) -> int32 {
         self.takes("$")
         return self.number() as int32
     }
 
+    #test(reader_of("@3:14"))[Pos { line: 3, col: 14, file: 0 }]
+    #test(reader_of(";"))[Pos { line: 0, col: 0, file: 0 }]
     fun place(var self) -> Pos {
         if !self.eats("@") { return Pos { line: 0, col: 0, file: 0 } }
         let line = self.number() as int32
@@ -199,6 +212,8 @@ impl Reader {
     }
 
     // `(%t1, %t2)`
+    #test(reader_of("(%t1, %t4)"))[[1, 4]]
+    #test(reader_of("()"))[[]]
     fun temps(var self) -> [int32] {
         var out: [int32] = []
         self.takes("(")
@@ -210,6 +225,8 @@ impl Reader {
     }
 
     // `[%t1]` or `[%t1 + 8]`
+    #test(reader_of("[%t1 + -8]"))[(1, -8)]
+    #test(reader_of("[%t1]"))[(1, 0)]
     fun address(var self) -> (int32, int32) {
         self.takes("[")
         let p = self.temp()
@@ -218,6 +235,10 @@ impl Reader {
         return (p, off)
     }
 
+    #test(reader_of("[[uint8]: enum.E]"))[Type.TMap(Type.TList(Type.TInt(8, false)), Type.TEnum("E", []))]
+    #test(reader_of("int64"))[Type.TInt(64, true)]
+    #test(reader_of("uint8x16"))[vector_type("uint8x16")]
+    #test(reader_of("Point"))[Type.TStruct("Point", [])]
     fun type_here(var self) -> Type {
         if self.eats("[") {
             let e = self.type_here()
@@ -268,11 +289,15 @@ impl Reader {
         self.f.slots.push(s)
     }
 
+    #test(reader_of("L7;"))[7]
     fun label(var self) -> int32 {
         self.takes("L")
         return self.number() as int32
     }
 
+    #test(reader_of("ret"))[Some(Term.Ret(-1))]
+    #test(reader_of("retain str %t1"))[None]
+    #test(reader_of("panic %t1 @2:3"))[Some(Term.Panic(1, Pos { line: 2, col: 3, file: 0 }))]
     fun term(var self) -> Option<Term> {
         if self.eats("jmp ") { return Some(Term.Jmp(self.label())) }
         if self.eats("suspend ") { return Some(Term.Suspend(self.label())) }
@@ -297,6 +322,8 @@ impl Reader {
     }
 
     // The instruction next; `None` for a temporary's type alone.
+    #test(reader_of("%t0: str"))[None] // a type alone
+    #test(reader_of("init $2"))[Some(Inst.Init(2))]
     fun inst(var self) -> Option<Inst> {
         if self.sees("%") {
             let d = self.temp()
@@ -366,9 +393,13 @@ impl Reader {
     }
 
     // `.4`: 8 bytes when it isn't said
+    #test(reader_of(".4 [%t0]"))[4]
+    #test(reader_of(" [%t0]"))[8]
     fun width(var self) -> int32 { return if self.eats(".") { self.number() as int32 } else { 8 } }
 
     // What gives `d` its value, and the type of that.
+    #test(reader_of("load.4 [%t1]"), 2)[(Inst.LoadAt(2, 1, 0, 4), Type.TInt(32, true))]
+    #test(reader_of("- int64 %t1"), 2)[(Inst.Un(2, "-", Type.TInt(64, true), 1), Type.TInt(64, true))]
     fun value(var self, d: int32) -> (Inst, Type) {
         let int = Type.TInt(32, true)
         let start = self.at
@@ -494,6 +525,9 @@ impl Reader {
         return (Inst.Bin(d, what, t, rt, a, b, self.place()), rt)
     }
 
+    #test(reader_of("sqrt(%t1)"))[Intrinsic.Sqrt]
+    #test(reader_of("fits * uint64(%t1, %t2)"))[Intrinsic.Fits("*", false)]
+    #test(reader_of("swap_bytes 32(%t1)"))[Intrinsic.SwapBytes(32)]
     fun intrinsic(var self) -> Intrinsic {
         let name = self.word()
         if let Some(op) = primitive_intrinsic("__" + name) { if name != "rotl" { return op } }
@@ -522,6 +556,9 @@ impl Reader {
     }
 
     // The type of what `op` gives.
+    #test(reader_of(""), Intrinsic.Sqrt, [0])[Type.TFloat(64)]
+    #test(reader_of(""), Intrinsic.Cas64, [0, 1, 2])[Type.TBool]
+    #test(reader_of(""), Intrinsic.Rotl(32), [0, 1])[Type.TInt(32, false)]
     fun given(self, op: Intrinsic, args: [int32]) -> Type {
         return match op {
             Intrinsic.Rotl(bits) | Intrinsic.SwapBytes(bits) => Type.TInt(bits, false)
@@ -535,6 +572,8 @@ impl Reader {
 }
 
 // --- Tests ------------------------------------------------------------------
+
+fun reader_of(src: str) -> Reader { return Reader { src: src, at: 0, f: ir_func_of([], [], []), typed: [] } }
 
 fun blocks_out_of_order() -> IrFunc {
     let int = Type.TInt(32, true)

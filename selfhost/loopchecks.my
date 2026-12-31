@@ -47,7 +47,7 @@ from .ir import IrFunc, IrBlock, Inst, Term, Pos, Slot, Intrinsic, successors, i
 from .hoist import by_address
 from .ir_util import reachable_blocks, int_in
 from .hoist import hoist_cows  // this and the next two: for #test cases (MYLA-2592)
-from .ir import moves
+from .ir import moves, every_inst, inst_defs, render_inst
 from .lower import lower_function
 from .vector_ops import VECTOR_BYTES
 from .ssa import rename_uses, rename_term
@@ -2358,6 +2358,14 @@ fun result(inst: Inst) -> int32 {
         Inst.Frame(d) => d
         _ => -1
     }
+}
+
+// The instructions for which `result` says other than `inst_defs`.
+#test()[[]]
+fun other_results() -> [str] {
+    var out: [str] = []
+    for inst in every_inst() { if (if result(inst) < 0 { [] } else { [result(inst)] }) != inst_defs(inst) { out.push(render_inst(inst)) } }
+    return out
 }
 
 // The temporary an instruction gives that does nothing else, or -1.
