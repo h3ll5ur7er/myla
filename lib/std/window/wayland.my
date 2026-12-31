@@ -26,7 +26,7 @@ from ..ioerror import IoError, from_cause
 from ..image import Rect, rect
 import ..image as image
 import ..platform as os
-import ..pixels as pixels
+import ..pixels as pixels // `convert`, `check`
 import ..str as str_m // rfind, starts_with
 import ..option as option_m // unwrap_or
 import ..int as int_m // max, min
@@ -995,6 +995,12 @@ impl Conn {
         let (pw, ph, k) = self.pixels()
         if pw != w || ph != h {
             return Ok(())
+        }
+        // (a buffer has no more than `w` by `h`, whatever the list has)
+        let whole_len = (w as int64) * (h as int64) * 4
+        let len = if whole_len < (rgba.len() as int64) { whole_len as int } else { rgba.len() }
+        for r in rects {
+            pixels.check(len, w, r.x, r.y, r.w, r.h)
         }
         let i = self.next_buffer(w, h)
         if i < 0 {

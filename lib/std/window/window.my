@@ -2798,14 +2798,19 @@ impl Window {
     }
 
     // Shows a picture. `damage` are the parts that changed, `[]` means
-    // everything. `Mismatch` if the picture doesn't have the window's size,
-    // `Closed` after `close`.
+    // everything. `Mismatch` if the picture doesn't have the window's size or
+    // its `data` not as many samples as its own; `Closed` after `close`.
     fun present(var self, img: Image8, damage: [Rect]) -> Result<(), WindowError> {
         if self.closed {
             return Err(WindowError.Closed)
         }
         if img.width != self.width || img.height != self.height {
             return Err(WindowError.Mismatch(f"a {img.width}x{img.height} picture for a {self.width}x{self.height} window"))
+        }
+        // (a backend may read the list's memory unchecked)
+        let samples = (img.width as int64) * (img.height as int64) * (img.channels() as int64)
+        if (img.data.len() as int64) != samples {
+            return Err(WindowError.Mismatch(f"a {img.width}x{img.height} {img.layout} picture needs {samples} samples, got {img.data.len()}"))
         }
         var src = img
         if src.layout != Layout.Rgba {

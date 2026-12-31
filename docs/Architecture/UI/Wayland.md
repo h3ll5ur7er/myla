@@ -37,6 +37,8 @@ A picture is a buffer in shared memory (`memfd_create`, one `wl_shm_pool` each) 
 
 A buffer is behind by what changed since it was written (`Buffer.stale`): those parts are copied from the one shown last, then the damage converted from RGBA, two pixels at a time. So nothing else keeps a copy of the picture, and only what changed is converted, copied and told (`damage_buffer`).
 
+The conversion reads and writes by address, so the lengths are checked before it: `Window.present` compares the list with the picture's size on every system alike and answers `Mismatch` ([[MYLA-2120]]), and `Conn.present`, `Win.show` and `Page.show` hold what they are given to `std.pixels`' `check` again.
+
 **Frames.** Each picture asks for a frame callback, and the next `Frame` event is due when it comes, so animations run at the screen's own rate. A compositor sends none while nobody sees the window: then a frame comes after 200 ms all the same (`UNSEEN_FRAME_NS`), so that a program that waits for one goes on. A frame without a picture is followed by the next after a sixtieth of a second.
 
 **Scale**, the first of these that the compositor has:

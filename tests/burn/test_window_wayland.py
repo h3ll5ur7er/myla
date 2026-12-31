@@ -26,6 +26,7 @@ import time
 import unittest
 
 from ._native import (BUILD_TARGET, CAN_BUILD_NATIVE, SKIP_REASON, Program, forging_std, native_build, run_argv, selfhost_run, write_program)
+from .test_window import MISFITS, MISFITS_OUT
 from ._wayland import GLOBALS, MAXIMIZED, Client, Compositor, Fake, Remote, compiled, have, xkbcommon
 
 DATA = os.path.join(os.path.dirname(__file__), "data")
@@ -210,6 +211,19 @@ class AgainstAFake(_Program):
         c.key(F[5])
         self.assertEqual(c.told("xdg_toplevel.set_title"), ["Tit" + "ä" * 510])
         self.quit(c, out)
+
+    def test_a_picture_whose_list_is_of_another_length(self) -> None:
+        binary, self.binary = self.binary, os.path.join(self.dir, "misfits")
+        self.addCleanup(setattr, self, "binary", binary)
+        native_build(Program(MISFITS), self.binary)
+        c, out = self.open()
+        while c.open:
+            c.pump(1)
+        self.assertEqual((out.proc.wait(20), out.proc.stderr.read()), (0, ""))
+        out.thread.join(5)
+        self.assertEqual("\n".join(out.lines) + "\n", MISFITS_OUT)
+        whole = bytes(v for i in range(0, 4800, 4) for v in ((i + 2) % 251, (i + 1) % 251, i % 251, 255))
+        self.assertTrue(c.picture == whole, "the compositor has the whole one")
 
     def test_resized_and_maximised(self) -> None:
         c, out = self.open()

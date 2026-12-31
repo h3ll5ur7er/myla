@@ -43,7 +43,7 @@ It works in a circle: something happens, `next_event` tells you, you ask for a *
 | `open(title: str, width: int, height: int, framed: bool = true) -> Result<Window, WindowError>` | opens a window; with `framed: false` [without the system's title bar](#without-the-systems-title-bar) |
 | `next_event() -> Option<Event>` (async) | waits for the next [event](#events); `None` once the window is closed. Other tasks go on |
 | `request_frame()` | asks for one `Frame` event, at most 60 a second. Ask again for the next one |
-| `present(img: Image8, damage: [Rect]) -> Result<(), WindowError>` | shows a picture, which must have the size of the window. `damage` are the parts that changed; `[]` means everything |
+| `present(img: Image8, damage: [Rect]) -> Result<(), WindowError>` | shows a picture, which must have the size of the window and as many samples as that takes, else `Mismatch`. `damage` are the parts that changed; `[]` means everything |
 | `size() -> (int, int)`, `scale() -> float` | its size in pixels; how many pixels a point has, 2.0 on many sharp screens |
 | `title() -> str`, `set_title(title: str)` | the text at its top |
 | `close()` | closes it |
