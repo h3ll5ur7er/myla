@@ -91,6 +91,29 @@ async fun main() {
 }
 """
 
+# Takes half a second to tidy up once it was told to end; a second signal
+# ends it.
+TIDIES = """\
+import std.signal as signal
+import std.task as task
+
+async fun main() {
+    match signal.listen() {
+        Ok(signals) => {
+            print("waiting")
+            match await signals.next() {
+                Ok(s) => { print(f"caught {s}") },
+                Err(e) => { print(e.message()) },
+            }
+            signals.close()
+        },
+        Err(e) => { print(e.message()) },
+    }
+    await task.sleep(500)
+    print("tidied")
+}
+"""
+
 SLEEPS = """\
 import std.task as task
 
@@ -101,6 +124,23 @@ async fun main() {
 }
 """
 
+
+PICKS = """\
+from .pick import nth
+from std.io import eprintln
+
+fun main() {
+    eprintln("runtime error: x\\n  --> shows/main.my:1:1")
+    print(nth([1, 2], 7))
+}
+"""
+
+PICK = """\
+// picks
+pub fun nth(xs: [int], n: int) -> int {
+    return xs[n]  // ü
+}
+"""
 
 @linux_only("the cache's place and the PATH lookup are tested on Linux; Windows' by CI")
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -165,8 +205,32 @@ class RunBuilds(_Layout):
         interp = self.cmd("interp", "over.my")
         self.assertEqual((run.stdout, run.returncode), ("before\n", 1))
         self.assertEqual((interp.stdout, interp.returncode), ("before\n", 1))
-        self.assertEqual(run.stderr, "runtime error: integer overflow\n  --> over.my:6:11\n")
+        self.assertEqual(run.stderr, "runtime error: integer overflow\n  --> over.my:6:11\n  |\n6 |     x = x + args().len()\n  |           ^\n")
         self.assertTrue(interp.stderr.startswith("runtime error: integer overflow\n  --> over.my:6:11\n"), interp.stderr)
+
+    def test_a_runtime_error_shows_its_line(self):
+        # MYLA-1201, as the interpreter shows it, in an imported file too;
+        # what else the program writes to stderr stays as it wrote it
+        self.write("shows/main.my", PICKS)
+        self.write("shows/pick.my", PICK)
+        run = self.cmd("run", "shows/main.my")
+        self.assertEqual(run.returncode, 1)
+        own = "runtime error: x\n  --> shows/main.my:1:1\n"
+        self.assertEqual(run.stderr, own + "runtime error: list index 7 out of bounds (len 2)\n"
+                         "  --> shows/pick.my:3:14\n  |\n3 |     return xs[n]  // ü\n  |              ^\n")
+        interp = self.cmd("interp", "shows/main.my")
+        self.assertEqual(interp.stderr.splitlines()[:6], run.stderr.splitlines()[:6])
+
+    def test_the_program_keeps_the_terminal(self):
+        # the error's line costs the program nothing of its stderr: it is
+        # the terminal `myla run` has, not a pipe
+        self.write("tty.my", "from std.term import is_tty, Stream\n\nfun main() {\n    print(is_tty(Stream.Stderr))\n}\n")
+        ours, theirs = os.openpty()
+        self.addCleanup(os.close, ours)
+        proc = subprocess.run([self.myla, "run", "tty.my"], cwd=self.work, env=self.env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=theirs, text=True, timeout=120)
+        os.close(theirs)
+        self.assertEqual((proc.stdout, proc.returncode), ("true\n", 0))
 
     def test_a_type_error_is_reported_and_nothing_cached(self):
         self.write("bad.my", "fun main() {\n    let x: int = \"a\"\n}\n")
@@ -273,6 +337,31 @@ class RunBuilds(_Layout):
                 os.killpg(proc.pid, signal.SIGINT)
                 out, err = proc.communicate(timeout=60)
                 self.assertEqual((out, err, proc.returncode), (b"caught\n", b"", 0))
+
+    def test_a_terminate_signal_to_myla_alone_ends_the_program(self):
+        # MYLA-1200: a supervisor's, sent to the process it started
+        self.write("sleeps.my", SLEEPS)
+        for command in ("interp", "run"):
+            with self.subTest(command=command):
+                proc = subprocess.Popen([self.myla, command, "sleeps.my"], cwd=self.work, env=self.env,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+                self.assertEqual(proc.stdout.readline(), b"sleeping\n")
+                os.kill(proc.pid, signal.SIGTERM)
+                # the pipes end once every process that holds them has: the program too
+                out, err = proc.communicate(timeout=10)
+                self.assertEqual((out, err, proc.returncode), (b"", b"", -signal.SIGTERM))
+
+    def test_a_terminate_signal_to_the_group_comes_once(self):
+        # `timeout` signals the process and then its group: a program that
+        # catches the first and tidies up mustn't be ended by a second of
+        # `myla run`'s own making
+        self.write("tidies.my", TIDIES)
+        proc = subprocess.Popen([self.myla, "run", "tidies.my"], cwd=self.work, env=self.env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        self.assertEqual(proc.stdout.readline(), b"waiting\n")
+        os.killpg(proc.pid, signal.SIGTERM)
+        out, err = proc.communicate(timeout=30)
+        self.assertEqual((out, err, proc.returncode), (b"caught terminate\ntidied\n", b"", 0))
 
     def test_a_project_runs_built_and_interprets(self):
         app = os.path.join(self.work, "deepapp")

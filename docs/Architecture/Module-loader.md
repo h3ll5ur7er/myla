@@ -62,7 +62,7 @@ These look internal and are public:
 
 | Public | Who imports it |
 | --- | --- |
-| `std.platform` | programs, for `TARGET` ([[Language/Targets]]); lib/ui; the toolchain, which takes `heap_huge_pages` and `own_job` from it |
+| `std.platform` | programs, for `TARGET` ([[Language/Targets]]); lib/ui; the toolchain, which takes `heap_huge_pages`, `own_job` and `become_program` from it |
 | `std.window.com`, `std.window.mirror` | lib/ui's accessibility bridges on Windows and in a page: another package than std |
 | `std.system_error`, `std.path_windows`, `std.slice`, `std.fmt`, `std.hash` | they are in the reference for programs |
 | `std.locale.*` | programs, whose `myla i18n gen` writes the imports ([[MYLA-2003]]) |

@@ -2028,6 +2028,31 @@ pub fun own_job() -> bool {
     return false
 }
 
+// This process made the program at the path `program` (not searched for),
+// with the argument vector `argv`, this process's environment and its open
+// streams (execve): it comes back only when that failed, with minus the
+// cause. Its process ID stays, so a signal sent to it is the program's.
+pub fun become_program(program: str, argv: [str]) -> int64 {
+    let n = argv.len() as int64
+    let args = __alloc(n * 8 + 8)
+    var k: int64 = 0
+    for a in argv {
+        __store64(args + k * 8, c_path(a))
+        k += 1
+    }
+    __store64(args + n * 8, 0)
+    let path = c_path(program)
+    let r = sys(SYS_EXECVE, path, args, __environ())
+    __free(path)
+    k = 0
+    while k < n {
+        __free(__load64(args + k * 8))
+        k += 1
+    }
+    __free(args)
+    return r
+}
+
 // The `n` bytes at `p` (whole pages of a mapping) backed by huge pages where
 // the kernel can (`MADV_HUGEPAGE`): a fault in one of its 2 MiB-aligned
 // parts maps the whole 2 MiB, zeroed, at once. Without transparent huge

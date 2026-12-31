@@ -1031,6 +1031,12 @@ pub fun commit_memory(p: int64, n: int64) -> bool {
     return true
 }
 
+// This process made another program (MYLA-1200): WASI has no processes:
+// UNSUPPORTED, and a caller starts it as a child.
+pub fun become_program(program: str, argv: [str]) -> int64 {
+    return -UNSUPPORTED
+}
+
 // A job of its own for this process (MYLA-819): none here, where no process
 // starts another: false.
 pub fun own_job() -> bool {

@@ -43,6 +43,7 @@ import .ir_a64 as ir_a64
 import .runtime_a64 as runtime_a64
 import .ir_wasm as ir_wasm
 import .runtime_wasm as runtime_wasm
+from .diag import under_place
 from .dwarf import uleb, sleb, bytes_line, exprloc, str_pieces, dw_string, dw_ref, abbrev_section, gdb_scripts_section, debug_section, section_offset, pc_range, AB_CU, AB_BASE, AB_SUBPROGRAM, AB_TYPED_SUBPROGRAM, AB_PARAM, AB_VAR, AB_BLOCK, AB_PTR, AB_VOIDPTR, AB_STRUCT, AB_MEMBER, AB_ARRAY, AB_SUBRANGE, AB_VARIANT_PART, AB_VARIANT, AB_TAG, OP_FBREG, OP_BREG15, OP_DEREF, OP_PLUS_UCONST, OP_PUSH_OBJECT_ADDRESS, OP_LIT0, OP_MINUS, OP_REG6, ATE_BOOLEAN, ATE_FLOAT, ATE_SIGNED, ATE_UNSIGNED, ATE_UTF, LANG_RUST
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
 from .target import Target, Arch, Os
@@ -194,10 +195,12 @@ pub struct CodeGen {
     prelude_id: int32,
     // Runtime-error positions (MYLA-65, MYLA-66): the file of the function
     // being generated, the record label of each position ("file:line:col"),
-    // and the records, `[file str][line:4][col:4]`, for .rodata.
+    // and the records, `[file str][line:4][col:4]`, for .rodata; the lines of
+    // the files whose records show them (`quote_sources`).
     cur_path: str,
     pos_labels: [str: str],
     posdata: [str],
+    quoted: [str: [str]],
     // DWARF line tables (`-g`, MYLA-71): whether to emit them, the `.file`
     // paths in number order, the number of the file of the function being
     // generated (0: none), and the last `.loc` emitted.
@@ -533,7 +536,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         need_walk: [], need_deep: [], deep_inline: [], deep_clone: [], need_deepc: [], deepc_clone: [], walk_retain: [], walk_emitted: [], helper_seen: [:],
         need_sb: false,
         line_spans: [], prelude_id: 0,
-        cur_path: "<input>", pos_labels: [:], posdata: [],
+        cur_path: "<input>", pos_labels: [:], posdata: [], quoted: [:],
         debug: false, line_files: [], cur_file: 0, last_loc: "",
         dbg_fn: false, dbg_lines: [], dbg_types: [:], dbg_pending: [], dbg_scopes: [],
         dbg_fn_end: "", dbg_mark: "", dbg_n: 0, dbg_script: "",
@@ -604,6 +607,14 @@ impl CodeGen {
         self.prelude_id = next_id
     }
 
+    // A runtime error in one of the files `lines` has the lines of shows the
+    // line it is at and a caret, as the interpreter's does (`myla run`,
+    // MYLA-1201): the position's record holds the text to print, so the
+    // program needs neither the file nor anyone reading its stderr.
+    fun quote_sources(var self, lines: [str: [str]]) {
+        self.quoted = lines
+    }
+
     // Emit DWARF debug information (`-g`): line tables (MYLA-71), variables
     // and types (MYLA-66), and embed the pretty-printers `gdb_script` (the
     // text of `debug/myla_gdb.py`, `dwarf.read_gdb_script`; "" for none, D82).
@@ -659,7 +670,8 @@ impl CodeGen {
 
     // Load the address of the record of the position `p` into `reg` (0
     // without a position): `[file str:8][line:4][col:4]`, one per distinct
-    // position, which `__panic` prints as `  --> file:line:col`.
+    // position, which `__panic` prints as `  --> file:line:col`; line 0 when
+    // the string is the whole place with its source line (`quote_sources`).
     fun load_position(var self, p: Pos, reg: str) {
         if p.line <= 0 {
             self.emit(format("movq $0, %{}", reg))
@@ -686,11 +698,22 @@ impl CodeGen {
                     lab = format(".Lpos{}", self.pos_labels.len())
                 }
                 self.pos_labels[key] = lab
-                let file = self.string_label(path)
+                var file = path
+                var numbers = format("{}, {}", p.line, p.col)
+                match self.quoted.get(path) {
+                    Some(lines) => {
+                        if p.line <= lines.len() {
+                            file = key + under_place(lines[p.line - 1], p.line, p.col, no_span())
+                            numbers = "0, 0"
+                        }
+                    },
+                    None => {},
+                }
+                let text = self.string_label(file)
                 self.posdata.push("\t.balign 8")
                 self.posdata.push(format("{}:", lab))
-                self.posdata.push(format("\t.quad {}", file))
-                self.posdata.push(format("\t.long {}, {}", p.line, p.col))
+                self.posdata.push(format("\t.quad {}", text))
+                self.posdata.push(format("\t.long {}", numbers))
             },
         }
         return lab

@@ -247,17 +247,22 @@ fun located(header: str, path: str, line: int32, col: int32, sp: SrcSpan, src: O
         None => {},
     }
     match src_line {
-        Some(raw) => {
-            let (l, marks) = shown_line(raw, line, col, sp)
-            let gutter = format("{}", line)
-            var pad = StringBuilder()
-            for c in gutter.chars() { pad.append_byte(' ') }
-            let p = pad.build()
-            sb.append(format("\n{} |\n{} | {}\n{} | {}", p, gutter, l, p, marks))
-        },
+        Some(raw) => { sb.append(under_place(raw, line, col, sp)) },
         None => {},
     }
     return sb.build()
+}
+
+// What stands under a place: the source line `raw`, line `line` of its file,
+// and its carets, behind the gutter.
+#test("let x = 1", 2, 5, no_span())["\n  |\n2 | let x = 1\n  |     ^"]
+pub fun under_place(raw: str, line: int32, col: int32, sp: SrcSpan) -> str {
+    let (l, marks) = shown_line(raw, line, col, sp)
+    let gutter = format("{}", line)
+    var pad = StringBuilder()
+    for c in gutter.chars() { pad.append_byte(' ') }
+    let p = pad.build()
+    return format("\n{} |\n{} | {}\n{} | {}", p, gutter, l, p, marks)
 }
 
 // A report's kind as it is shown: a warning with its name, the one
