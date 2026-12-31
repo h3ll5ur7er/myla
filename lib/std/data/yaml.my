@@ -1877,6 +1877,11 @@ pub fun from_json(j: Json) -> Yaml {
 #test("a: [b] c")["1:8: an unexpected character"]
 #test("a: 'b' c")["1:8: an unexpected character"]
 #test("a: - b")["1:4: a block collection can't start on the line of its key"]
+#test("a: 'x\r\n\r\n  y'\r\nb: 1\r\n")["{\"a\":\"x\\ny\",\"b\":1}"] // CRLF, and CR alone
+#test("a: 1\rb: |\r x\r\r y\rc: 2")["{\"a\":1,\"b\":\"x\\n\\ny\\n\",\"c\":2}"]
+#test("a: 1\r\nb: 2\rc: é\nd: @")["4:4: an unexpected character"]
+#test("a, b: c]")["{\"a, b\":\"c]\"}"] // outside brackets, `,` and `]` are text
+#test("'a''b''''c'")["\"a'b''c\""]
 fun json_text(text: str) -> str {
     return match parse(text) {
         Ok(v) => json_m.to_string(to_json(v))
@@ -1904,5 +1909,37 @@ fun nesting_limit() {
     match parse("- ".repeat(101) + "x") {
         Ok(_) => assert(false, "parsed")
         Err(e) => assert(e.kind == YamlErrorKind.TooDeep, f"{e}")
+    }
+}
+
+// Siblings aren't nested, however many: each collection's end gives back
+// its level.
+#test
+fun levels_given_back() {
+    for entry in ["- a: 1\n", "- - 1\n", "- [1]\n", "- {a: 1}\n"] {
+        match parse(entry.repeat(150)) {
+            Ok(v) => assert(v.as_list().expect("a list").len() == 150, entry)
+            Err(e) => assert(false, f"{entry}: {e}")
+        }
+    }
+}
+
+// A key again, wherever the first is and however many come between: a
+// mapping looks its keys up another way once it has eight.
+#test
+fun repeated_keys() {
+    for n in [1, 7, 8, 9, 12] {
+        var text = ""
+        for i in 0..n {
+            text = text + f"k{i}: {i}\n"
+        }
+        match parse(text) {
+            Ok(v) => assert(v.as_map().expect("a mapping").len() == n, f"{n} keys")
+            Err(e) => assert(false, f"{n} keys: {e}")
+        }
+        for i in 0..n {
+            let want = YamlError { kind: YamlErrorKind.DuplicateKey, line: n + 1, col: 1 }
+            assert(parse(text + f"k{i}: again\n") == Err(want), f"k{i} after {n} keys")
+        }
     }
 }
