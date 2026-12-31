@@ -1,12 +1,14 @@
 // workspace.my: the declarations and identifiers of every `.my` file under
 // the workspace roots (MYLA-80), for cross-file definition, references,
 // hover and completion. Files are listed with `std.fs` (MYLA-97), sorted by
-// path, skipping the directories of builds, fetched dependencies and tools;
-// a caller adds roots of its own, such as the packages of a document's
-// project. Open documents count with their unsaved text. A file's
-// declarations are kept until its text changes.
+// path, skipping hidden directories (other checkouts under `.claude/`, a
+// project's fetched dependencies), those of builds and those a `.gitignore`
+// names (MYLA-1290); a caller adds roots of its own, such as the packages of
+// a document's project. Open documents count with their unsaved text. A
+// file's declarations are kept until its text changes.
 
-from std.fs import read_to_string, list_dir, is_dir
+import std.glob as glob
+from std.fs import read_to_string, list_dir, is_dir, is_file, is_symlink, canonical
 from ...selfhost.lexer import lex
 from ...selfhost.parser import parse_ids_with
 from ...selfhost.loader import normalize
@@ -90,12 +92,15 @@ fun names_in(path: str, text: str) -> Named {
     return Named { text: text, idents: index_identifiers(lines_of(text), toks), locals: locals }
 }
 
-// Directories the scan doesn't enter: version control, builds, fetched
-// dependencies (a project's packages are roots of their own), tools' data.
+// Directories the scan never enters: hidden ones (version control, fetched
+// dependencies, whose packages are roots of their own, tools' data, other
+// checkouts), builds and other languages' packages.
 #test(".myla")[true]
+#test(".claude")[true]
+#test("build")[true]
 #test("src")[false]
 fun skipped(name: str) -> bool {
-    return name == ".git" || name == ".myla" || name == "build" || name == "node_modules" || name == ".venv" || name == "__pycache__" || name == "out"
+    return name.starts_with(".") || name == "build" || name == "node_modules" || name == "__pycache__" || name == "out"
 }
 
 #test("a.my")[true]
@@ -106,26 +111,108 @@ fun is_source(name: str) -> bool {
     return n > 3 && name[n - 3] == '.' && name[n - 2] == 'm' && name[n - 1] == 'y'
 }
 
-// Directories deeper than this aren't entered: `is_dir` follows symbolic
-// links, so a link to a parent would loop.
+// A line of the `.gitignore` in the directory `base`: the directories
+// `pattern` fits are left out, or with `keep` (`!`) let back in; `anywhere`: by
+// their name, else by their path from `base`.
+struct Ignore { base: str, pattern: glob.Pattern, keep: bool, anywhere: bool }
+
+// The lines of the `.gitignore` with the text `text` in the directory `base`,
+// read as Git reads them (a `/` at the start or inside ties a pattern to
+// `base`).
+fun ignores(base: str, text: str) -> [Ignore] {
+    var out: [Ignore] = []
+    for line in lines_of(text) {
+        var p = line.trim()
+        if p == "" || p.starts_with("#") { continue }
+        let keep = p.starts_with("!")
+        if keep { p = p[1:] }
+        if p.ends_with("/") { p = p[:p.len() - 1] }
+        let anywhere = !p.contains("/")
+        if p.starts_with("/") { p = p[1:] }
+        if p != "" { out.push(Ignore { base: base, pattern: glob.compile(p), keep: keep, anywhere: anywhere }) }
+    }
+    return out
+}
+
+// Whether the rules `rules` leave out the directory `path` with the name
+// `name`: the last one that fits says.
+#test("/w/gen", "gen", "gen/")[true]
+#test("/w/sub/gen", "gen", "gen/")[true]
+#test("/w/sub/gen", "gen", "/gen")[false]
+#test("/w/sub/gen", "gen", "sub/gen/")[true]
+#test("/w/a/b/gen", "gen", "**/gen")[true]
+#test("/w/gen", "gen", "gen\n!gen")[false]
+#test("/w/gen", "gen", "# gen\n\n*.my")[false]
+fun left_out_by(path: str, name: str, text: str) -> bool {
+    return left_out(ignores("/w", text), path, name)
+}
+
+fun left_out(rules: [Ignore], path: str, name: str) -> bool {
+    var out = false
+    for r in rules {
+        // (`path` is below each rule's directory)
+        let fits = if r.anywhere { r.pattern.matches(name) } else { r.pattern.matches(path[r.base.len() + 1:]) }
+        if fits { out = !r.keep }
+    }
+    return out
+}
+
+// Directories deeper than this aren't entered.
 const MAX_DEPTH: int32 = 32
 
-// The `.my` files under the directory `dir`, `depth` levels below a root.
-fun walk(dir: str, depth: int32) -> [str] {
+// A directory still to be listed: its path as its files are named, the one
+// without a symbolic link, how far below a root it is, and the `.gitignore`
+// rules that hold in it.
+struct Folder { path: str, real: str, depth: int32, rules: [Ignore] }
+
+// The `.my` files under the directory `root`. Each directory is entered once,
+// whichever links lead to it (a link to a parent leads round in circles), by
+// its own path when it is under `root`, else by the first link's.
+fun walk(root: str) -> [str] {
     var out: [str] = []
-    let names = match list_dir(dir) {
-        Ok(ns) => ns,
-        Err(e) => { return out },
-    }
-    for n in names {
-        let path = dir + "/" + n
-        if is_source(n) && !is_dir(path) {
-            out.push(path)
-        } else if !skipped(n) && depth < MAX_DEPTH && is_dir(path) {
-            for p in walk(path, depth + 1) { out.push(p) }
+    var seen: [str: bool] = [:]
+    var todo = [Folder { path: root, real: real_path(root), depth: 0, rules: [] }]
+    // the links to directories, looked at when the rest is done
+    var links: [Folder] = []
+    while todo.len() > 0 || links.len() > 0 {
+        if todo.len() == 0 {
+            todo = links[:1]
+            links = links[1:]
+        }
+        let d = todo.pop()
+        if seen.contains(d.real) { continue }
+        seen[d.real] = true
+        let Ok(names) = list_dir(d.path) else { continue }
+        var rules = d.rules
+        if names.contains(".gitignore") {
+            match read_to_string(d.path + "/.gitignore") {
+                Ok(t) => { for r in ignores(d.path, t) { rules.push(r) } },
+                Err(_) => {},
+            }
+        }
+        for n in names {
+            let path = d.path + "/" + n
+            // (a pipe named `x.my` would never end)
+            if is_source(n) && is_file(path) {
+                out.push(path)
+            } else if d.depth < MAX_DEPTH && !skipped(n) && is_dir(path) && !left_out(rules, path, n) {
+                if is_symlink(path) {
+                    links.push(Folder { path: path, real: real_path(path), depth: d.depth + 1, rules: rules })
+                } else {
+                    todo.push(Folder { path: path, real: d.real + "/" + n, depth: d.depth + 1, rules: rules })
+                }
+            }
         }
     }
     return out
+}
+
+// `path` without a symbolic link, or as it is when it leads nowhere.
+fun real_path(path: str) -> str {
+    return match canonical(path) {
+        Ok(p) => normalize(p),
+        Err(_) => path,
+    }
 }
 
 impl Workspace {
@@ -137,7 +224,7 @@ impl Workspace {
         var dirs = self.roots
         for d in extra { dirs.push(d) }
         for d in dirs {
-            for p in walk(normalize(d), 0) {
+            for p in walk(normalize(d)) {
                 if !seen.contains(p) {
                     seen[p] = true
                     out.push(p)

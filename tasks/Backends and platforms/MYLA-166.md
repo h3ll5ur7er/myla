@@ -29,3 +29,7 @@ Section 3 of [[Project/Proposals/Low-level-Myla]] (D782), to be built with [[MYL
 ## Outcome
 
 Folded into [[MYLA-166]], which it waited for (D782). Closed at the owner's word, 2026-12-31 ([[Project/Decisions#d976]]).
+
+## The design, proposed (2026-12-31)
+
+[[Project/Proposals/C-FFI]] answers the three points above and [[MYLA-2251]]'s, with a prototype (D1013 to D1022, waiting for the owner). Its steps are [[MYLA-2610]] to [[MYLA-2621]]; [[MYLA-2610]] is the first that a program can use. This task closes when the decisions are taken.

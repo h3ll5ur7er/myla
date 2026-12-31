@@ -319,6 +319,66 @@ class TestMylaLspLimits(LspRequestHelpers, unittest.TestCase):
                                                                           "type": 2}]})
         self.timed("textDocument/references", uri, 2, 12, 3.0, context={"includeDeclaration": True})
 
+    def cpu(self) -> float:
+        """The processor time the server has used, in seconds."""
+        with open(f"/proc/{self.client.proc.pid}/stat", encoding="ascii") as fh:
+            fields = fh.read().rsplit(")", 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+    def settled(self) -> float:
+        """Wait until the server does nothing; the processor time it used."""
+        last, end = -1.0, time.monotonic() + 120
+        while self.cpu() != last:
+            self.assertLess(time.monotonic(), end, "the server never came to rest")
+            last = self.cpu()
+            time.sleep(0.5)
+        return last
+
+    def chain(self, count):
+        """`count` files, each importing the one before and with 40 functions;
+        a document that uses the first, and the position of that use."""
+        for i in range(count):
+            prev = f"from .w{i - 1} import f{i - 1}\n" if i else ""
+            call = f"f{i - 1}() + 1" if i else "0"
+            self.write(f"w{i}.my", prev + f"pub fun f{i}() -> int {{\n    let k = {i}\n    return {call} + k\n}}\n" + "".join(
+                f"fun g{j}(a: int, b: int) -> int {{\n    let c = a * {j} + b\n    return c + a - b\n}}\n" for j in range(40)))
+        return "from .w0 import f0\nfun main() {\n    let v = f0()\n    print(v)\n}\n", 2, 12
+
+    @linux_only("reads the server's processor time in /proc")
+    def test_the_index_is_built_while_nothing_waits(self):
+        # MYLA-1290: the first references request finds the index ready: it
+        # takes a small part of the processor time that building it took
+        text, line, character = self.chain(300)
+        uri = self.open(text)
+        self.client.diagnostics(1)
+        before = self.settled()
+        result = self.timed("textDocument/references", uri, line, character, 5.0, context={"includeDeclaration": True})
+        self.assertEqual(len(result), 5)
+        first = self.cpu() - before
+        self.assertLess(first, before / 5, f"building took {before:.2f} s, the first request {first:.2f} s")
+        # an edit that changes what an import means is indexed the same way,
+        # and a rest is a rest: nothing runs without a message
+        self.assertEqual(self.settled(), self.settled())
+
+    @linux_only("reads the server's processor time in /proc")
+    def test_a_change_is_checked_before_the_index_goes_on(self):
+        # the index gives way: an edit and a hover sent while it is built are
+        # answered with much of it still to do
+        text, line, character = self.chain(600)
+        uri = self.open(text)
+        self.client.diagnostics(1)
+        start, end = self.cpu(), time.monotonic() + 30
+        while self.cpu() < start + 0.05:                 # building it
+            self.assertLess(time.monotonic(), end, "the index isn't built while nothing waits")
+            time.sleep(0.002)
+        self.client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+                                                     "contentChanges": [{"text": text.replace("f0()", "f0(1)")}]})
+        hover = self.at("textDocument/hover", uri, 3, 10)
+        self.assertIn("v", hover["contents"]["value"])
+        self.assertEqual(len(self.client.diagnostics(1)[uri]), 1)
+        answered = self.cpu()
+        self.assertLess(answered, self.settled() * 0.7)
+
     def read_text(self, name):
         with open(os.path.join(self.root, name), encoding="utf-8") as fh:
             return fh.read()
@@ -375,6 +435,244 @@ class TestMylaLspLimits(LspRequestHelpers, unittest.TestCase):
         uri = self.open("fun main() {\n    \n}\n")
         result = self.timed("textDocument/completion", uri, 1, 4, 5.0)
         self.assertLess(len(result["items"]), 300)
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestMylaLspIncremental(LspRequestHelpers, unittest.TestCase):
+    """Documents synced by their changes (MYLA-1268)."""
+
+    # (names in and beyond the BMP, one and two UTF-16 units; the line ends)
+    PIECES = ["ab", "x", "größe", "𝒳y", "字", " ", "  ", "\n", "\n", "\r\n", "\n\n", "(", "+", "7", "fun f() {\n", "}\n"]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.binary = myla_tool("tools/lsp/main.my", "lsp")
+
+    def server_command(self) -> list[str]:
+        return [self.binary, "--stdlib", STDLIB_ROOT]
+
+    @staticmethod
+    def position(text: str, offset: int) -> dict:
+        """The LSP position of the character `offset` of `text`."""
+        before = re.split(r"\r\n|\n|\r", text[:offset])
+        return {"line": len(before) - 1, "character": len(before[-1].encode("utf-16-le")) // 2}
+
+    def tokens(self, uri):
+        return self.request("textDocument/semanticTokens/full", uri)["data"]
+
+    def change(self, uri, version, changes):
+        self.client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": version},
+                                                     "contentChanges": changes})
+
+    def test_random_edits_give_the_text_a_full_sync_gives(self):
+        import random
+        self.assertEqual(self.capabilities["textDocumentSync"]["change"], 2)
+        rand = random.Random(1268)
+        text = "".join(rand.choice(self.PIECES) for _ in range(60))
+        by_edits, in_full = self.open(text, "edits.my"), self.open(text, "full.my")
+        told = 0
+        for version in range(2, 302):
+            changes = []
+            for _ in range(rand.choice((1, 1, 1, 2, 3))):
+                if rand.random() < 0.03:                       # the whole text among the edits
+                    text = "".join(rand.choice(self.PIECES) for _ in range(60))
+                    changes.append({"text": text})
+                    continue
+                # (no position is between a line end's \r and \n)
+                spots = [i for i in range(len(text) + 1) if text[i - 1:i + 1] != "\r\n"]
+                start = rand.choice(spots)
+                end = rand.choice([i for i in spots if start <= i <= start + rand.choice((0, 0, 4, 20))])
+                new = "".join(rand.choice(self.PIECES) for _ in range(rand.randrange(4 if len(text) < 200 else 2)))
+                changes.append({"range": {"start": self.position(text, start), "end": self.position(text, end)}, "text": new})
+                text = text[:start] + new + text[end:]
+            self.change(by_edits, version, changes)
+            self.change(in_full, version, [{"text": text}])
+            want = self.tokens(in_full)
+            self.assertEqual(self.tokens(by_edits), want, (version, changes, text))
+            told += bool(want)
+        self.assertGreater(told, 200)          # texts whose tokens tell them apart
+
+    def test_an_edit_reaches_the_checker(self):
+        uri = self.open("fun f() -> int {\n    return 1\n}\n")
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        self.change(uri, 2, [{"range": rng(1, 11, 12), "text": "true"}])
+        self.assertEqual(len(self.client.diagnostics(1)[uri]), 1)
+        self.change(uri, 3, [{"range": rng(1, 11, 15), "text": "2"}])
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+
+
+DOCUMENTED = '''\
+// The program's header: no declaration's comment.
+import std.fs as fs
+from std.io import println
+
+// The most there can be,
+// in `points`.
+const LIMIT: int = 10
+
+/// A place.
+///
+///     Point { x: 1, y: 2 }
+#derive(Eq)
+struct Point {
+    // Across.
+    x: int, // not y's
+    y: int,
+    // Up.
+    priv z: int,
+}
+
+// How it goes.
+enum Mode { Fast, Slow }
+
+enum Speed {
+    // Not at all.
+    None_
+    // By `int` a second.
+    By(int)
+}
+
+// What has a size.
+trait Sized_ {
+    // Its size.
+    fun size(self) -> int
+}
+
+// (an impl's comment is not its methods')
+impl Point {
+    // Its distance
+    // from the corner.
+    #test(Point { x: 1, y: 2, z: 0 })[3]
+    #test(Point { x: 1, y: 2,
+                  z: 0 })[3]
+    fun far(self) -> int {
+        return self.x + self.y
+    }
+
+    fun bare(self) -> int { return 0 }
+}
+
+// Another name of it.
+typealias Spot = Point
+
+// Too far above.
+
+#derive(Eq) struct Lone { a: int, b: int }
+
+// On the attribute's line.
+#derive(Eq, Hash) struct Tight { a: int, b: int }
+
+/* a block comment */
+fun main() {
+    // a local's, which hover leaves out
+    let p: Spot = Point { x: LIMIT, y: 1, z: 2 }
+    let m = Mode.Fast
+    let s = [Speed.None_, Speed.By(p.far())]
+    println(f"{p.x} {p.y} {p.bare()}")
+    let there = fs.exists("a")
+    let t = Tight { a: 1, b: 2 }
+    let l = Lone { a: 1, b: 2 }
+}
+'''
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestMylaLspDocs(LspRequestHelpers, unittest.TestCase):
+    """A declaration's `//` or `///` comment, in hover and completion
+    (MYLA-2555). The server has the library it carries, as an installed one."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.binary = myla_tool("tools/lsp/main.my", "lsp")
+
+    def server_command(self) -> list[str]:
+        return [self.binary]
+
+    def hover_at(self, uri, text, needle, offset=0, nth=0):
+        """The hover at the `nth` line that has `needle`, `offset` into it."""
+        line = [n for n, l in enumerate(text.split("\n")) if needle in l][nth]
+        character = text.split("\n")[line].index(needle) + offset
+        return self.at("textDocument/hover", uri, line, character)["contents"]["value"]
+
+    def test_hover_shows_the_comment_above_the_declaration(self):
+        uri = self.open(DOCUMENTED)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        for needle, offset, nth, want in (
+                ("LIMIT,", 0, 0, "```myla\nconst LIMIT: int\n```\n\nThe most there can be,\nin `points`."),
+                ("struct Point", 7, 0, "```myla\nstruct Point\n```\n\nA place.\n\n    Point { x: 1, y: 2 }"),
+                ("p.x", 2, 0, "```myla\nx: int\n```\n\nAcross."),
+                ("p.y", 2, 0, "```myla\ny: int\n```"),                          # not the comment beside x
+                ("z: 2", 0, 0, "```myla\npriv z: int\n```\n\nPrivate to package '%s'.\n\nUp." % os.path.basename(self.root)),
+                ("Mode.Fast", 0, 0, "```myla\nenum Mode\n```\n\nHow it goes."),
+                ("Mode.Fast", 5, 0, "```myla\nFast\n```"),                      # on the enum's line
+                ("Speed.None_", 6, 0, "```myla\nNone_\n```\n\nNot at all."),
+                ("Speed.By", 6, 0, "```myla\nBy(int)\n```\n\nBy `int` a second."),
+                ("trait Sized_", 6, 0, "```myla\ntrait Sized_\n```\n\nWhat has a size."),
+                ("fun size", 4, 0, "```myla\nfun size(self) -> int\n```\n\nIts size."),
+                ("p.far", 2, 0, "```myla\nfun far(self) -> int\n```\n\nIts distance\nfrom the corner."),
+                ("p.bare", 2, 0, "```myla\nfun bare(self) -> int\n```"),
+                ("typealias Spot", 10, 0, "```myla\ntypealias Spot = Point\n```\n\nAnother name of it."),
+                ("Lone {", 0, 1, "```myla\nstruct Lone\n```"),                  # a blank line ends a comment
+                ("Tight {", 0, 1, "```myla\nstruct Tight\n```\n\nOn the attribute's line."),
+                ("Tight { a", 8, 1, "```myla\na: int\n```"),
+                ("fun main", 4, 0, "```myla\nfun main()\n```"),
+                ("let p", 4, 0, "```myla\nlet p: Spot\n```")):
+            with self.subTest(at=needle, offset=offset):
+                self.assertEqual(self.hover_at(uri, DOCUMENTED, needle, offset, nth), want)
+
+    def test_hover_shows_the_library_s_and_another_file_s(self):
+        uri = self.open(DOCUMENTED)
+        println = self.hover_at(uri, DOCUMENTED, "println(f")
+        self.assertRegex(println, r"^```myla\npub fun println\(s: str\)\n```\n\nWrite `s` to stdout, followed by a newline\.")
+        self.assertRegex(self.hover_at(uri, DOCUMENTED, "fs.exists", 3), r"```\n\nWhether `path` names something that exists")
+        self.write("lib.my", "// Another file's.\npub fun helper() {}\n")
+        text = "from .lib import helper\nfun main() {\n    helper()\n}\n"
+        user = self.open(text, "user.my")
+        self.assertEqual(self.hover_at(user, text, "helper()"), "```myla\npub fun helper()\n```\n\nAnother file's.")
+        # an open document's text counts, not the file's
+        self.open("\n\n// As typed.\npub fun helper() {}\n", "lib.my")
+        self.write("lib.my", "pub fun helper() {}\n")
+        self.assertEqual(self.hover_at(user, text, "helper()"), "```myla\npub fun helper()\n```\n\nAs typed.")
+        # and in a document that doesn't parse, where names are found by name
+        broken = text + "fun g( {\n"
+        self.client.send("textDocument/didChange", {"textDocument": {"uri": user, "version": 2}, "contentChanges": [{"text": broken}]})
+        self.assertIn("As typed.", self.hover_at(user, broken, "helper()"))
+
+    def completed(self, text, label, needle):
+        """The completion item `label` after `needle` in `text`, as the client
+        shows it: resolved when it is looked at."""
+        uri = self.open(text, "typing.my")
+        line = next(n for n, l in enumerate(text.split("\n")) if needle in l)
+        character = text.split("\n")[line].index(needle) + len(needle)
+        [item] = [i for i in self.at("textDocument/completion", uri, line, character)["items"] if i["label"] == label]
+        self.assertNotIn("documentation", item)
+        rid = self.client.send("completionItem/resolve", item, request=True)
+        return self.client.response(rid)["result"]
+
+    def test_completion_shows_it_when_an_item_is_looked_at(self):
+        self.assertTrue(self.capabilities["completionProvider"]["resolveProvider"])
+        self.write("lib.my", "// Another file's.\npub fun helper(n: int) {}\n// A box.\npub struct Box {\n    // Its size.\n    w: int,\n}\n"
+                             "impl Box {\n    // Bigger.\n    fun grown(self) -> Box { return self }\n}\npub fun plain() {}\n")
+        use = "from .lib import helper, Box\nfun main() {\n    let b = Box { w: 1 }\n    %s\n}\n"
+
+        def doc(item):
+            self.assertEqual(item["documentation"]["kind"], "markdown")
+            return item["documentation"]["value"]
+        self.assertEqual(doc(self.completed(use % "b.", "w", "b.")), "Its size.")
+        grown = self.completed(use % "b.", "grown", "b.")
+        self.assertEqual((doc(grown), grown["detail"], grown["label"], grown["kind"]), ("Bigger.", "fun grown(self) -> Box", "grown", 2))
+        self.assertEqual(doc(self.completed(use % "help", "helper", "    help")), "Another file's.")
+        self.assertIn("ASCII whitespace", doc(self.completed("fun main() {\n    let s = \"ab\"\n    s.\n}\n", "trim", "    s.")))
+        self.assertIn("Whether `path` names", doc(self.completed("import std.fs as fs\nfun main() {\n    fs.\n}\n", "exists", "    fs.")))
+        # the names of an import, one that a facade passes on too
+        self.assertEqual(doc(self.completed("from .lib import \n", "helper", "import ")), "Another file's.")
+        self.assertIn("followed by a newline", doc(self.completed("from std.io import \n", "println", "import ")))
+        stacked = self.completed("from ui import \n", "hstack", "import ")
+        self.assertIn("side by side", doc(stacked))
+        self.assertIn("fun hstack(", stacked["detail"])
+        # nothing to say: the item as it came
+        self.assertNotIn("documentation", self.completed("from .lib import \n", "plain", "import "))
+        self.assertNotIn("documentation", self.completed(use % "ret", "return", "    ret"))
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -444,7 +742,7 @@ class ScopeScenarios(LspRequestHelpers):
 
     def hover(self, uri, line, character):
         h = self.at("textDocument/hover", uri, line, character)
-        return h and h["contents"]["value"].removeprefix("```myla\n").removesuffix("\n```")
+        return h and h["contents"]["value"].removeprefix("```myla\n").split("\n```")[0]    # (its comment: TestMylaLspDocs)
 
     def refs(self, uri, line, character, decl=True):
         found = self.at("textDocument/references", uri, line, character, context={"includeDeclaration": decl})
@@ -839,7 +1137,7 @@ class TypeScenarios(LspRequestHelpers):
 
     def hover(self, uri, line, character):
         h = self.at("textDocument/hover", uri, line, character)
-        return h and h["contents"]["value"].removeprefix("```myla\n").removesuffix("\n```")
+        return h and h["contents"]["value"].removeprefix("```myla\n").split("\n```")[0]    # (its comment: TestMylaLspDocs)
 
     def labels(self, uri, line, character):
         return sorted(i["label"] for i in self.at("textDocument/completion", uri, line, character)["items"])
@@ -1069,7 +1367,7 @@ class TestMylaLspABrokenLibraryBody(LspRequestHelpers, unittest.TestCase):
 
     def hover(self, uri, line, character):
         h = self.at("textDocument/hover", uri, line, character)
-        return h and h["contents"]["value"].removeprefix("```myla\n").removesuffix("\n```")
+        return h and h["contents"]["value"].removeprefix("```myla\n").split("\n```")[0]    # (its comment: TestMylaLspDocs)
 
     def labels(self, uri, line, character):
         return sorted(i["label"] for i in self.at("textDocument/completion", uri, line, character)["items"])

@@ -10,7 +10,7 @@ Checked against the front end: `selfhost/tokens.my`, `selfhost/lexer.my`, `selfh
 - **Not keywords** (ordinary names): `int float float32 float64 char Self type loop mut where Some None Ok Err print format panic`. So `let int = 1` is legal, `let str = 1` is a parse error, and `type` works as a field name. A keyword can't be a field, variable, parameter or alias name.
 - **Identifiers**: `_` or XID_Start, then XID_Continue (Unicode 15.1, not normalized): `größe`, `π`. No `$`, no `@`, no `'` in names.
 - Whitespace: space, tab, `\r` (CRLF files work); a leading UTF-8 BOM is skipped.
-- **Comments**: `// …` and `/* … */`. Block comments **don't nest**. There are no doc comments: `///` and `//!` are plain comments. A `//` comment after a `#test(…)[…]` on its line names that case.
+- **Comments**: `// …` and `/* … */`. Block comments **don't nest**. The language has no doc comments (`///` and `//!` are plain comments); the language server's hover and the reference show the `//` or `///` lines right above a declaration, above its attributes. A `//` comment after a `#test(…)[…]` on its line names that case.
 
 **Operator and punctuation tokens** (`scan_operator`, `one_char_kind`):
 

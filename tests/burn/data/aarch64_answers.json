@@ -1,0 +1,202 @@
+{
+ "widths": [
+  "-126 4 -32768 65535 4294967295 -9223372036854775808 18446744073709551615\n-3 -1 -4 15 536870912 -14 -4\n6148914691236517205 5 true\n-2147483648 -2147483648 -2147483648\n-2147483648 8589934592 -1 65535 4464\n1 7 6 -4 false\n",
+  "",
+  0
+ ],
+ "floats": [
+  "1.6 1.4 0.15000000000000002 15 1.5 -1.5\n0.1 0.3 0.10000000149011612\n3 -3 2147483647 -2147483648 255 0\nfalse true false 0 inf -inf\n3.5 true true false\n1.8446744073709552e19 -1\n1 -6.5 -1.5 nan 1.5\n",
+  "",
+  0
+ ],
+ "nan_bits": [
+  "9221120237041090560 9221120237041090560 9221120237041090560\n1 1 9221120237041090560\n9221120237041090560 true\n9221120237041090560\n",
+  "",
+  0
+ ],
+ "calls": [
+  "385\n200000\np:1:2:3 p:1:2:4\nabc\nq:5:6:9\n55\n",
+  "",
+  0
+ ],
+ "maps": [
+  "17 18 false true\nk1 v1 2\nk2 v2 3\nk4 v4 5\nk5 v5 6\nk6 v6 7\nk7 v7 8\nk8 v8 9\nk9 v9 10\nk10 v10 11\nk11 v11 12\nk12 v12 13\nk13 v13 14\nk14 v14 15\nk15 v15 16\nk16 v16 17\nk18 v18 19\nk19 v19 20\n1=10\n3=30\n",
+  "",
+  0
+ ],
+ "strings": [
+  "hé!42 14 195 true\naa cccccc 2\n",
+  "",
+  0
+ ],
+ "trap_div": [
+  "3\n",
+  "runtime error: division by zero\n  --> trap_div.my:2:14\n",
+  1
+ ],
+ "trap_index": [
+  "1\n2\n3\n",
+  "runtime error: list index 3 out of bounds (len 3)\n  --> trap_index.my:5:17\n",
+  1
+ ],
+ "trap_key": [
+  "1\n",
+  "runtime error: map key 'b' not found\n  --> trap_key.my:4:12\n",
+  1
+ ],
+ "panic": [
+  "before\n",
+  "runtime error: stop here\n  --> panic.my:3:10\n",
+  1
+ ],
+ "exit": [
+  "leaving\n",
+  "",
+  3
+ ],
+ "unit": [
+  "true\nfalse\nok\nerr refused\n2\n-1\n3\n2\ntrue\nsome\n7\n7\ntrue\ntrue\ndone\n3\ntrue\nok\nerr refused\n",
+  "",
+  0
+ ],
+ "void_is_unit": [
+  "a\ntrue\nb!\nc\ntrue\nd\nd\ne!\ne!\n[f]\n[f]\ng!\nh\nwrapped\nok\ni\n2\n",
+  "",
+  0
+ ],
+ "format_specs": [
+  "3.14\n[    42]\n[42    ]\n[  42  ]\n[  42   ]\n007\n-007\n+7\n***7 ::7\nff FF 11111111 377\n0x00ff 0b101 0o10 0xFF\n00000101\nff 11111111\nff\n2.67 0.12 0.38\n1 2 4\n-1.5 +1.5\n[    3.50] [3.50    ] [00003.50] [-0003.50]\n[   0.5]\n[  ab  ] [  ab] [ab]\n[  λ]\n[  c] [  true] [false ]\n[toolong]\n2026-11-05 05.11.2026 [  2026-11-05]\n    1|2    |3\n[  x  ]\nffffffffffffffff 18446744073709551615\n-9223372036854775808 8000000000000000\n1000000000000000000000.0\n0.000\n-0.00\n  3|002\n",
+  "",
+  0
+ ],
+ "format_shadowed": [
+  "x png\n008|1/   8\ngif x gif\n[{}-{}]\n",
+  "",
+  0
+ ],
+ "become_params": [
+  "2000000\n2000006\n4\n",
+  "",
+  0
+ ],
+ "builtin_impls": [
+  "6\n2\nb\n2\n3\n2\n1\ntrue\nfalse\n1.5\n3\n5\n",
+  "",
+  0
+ ],
+ "slices": [
+  "50\n10\n[20, 30]\n[10, 20]\n[40, 50]\n[20, 30, 40]\n[40, 50]\n[10, 30, 50]\n[50, 40, 30, 20, 10]\n[50, 30]\n[30, 40, 50]\n[]\n[10, 20]\n[10, 20, 30, 40, 50]\n[30, 40]\n[40, 50]\n[1, 2, 9]\nbob\n[5, 6]\n100\nhello\nworld\ndlrow ,olleh\nhl r\ngr\nö\nße\n",
+  "",
+  0
+ ],
+ "defer": [
+  "body\nlast registered, first run\nfirst registered, last run\nleaving early(3) after 3 steps\n300\nleaving early(20) after 10 steps\n-1\nparse ab done\nparse cde done\ntotal done\n5\nparse  done\ntotal done\n-1\nturn 0\nturn 0 ends\nturn 1 ends\nturn 2\nturn 2 ends\nturn 3 ends\nframe 100000 left\nframe 75000 left\nframe 50000 left\nframe 25000 left\nframe 0 left\n100000\nx is 2 at the end\n2\nthe block has inner\nthe deferred block sees outer\nnested body\nouter deferred\nk = 3\ninner deferred\nparent waits\nparent's deferred block, after its child\n14\n6\nthe lambda leaves\n8\n9\nthe arm ends\nnone\ninner deferred\nouter deferred\n5\n",
+  "",
+  0
+ ],
+ "named_args": [
+  "0.5 in 0..100 by 1\n0.5 in 0..1 by 2\n0.25 in 0..1 by 0\n0.5 in 0.1..1 by 0.5\n123\n123\n  a\n  b\n  c\n123\n4\n5\n10\n5\n2\na\n125\n240\n8\n",
+  "",
+  0
+ ],
+ "implicit_variants": [
+  "title\n14pt\n9pt\ntitle\ntrue\ntrue\ntrue\ntrue\nbody\n20pt\ntitle\ntitle\ntrue\n4\n0\ntitle\n1pt\n",
+  "",
+  0
+ ],
+ "variant_values": [
+  "rename a\nrename b\nmove 3,4\nrename c\nrename d\n7\ne\nrename y\n",
+  "",
+  0
+ ],
+ "variant_values_generic": [
+  "progress 1\nfound a\nmove 2,3\nprogress 4\nfound b\nprogress 6\nfound c\n9\nd\ne\nprogress 12\nf\nfound g\nfound h\n",
+  "",
+  0
+ ],
+ "trailing_blocks": [
+  "42\n6\n<a>\ninside\n20\n</a>\n10\n20\n30\n10\nt: made\nt = made\nu: none\nSave -> saved\n42\n3\nheads still work\n",
+  "",
+  0
+ ],
+ "collecting_blocks": [
+  "a statement without a value stays one\nv8[title h[- +] big n=12 a b even x y]\nv0[]\n1234\n",
+  "",
+  0
+ ],
+ "operator_traits": [
+  "(4, 1)\n(2, 4)\n(2, 4)\n1\n(1.5, -0.5)\n(-1, -2)\n(0, -7)\n3\n(-2, 1)\n(-1, -2)\n-1\n-1\n6\n(7.5, 5)\ntrue\n(2, 0.5)\n1.5\n(-1, -2)\n-5\n3\ntrue\n3\n(4, 0.5)\n(8, -3)\n(5, 3)\n",
+  "",
+  0
+ ],
+ "float_methods": [
+  "2.75\n-3\n-2\n-3\n-2\n-0.75\n-1\n7\n5\n1024\ntrue\n180\n2.5\n1\n3\ntrue\ntrue\n0x3ff0000000000000\n2.5\n-1\n-1 -0 3.5\n1.4142135\n8\n0x40000000\n-2.5\ntrue\n",
+  "",
+  0
+ ],
+ "float_keys": [
+  "3\nminus zero\none and a half\n2\ntrue\nfalse\n2\n4\n15\n3\n",
+  "",
+  0
+ ],
+ "linalg": [
+  "(5, 7, 9)\n(0, 1.5, 3)\n(2, 4, 6)\n32\n(-3, 6, -3)\n5\n(0.6, 0.8, 0)\ntrue\n(-1, -2, -3)\n3\n(11, 3, 4)\n(-0, 1)\n(1, 2, 3, 1)\n(1, 1, 1)\n(6, 8, 10)\n(1, 1, 0)\ntrue\n2\n(1, 2, 3)\n(1, 0, 0)\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n24\n1\n(1, 0, 7)\n(0, 0, 1)\n[(1, 1, 0), (0, 1, 0), (0, 0, 1)]\n16\ntrue\ntrue\ntrue\ntrue\n(0, 0, -5)\n(1, 1, 1)\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n[[2, 1], [1, 3]]\n5\n[3, 4]\ntrue\n[[1, 4], [2, 5], [3, 6]]\n3\n3\n(0.5, 1, 1)\ntrue\n(3, 4, 5)\ntrue\n(3, 4, 5)\n",
+  "",
+  0
+ ],
+ "router": [
+  "200 home hello you tag=- allow=-\n200 {\"id\":7,\"name\":\"ada\"} tag=api allow=-\n404 {\"error\":\"no user 9\"} tag=api allow=-\n404 not found tag=api allow=-\n405 method not allowed tag=api allow=GET\n200 {\"id\":8,\"name\":\"bob\"} tag=api allow=-\n422 {\"error\":\"$.name: missing field\"} tag=api allow=-\n200 a/b c.txt tag=api allow=-\n200 the form tag=api allow=-\n200 item lamp tag=api allow=-\n200 item lamp tag=api allow=-\n404 not found tag=- allow=-\n200 body {} text/css; charset=utf-8\n404 not found tag=- allow=-\n404 not found tag=- allow=-\n",
+  "",
+  0
+ ],
+ "long_statements": [
+  "2 20\n7\ntrue\ntrue\n7696581394432\n7\n11\n3 2 200\n4 5\n7\n3\n10\n11\n",
+  "AB\n",
+  0
+ ],
+ "list_elements": [
+  "header toolbar row a row b footer\nheader footer\na pass\nb pass\nfail\n1,5000000000,0,1,2,\n4 16\n3 2 6\n1=one 2=two\n10 20\nnone\n3 200\n5 -1 6 200\n2 2 z\n0\nx! y!\n2 252\n4000000007\n2 2\n8 10\n6\n5 0\n",
+  "",
+  0
+ ],
+ "counting_at_the_limit": [
+  "2147483647\n-2147483646\n-2147483646\n2147483647\n",
+  "",
+  0
+ ],
+ "function_value_taking_a_copy": [
+  "100004\n7\n",
+  "",
+  0
+ ],
+ "async_function_values": [
+  "42 hi!\n10\n42\n",
+  "",
+  0
+ ],
+ "tail_calls_jump": [
+  "1000000\nfalse\naxxx\n5\n",
+  "",
+  0
+ ],
+ "become_through_a_thunk": [
+  "3000000\n",
+  "",
+  0
+ ],
+ "big": [
+  "6315 2116 true 9 6315\n",
+  "",
+  0
+ ],
+ "copies": [
+  "1 1 1 2 1\n2 1 70 2 70\n3 1 3276 2 3276\n4 1 135448 2 135448\n5 1 5248675 2 5248675\n6 1 9250248 2 9250248\n7 1 24549839 2 24549839\n8 1 10620466 2 10620466\n9 1 6137884 2 6137884\n15 1 22416187 2 22416187\n16 1 19960489 2 19960489\n31 1 13811120 2 13811120\n32 1 7957546 2 7957546\n33 1 23832808 2 23832808\n34 1 30358166 2 30358166\n35 1 27842256 2 27842256\n36 1 17999998 2 17999998\n39 1 23084512 2 23084512\n64 1 1385925 2 1385925\n67 1 19766564 2 19766564\n100 1 2956138 2 2956138\n",
+  "",
+  0
+ ],
+ "far_branches": [
+  "-8311915260622887055\n7\n",
+  "",
+  0
+ ]
+}
