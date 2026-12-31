@@ -41,7 +41,7 @@ This repository uses [Genbeya](https://github.com/genbeya/genbeya): the board is
 
 ## Every function has tests
 
-Every value-returning function in `examples/` carries `#test(args)[expected]` cases (the burn tests enforce it; in `selfhost/` the target is at least 80 % of them, reported and softly enforced: a warning, not a failure, D109, [[MYLA-184]]), so each file is its own regression suite (`myla test file.my`). Entry points and functions without a result are exempt. `test_examples_tests.py` enforces this for the examples.
+Every value-returning function in `examples/` carries `#test(args)[expected]` cases (the burn tests enforce it; in `selfhost/` the target is at least 80 % of them, reported and softly enforced: a warning, not a failure, D109, [[MYLA-184]]), so each file is its own regression suite (`myla test file.my`). In no module of `selfhost/`, `lib/` or `tools/` may the share fall (D990; `test_selfhost_coverage` fails and names the functions). A case has to fail when the function is wrong: what that takes, and how to check it, is on [[Development/Test-quality]]. Entry points and functions without a result are exempt. `test_examples_tests.py` enforces this for the examples.
 
 ## Regression corpus
 

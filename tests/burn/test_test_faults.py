@@ -14,6 +14,7 @@ _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 sys.path.insert(0, os.path.join(_REPO, "scripts"))
 
 import test_faults  # noqa: E402
+from ._native import ON_WINDOWS  # noqa: E402
 from ._tools import selfhost_tool  # noqa: E402
 
 # `clamp`'s cases never reach its upper bound or a bound itself; `half`'s
@@ -63,6 +64,7 @@ pub fun main() {
 '''
 
 
+@unittest.skipIf(ON_WINDOWS, "the script ends a run by its process group")
 class TestFaults(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -145,6 +147,15 @@ class TestFaults(unittest.TestCase):
         self.assertEqual(test_faults.tests_beside("lib/std/regex/syntax.my"), ["lib/std/regex/cases.my"])
         self.assertIn("tests/nn/layers_test.my", test_faults.tests_beside("lib/nn/layers.my"))
         self.assertEqual(test_faults.tests_beside("selfhost/ranges.my"), [])
+
+    def test_what_a_test_writes_stays_in_the_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = test_faults.scratch("lib/ui/menu.my", os.path.join(tmp, "c"))
+            self.assertFalse(os.path.islink(path))
+            self.assertTrue(os.path.islink(os.path.join(tmp, "c", "lib", "ui", "view.my")))
+            for folder in ("tests/ui/pictures", "lib/std", "build", "examples"):
+                here = os.path.realpath(os.path.join(tmp, "c", folder))
+                self.assertTrue(here.startswith(os.path.realpath(tmp)), folder)
 
     def test_a_run_ends_at_its_limit(self):
         r = test_faults.run(["sleep", "60"], _REPO, 0.3)

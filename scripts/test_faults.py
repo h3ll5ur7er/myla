@@ -31,7 +31,7 @@ The tests are the module's own `#test` cases, then every `--tests` file (for
 package of `lib/std` its `cases.my`, without being asked), then, for a fault
 nothing before noticed, the burn suites named with `--suite` or a shell
 `--command`, run in the copy of the repository. The copy is a tree of links
-with one real file in it; the checkout isn't touched. For a module of
+with one real file in it; what a test writes stays in the copy. For a module of
 `selfhost/` a suite builds its tools anew for each fault, a minute or two each:
 ask it of few (`--at`).
 
@@ -55,13 +55,17 @@ import json
 import os
 import random
 import re
-import resource
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+
+try:
+    import resource
+except ImportError:     # Windows, where the script doesn't run, but its tests are found
+    resource = None
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -426,22 +430,31 @@ def sample(faults: list[Fault], many: int, seed: int) -> list[Fault]:
 
 # ---- running the tests ----
 
+# the folders a run may put files into (a picture that differs is written
+# beside the pinned one): folders of the copy's own, links to their files
+OWN = ("examples", "lib", "selfhost", "tests", "tools")
+
+
 def scratch(module: str, root: str) -> str:
     """A copy of the repository in `root` in which only `module` (relative)
     is a file of its own: the rest are links. Returns the copy's path of it."""
-    at, there = REPO, root
-    os.makedirs(root, exist_ok=True)
-    parts = module.split("/")
-    for part in [*parts[:-1], None]:
-        for name in os.listdir(at):
-            if name not in (part, "build", ".git", parts[-1] if part is None else None):
-                os.symlink(os.path.join(at, name), os.path.join(there, name))
-        if part is not None:
-            at, there = os.path.join(at, part), os.path.join(there, part)
-            os.makedirs(there)
-    shutil.copy(os.path.join(at, parts[-1]), there)
     os.makedirs(os.path.join(root, "build"), exist_ok=True)
-    return os.path.join(there, parts[-1])
+    for name in os.listdir(REPO):
+        if name not in ("build", ".git", *OWN):
+            os.symlink(os.path.join(REPO, name), os.path.join(root, name))
+    for top in OWN:
+        for at, folders, files in os.walk(os.path.join(REPO, top)):
+            there = os.path.join(root, os.path.relpath(at, REPO))
+            os.makedirs(there, exist_ok=True)
+            for name in files:
+                os.symlink(os.path.join(at, name), os.path.join(there, name))
+            folders[:] = [f for f in folders if f not in ("node_modules", "__pycache__")]
+    path = os.path.join(root, module)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.lexists(path):
+        os.remove(path)
+    shutil.copy(os.path.join(REPO, module), path)
+    return path
 
 
 @dataclasses.dataclass
