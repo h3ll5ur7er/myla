@@ -547,8 +547,14 @@ class OnWayland(unittest.TestCase):
                 self.assertRegex(self.field("notes")[1], "^bbbb+$")
                 # the window's focus lost
                 self.keys(" a")
-                self.expect("notes", (self.field("notes")[0], "a"))
-                was = self.field("notes")[0]
+                # (how often it repeated is the machine's: what it typed is
+                # read once the keys after it are done)
+                end = time.monotonic() + 10
+                while self.field("notes")[1] != "a" and time.monotonic() < end:
+                    time.sleep(0.02)
+                was, composing = self.field("notes")
+                self.assertEqual(composing, "a")
+                self.assertRegex(was, "^<e><bbbb+>$")
                 self.focus(False)
                 self.expect("notes", (was + "a", ""))
                 self.focus(True)
