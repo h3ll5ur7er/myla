@@ -1,6 +1,7 @@
 // std.regex.cases: std.regex's cases, RE2's among them. No module imports it,
 // so no program loads it.
 
+import ..bytes as bytes_m
 from ..regex import Regex, Match, compile, escape
 from .dfa import DFA_MIN_TEXT
 from .syntax import parse
@@ -2286,6 +2287,16 @@ fun finds_all_with_text() {
     // `.` matches a byte, so a match can end inside a character
     let half = compiled("a.").find_all("aé")
     assert(half.len() == 1 && half[0].end == 2 && half[0].text.len() == 2, "a match inside a character")
+}
+
+// A pattern need not be UTF-8: half a character is a byte, outside a class.
+#test
+fun half_a_character() {
+    let half = bytes_m.to_str([195u8])
+    assert(all_spans(half, "aé") == "1-2", "the first byte of é")
+    assert(all_spans(half + "+", half + half) == "0-2", "repeated")
+    let past = bytes_m.to_str(['[' as uint8, 128u8, ']' as uint8])
+    assert(error_of(past) == "non-ASCII character in a class at 1", "the first byte past ASCII")
 }
 
 #test

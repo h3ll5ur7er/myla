@@ -27,6 +27,13 @@ pub enum Node {
 }
 
 // Whether `n` can match the empty string.
+#test(Node.Cat([Node.Empty, Node.Byte(97), Node.Look(1)]))[false] // one that can't is enough
+#test(Node.Cat([Node.Empty, Node.Look(1)]))[true]
+#test(Node.Alt([Node.Byte(97), Node.Empty]))[true]
+#test(Node.Alt([Node.Byte(97), Node.Set([])]))[false]
+#test(Node.Rep(Node.Byte(97), 0, 1, true))[true]
+#test(Node.Rep(Node.Group(Node.Byte(97), 1), 1, -1, true))[false]
+#test(Node.Rep(Node.Empty, 1, -1, true))[true]
 pub fun nullable(n: Node) -> bool {
     return match n {
         Empty => true
