@@ -15007,6 +15007,8 @@ fun standing(whole: Checker, last: Decl) -> Checker {
 #test("enum Option<T> { Some(T), None }\nfun f(o: Option<int>) -> int { let Some(x) = o else { return 1 }\nreturn x }")["ok"]
 #test("fun f(u: uint64) { match u { 18446744073709551615 => { }, 18446744073709551614 => { }, _ => { } } }")["ok"]
 #test("fun f(u: uint64) { match u { 18446744073709551615 => { }, 18446744073709551615 => { }, _ => { } } }")["1:80 unreachable match arm (earlier arms already cover it)"]
+// a lambda's parameter is no variable it captures
+#test("fun f() { let g = (x: int) => { x = 2 } }")["1:35 cannot assign to an immutable binding (declare it with 'var')"]
 fun said(src: str) -> str {
     match parse_source(src, 0) { Ok(p) => {}, Err(d) => { return format("does not parse: {}:{} {}", d.line, d.col, d.msg) } }
     return findings(checker_on(src))
