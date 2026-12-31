@@ -10172,6 +10172,7 @@ impl Checker {
     #test(at_end_beside("struct P { priv x: int, y: int }\nimpl P { priv fun h(self) -> int { return 1 }\nfun o(self) -> int { return self.h() } }\nfun mk() -> P { return P { x: 1, y: 2 } }", "fun f() { }"), "P", "y", 1, 1, no_span())[Ok(0)]
     #test(at_end("struct P { priv x: int, y: int }\nimpl P { priv fun h(self) -> int { return 1 }\nfun o(self) -> int { return self.h() } }\nfun mk() -> P { return P { x: 1, y: 2 } }\nfun f() { }"), "P", "x", 1, 1, no_span())[Ok(0)]
     #test(at_end_beside("struct P { priv x: int }\nimpl P { fun x(self) -> int { return self.x } }", "fun f() { }"), "P", "x", 1, 1, no_span())[Err(with_notes(terr(1, 1, "field 'x' of 'P' is private to package 'lib'"), [note_at("'x' is declared 'priv' at lib.my:1:12", 0, 0, no_span()), help_note("the method 'x()' of 'P' reads it")]))] // the getter is named
+    #test(at_end_beside("struct P { priv x: int }\nimpl P { fun x(self, k: int) -> int { return self.x } }", "fun f() { }"), "P", "x", 1, 1, no_span())[Err(with_notes(terr(1, 1, "field 'x' of 'P' is private to package 'lib'"), [note_at("'x' is declared 'priv' at lib.my:1:12", 0, 0, no_span())]))] // no getter
     fun check_priv_field(self, sname: str, field: str, line: int32, col: int32, sp: SrcSpan) -> Result<int32, CheckErr> {
         if self.priv_fields.len() == 0 { return Ok(0) }
         let (fl, fc) = match self.priv_fields.get(sname + "\t" + field) {
@@ -15566,6 +15567,10 @@ fun findings(c: Checker) -> str {
 #test("fun f(b: bool, n: int64) { }", "if b { 1i32 } else { n }", "")["1:22 the branches of an 'if' have incompatible types 'int32' and 'int64'"]
 #test("fun f(b: bool, xs: [int]) { }", "if b { [] } else { xs }", "")["[int32]"]
 #test("fun f(b: bool) { }", "if b { panic(\"\") } else { panic(\"\") }", "")["1:1 this 'if' is used as a value, but every branch diverges"]
+#test("struct P { g: int }\nfun f(p: P) { }", "p.g()", "")["1:4 type 'P' has no method 'g'"]
+#test("fun f() { }", "__spawn(\"\", 1)", "")["1:8 __spawn() argv must be a [str], found 'int32'"]
+#test("fun f() { }", "__run(\"\", 1)", "")["1:6 __run() argv must be a [str], found 'int32'"]
+#test("fun f() { }", "__run_with(\"\", 1, [\"\"])", "")["1:11 __run_with() takes a [str] for its argument 2, found 'int32'"]
 fun typed(src: str, e: str, want: str) -> str {
     var c = at_end(src)
     c.primitives = true    // the cases of the library's primitives are here too
