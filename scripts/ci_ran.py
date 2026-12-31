@@ -73,7 +73,7 @@ def compare(records: list[dict], local_only: dict[str, str]) -> tuple[list[str],
     parts = {short(t): p for r in records for t, p in r["parts"].items() if short(t) not in whole}
     if parts:
         told.append("Every machine that runs these skips a part of them:")
-        told += [f"  {t}: {n} parts, such as: {why.splitlines()[0]}" for t, (n, why) in sorted(parts.items())]
+        told += [f"  {t}: {n} parts, such as: {why.partition(chr(10))[0]}" for t, (n, why) in sorted(parts.items())]
     told.append(f"{len(ran)} tests ran, on {len(records)} records of {len({r['machine'] for r in records})} machines")
     return problems, told
 
