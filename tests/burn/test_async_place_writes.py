@@ -148,17 +148,20 @@ async fun asval(s: str) -> str {
 # awaited `var self` methods on a map's element in an actor's state: a struct,
 # an object with an async method and one with a plain one, under a string, a
 # number and a struct as the key, the key removed, replaced and the map grown
-# while the method waits (at `go`)
+# while the methods wait at the gate
 IN_A_MAP = """import std.task as task
 trait Source {
     async fun read(var self, n: int) -> int
     fun text(self) -> str
 }
-struct Nums { xs: [str], n: int }
+// a method says that it has begun, and waits until it may go on
+struct Gate { began: task.Channel<int>, go: task.Channel<int> }
+struct Nums { xs: [str], n: int, gate: Gate }
 impl Source for Nums {
     async fun read(var self, n: int) -> int {
         self.xs.push(f"r{n}")
-        await task.sleep(5)
+        let said = await self.gate.began.send(n)
+        let may = await self.gate.go.recv()
         self.n += n
         return self.n
     }
@@ -175,9 +178,10 @@ impl Source for Plain {
 #derive(Eq, Hash)
 struct Key { a: str, b: int }
 struct Slot { s: Nums }
-fun nums(x: str) -> Nums { return Nums { xs: [x], n: 1 } }
+fun nums(x: str, gate: Gate) -> Nums { return Nums { xs: [x], n: 1, gate: gate } }
+fun gate() -> Gate { return Gate { began: task.channel(4), go: task.channel(4) } }
 
-actor Hub { nums: [str: Nums], any_of: [int: any Source], keyed: [[Key: Nums]], slots: [str: Slot] }
+actor Hub { nums: [str: Nums], any_of: [int: any Source], keyed: [[Key: Nums]], slots: [str: Slot], gate: Gate }
 impl Hub {
     async fun of_nums(var self, k: str, n: int) -> int { return await self.nums[k + ""].read(n) }
     async fun of_any(var self, k: int, n: int) -> int { return await self.any_of[k].read(n) }
@@ -190,39 +194,41 @@ impl Hub {
     }
     fun grow(var self) {
         for i in 0..100 {
-            self.nums[f"g{i}"] = nums("g")
-            self.any_of[i + 10] = nums("g")
-            self.keyed[0][Key { a: "g", b: i }] = nums("g")
-            self.slots[f"g{i}"] = Slot { s: nums("g") }
+            self.nums[f"g{i}"] = nums("g", self.gate)
+            self.any_of[i + 10] = nums("g", self.gate)
+            self.keyed[0][Key { a: "g", b: i }] = nums("g", self.gate)
+            self.slots[f"g{i}"] = Slot { s: nums("g", self.gate) }
         }
     }
     fun replace(var self) {
-        self.nums["a"] = nums("new")
+        self.nums["a"] = nums("new", self.gate)
         self.any_of[1] = Plain { t: "new" }
-        self.keyed[0][Key { a: "k", b: 1 }] = nums("new")
-        self.slots["a"] = Slot { s: nums("new") }
+        self.keyed[0][Key { a: "k", b: 1 }] = nums("new", self.gate)
+        self.slots["a"] = Slot { s: nums("new", self.gate) }
     }
     fun text(self) -> str {
         return f"{self.nums.len()} {self.any_of.len()} {self.keyed[0].len()} {self.slots.len()}: " +
             self.nums["a"].text() + " " + self.any_of[1].text() + " " + self.keyed[0][Key { a: "k", b: 1 }].text() + " " + self.slots["a"].s.text()
     }
 }
-async fun all(h: Hub, n: int, meanwhile: int) -> str {
+async fun all(h: Hub, g: Gate, n: int, meanwhile: int) -> str {
     async let a = h.of_nums("a", n)
     async let b = h.of_any(1, n)
     async let c = h.of_keyed(Key { a: "k", b: 1 }, n)
     async let d = h.of_slots("a", n)
-    await task.sleep(1)
+    for i in 0..4 { let begun = await g.began.recv() }
     if meanwhile == 1 { await h.forget() }
     if meanwhile == 2 { await h.grow() }
     if meanwhile == 3 { await h.replace() }
+    for i in 0..4 { let sent = await g.go.send(1) }
     return f"{await a} {await b} {await c} {await d}"
 }
 async fun main() {
-    let kept = nums("k")
-    let h = Hub { nums: ["a": kept, "b": kept], any_of: [1: kept, 2: Plain { t: "t" }], keyed: [[Key { a: "k", b: 1 }: kept]], slots: ["a": Slot { s: kept }] }
+    let g = gate()
+    let kept = nums("k", g)
+    let h = Hub { nums: ["a": kept, "b": kept], any_of: [1: kept, 2: Plain { t: "t" }], keyed: [[Key { a: "k", b: 1 }: kept]], slots: ["a": Slot { s: kept }], gate: g }
     for meanwhile in 0..4 {
-        print(await all(h, meanwhile + 1, meanwhile))
+        print(await all(h, g, meanwhile + 1, meanwhile))
         print(await h.text())
     }
     print(await h.of_any(2, 7))
@@ -342,9 +348,11 @@ class AsyncPlaceWrites(unittest.TestCase):
             self.assertEqual(selfhost_run(path), (IN_A_MAP_SAYS, "", 0))
             self.assertEqual(build_and_run_full(Program(path)), (IN_A_MAP_SAYS, "", 0))
         if READS_X86:
-            # nothing left of the values put back, or of those they replace
-            begun = IN_A_MAP[:IN_A_MAP.index("async fun main")] + "async fun main() { await task.sleep(1) }\n"
-            self.assertEqual(cells_left(IN_A_MAP), cells_left(begun))
+            # nothing left of the values put back, or of those they replace:
+            # the same after three times the rounds
+            more = IN_A_MAP.replace("for meanwhile in 0..4", "for round in 0..12").replace("meanwhile + 1, meanwhile))", "round + 1, round % 4))")
+            self.assertNotEqual(more, IN_A_MAP)
+            self.assertEqual(cells_left(more), cells_left(IN_A_MAP))
 
     def test_a_key_that_isn_t_there(self):
         # before the method, and for a place inside the element after it, as
@@ -356,10 +364,12 @@ impl Hub {{
     fun spoil(var self) {{ {spoil} }}
 }}
 async fun main() {{
-    let h = Hub {{ nums: [:], slots: ["a": Slot {{ s: nums("s") }}] }}
+    let g = gate()
+    let h = Hub {{ nums: [:], slots: ["a": Slot {{ s: nums("s", g) }}] }}
     async let got = h.go()
-    await task.yield()
+    let begun = await g.began.recv()
     await h.spoil()
+    let sent = await g.go.send(1)
     print(await got)
 }}
 """
