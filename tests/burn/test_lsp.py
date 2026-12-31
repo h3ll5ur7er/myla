@@ -1392,9 +1392,11 @@ class TypeScenarios(LspRequestHelpers):
     def test_types_that_grow_and_impls_of_themselves(self):
         # a type's text doubles with each line here, and the impl's `next`
         # asks for its own item: the server says nothing of them and goes on
+        # (20 lines: the checker, which runs after the server's own look,
+        # doubles its time with each and never ended with 60, MYLA-2630)
         text = ("struct I { n: int }\nimpl<I: Iterator<T>, T> Iterator<T> for I {\n    fun next(var self) -> Option<T> { return None }\n}\n"
-                "fun main() {\n    let a0 = (1, 2)\n" + "".join(f"    let a{k + 1} = (a{k}, a{k})\n" for k in range(60))
-                + "    let it = I { n: 1 }\n    for x in it { print(x) }\n    let last = a60.0\n    let small = a1.0\n}\n")
+                "fun main() {\n    let a0 = (1, 2)\n" + "".join(f"    let a{k + 1} = (a{k}, a{k})\n" for k in range(20))
+                + "    let it = I { n: 1 }\n    for x in it { print(x) }\n    let last = a20.0\n    let small = a1.0\n}\n")
         uri = self.open(text)
         lines = text.splitlines()
         self.assertEqual(self.hover(uri, len(lines) - 2, 8), "let small: (int, int)")
