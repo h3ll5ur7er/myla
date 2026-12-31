@@ -106,6 +106,7 @@ fun main() {
 
 - The block starts on the line of the call. One expression alone is the function's value; otherwise write `return`.
 - If the function takes parameters, the block is one lambda that names them.
+- For a generic function, write the types of the block's parameters, `{ (n: int) => … }`, or the call's type arguments, `f<int>() { (n) => … }`, when no other argument says them.
 - With no other arguments the parentheses can go: `twice { 3 }`.
 - In the head of an `if`, `while`, `for` or `match`, put the whole call in parentheses.
 

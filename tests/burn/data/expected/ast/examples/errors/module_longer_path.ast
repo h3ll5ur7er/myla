@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "image" "image"]) nil "image" false)
+(fun "main" [] nil (block []) [] [] nil false)

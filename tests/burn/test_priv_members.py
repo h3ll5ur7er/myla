@@ -40,7 +40,9 @@ test's own (the real lib/ui marks nothing until MYLA-1481):
   folder's (a package's `src/`: the folder above it); a folder whose name is
   no package name is an error there, which says to set one; the program is
   named the same way, so a package reaching its `priv` member is told
-  `private to package '<name>'`, and a program without a name still runs.
+  `private to the program '<name>'`, and a program without a name still runs;
+- a `--package` of the program's own name is another package, and a message
+  about either's `priv` member says which it means (D988, MYLA-1505).
 """
 from __future__ import annotations
 
@@ -949,8 +951,8 @@ class PrivMembers(unittest.TestCase):
 
     def test_the_program_is_a_package_with_a_name(self):
         # a package reaching a `priv` member of the program names the
-        # program's package: its folder's name, or its myla.toml's
-        message = "type error: field 'n' of 'counter.Counter' is private to package '{}'"
+        # program: by its folder's name, or its myla.toml's
+        message = "type error: field 'n' of 'counter.Counter' is private to the program '{}'"
         main, peek = self.program_with_a_peeking_package("inventory", src=False)
         proc = self.bare("check", main, "--package", f"peek={peek}")
         self.assertTrue(proc.stderr.startswith(message.format("inventory")), proc.stderr)
@@ -968,6 +970,19 @@ class PrivMembers(unittest.TestCase):
         proc = self.bare("check", main, "--package", f"peek={peek}")
         self.assertTrue(proc.stderr.startswith("type error: field 'n' of 'counter.Counter' is private to the program"),
                         proc.stderr)
+
+    def test_a_package_of_the_program_s_name(self):
+        # `--package app=…` beside a program named `app` (D988, MYLA-1505):
+        # each reaches for the other's `priv` field
+        main, _ = self.program_with_a_peeking_package("app", src=False)
+        package = os.path.join(self._tmp.name, "app_package")
+        self._write(package, {"app.my": "from counter import Counter\npub struct P {\n    priv n: int,\n}\npub fun p() -> P {\n    return P { n: 1 }\n}\n"
+                                        "pub fun peek(c: Counter) -> int {\n    return c.n\n}\n"})
+        self._write(os.path.dirname(main), {"main.my": "import app\nfrom .counter import counter\nfun main() {\n    print(app.peek(counter()))\n    print(app.p().n)\n}\n"})
+        proc = self.bare("check", main, "--package", f"app={package}")
+        self.assertEqual([line for line in proc.stderr.splitlines() if "error: " in line and "private" in line],
+                         ["type error: field 'n' of 'app.P' is private to package 'app'",
+                          "type error: field 'n' of 'counter.Counter' is private to the program 'app'"], proc.stderr)
 
     def test_the_harness_reports_a_priv_field_as_the_interpreter_does(self):
         path = self.program("tested.my", TESTED)

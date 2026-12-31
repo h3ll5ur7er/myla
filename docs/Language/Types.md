@@ -179,7 +179,7 @@ What works with which type:
 | integers, floats | yes | yes | yes | yes |
 | `char`, `str` | yes | yes | yes | yes |
 | `bool` | yes | no | yes | yes |
-| struct, enum | with `#derive(Eq)` | with `impl Ord` | with `impl Format` | with `#derive(Eq, Hash)` |
+| struct, enum | with `#derive(Eq)` | with `#derive(Eq, Ord)` or `impl Ord` | with `impl Format` | with `#derive(Eq, Hash)` |
 | `Option`, `Result` | when their content has `==` | no | no | when their content can be a key |
 | tuple, list | when their elements have `==` | no | no | when their elements can be keys |
 | `()` | yes | no | no | yes |

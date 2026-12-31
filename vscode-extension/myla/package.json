@@ -427,10 +427,12 @@
     "test:unit": "node --experimental-strip-types --test \"test/unit/*.test.ts\"",
     "pretest:browser": "npm run build",
     "test:browser": "node --experimental-strip-types --test test/browser/preview.browser.mjs",
+    "pretest:e2e": "npm run build",
+    "test:e2e": "node test/e2e/run.mjs",
     "package": "vsce package"
   },
   "dependencies": {
-    "vscode-languageclient": "^10.1.2"
+    "vscode-languageclient": "^12.0.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

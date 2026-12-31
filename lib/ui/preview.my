@@ -49,6 +49,11 @@ pub enum Command {
     Tree
     // the whole picture again, in the next frame (a panel shown again)
     Redraw
+    // the host's clipboard is the preview's from now on: a paste asks for
+    // its text (`Shown.Pasting`), which `Clipboard` answers
+    Bridge
+    // the text on the host's clipboard
+    Clipboard(str)
     // the end
     Quit
 }
@@ -62,6 +67,10 @@ pub enum Shown {
     Tree([Semantic])
     // the pointer's shape changed (std.window's `Cursor`)
     Pointer(Cursor)
+    // the program put this text on the clipboard
+    Copied(str)
+    // a paste waits for the host's `Clipboard` (after a `Bridge` only)
+    Pasting
 }
 
 pub struct Session {
@@ -318,6 +327,10 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
     var rt = start
     var w = win
     let show = s.show
+    // whether the clipboard is the host's (`Bridge`), and whether it was
+    // asked for the text of the paste that waits
+    var bridged = false
+    var asked = false
     var going = true
     while going {
         // listened to before looking: a post after the look ends the wait
@@ -351,6 +364,13 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
                             await show(Shown.Tree(semantics(rt.nodes, rt.ui.marks)))
                         }
                         Redraw => { rt.full = true }
+                        Bridge => { bridged = true }
+                        Clipboard(t) => {
+                            // the paste that waits, if one does, takes it
+                            let put = await w.set_clipboard(t)
+                            await rt.clip_with(w)
+                            asked = false
+                        }
                         Quit => { going = false }
                     }
                     // the window's events now, so that a later command
@@ -363,7 +383,15 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
                             _ => {
                                 rt.tick(w.now())
                                 await rt.event(e)
-                                await rt.clip_with(w)
+                                if let Some(t) = rt.ui.copy_out {
+                                    await show(Shown.Copied(t))
+                                }
+                                if !bridged || rt.ui.paste_into <= 0 {
+                                    await rt.clip_with(w)
+                                } else if !asked {
+                                    asked = true
+                                    await show(Shown.Pasting)
+                                }
                                 if rt.ui.cursor != w.cursor() {
                                     w.set_cursor(rt.ui.cursor)
                                     await show(Shown.Pointer(rt.ui.cursor))

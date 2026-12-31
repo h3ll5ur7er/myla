@@ -11,6 +11,7 @@
 
 from .checker import Type
 from .ir import IrFunc, IrBlock, Inst, Intrinsic, Term, Slot, inst_uses, inst_defs, term_uses, def_counts, use_counts, touches, ir_func_of  // the last: IR for #test cases
+from .ir_text import ir_of, ir_changes, used_slots
 from .ssa import rename_uses, rename_term
 from .vector_ops import is_vector, vector_type, VECTOR_BYTES
 
@@ -330,4 +331,55 @@ fun cleared_narrows(f0: IrFunc) -> IrFunc {
         }
     }
     return f
+}
+
+// --- Tests ------------------------------------------------------------------
+
+// What `by_value` changes in a body: $0 is its result, a vector, $1 a vector
+// it takes, both by address, $2 a vector passed as its own bytes.
+#test("%t0 = load $1; %t1 = load.16 [%t0]; %t2 = load $0; store.16 [%t2], %t1; %t3 = load $0; ret %t3")["$0 std$simd$float32x4 arg 0 => std$simd$float32x4 size 16\n$1 std$simd$float32x4 arg 1 => std$simd$float32x4 arg 1 size 16\nL0: %t0 = load $1; %t1 = load.16 [%t0 + 0]; %t2 = load $0; store.16 [%t2 + 0], %t1; %t3 = load $0; ret %t3 => %t1 = load $1; store $0, %t1; %t4 = load $0; ret %t4"]
+#test("%t0 = load $1; %t1 = load.16 [%t0]; ret")["$1 std$simd$float32x4 arg 1 => std$simd$float32x4 arg 1 size 16\nL0: %t0 = load $1; %t1 = load.16 [%t0 + 0] => %t1 = load $1"]
+#test("%t0 = load $1; %t1: float32 = load.4 [%t0 + 4]; ret")[""] // one of its lanes
+#test("%t0 = load $1; %t1 = load.16 [%t0]; store.16 [%t0], %t1; ret")[""] // it is written
+#test("%t2 = load $0; %t1 = load.16 [%t2]; store.16 [%t2], %t1; ret %t2")[""] // the result is read
+#test("%t2 = load $0; %t0 = load $1; store [%t2 + 0], %t0; ret %t2")[""] // the address itself stored
+#test("%t2 = load $0; store.16 [%t2], %t2; ret %t2")[""]
+#test("%t0 = load $1; %t0 = load $0; %t1 = load.16 [%t0]; ret")[""] // from one of two
+#test("%t0 = load $1; %t1 = load.16 [%t0]; store $1, %t0; ret")[""]
+#test("%t0 = load $1; %t1 = load.16 [%t0]; %t2 = addr $1; ret")[""]
+#test("%t0 = load $1; ret %t0")[""] // (only the result's address is given back)
+#test("%t0 = load $0; br %t0, L1, L1; L1: ret")[""]
+fun value_changes(src: str) -> str {
+    let f = ir_of(used_slots("$0 float32x4 as __sret arg 0; $1 float32x4 arg 1; $2 float32x4 arg 2 size 16 inline; ", src) + "L0: " + src)
+    return ir_changes(f, by_value(f))
+}
+
+// What `settled_vectors` changes: $0 and $1 are vectors, $2 one that comes as
+// a parameter, $3 a list; %t8 and %t9 are vectors from elsewhere.
+#test("%t0 = addr $0; store.16 [%t0], %t9; init $0; %t1 = addr $0; %t2 = load.16 [%t1]; store.16 [%t7], %t2; ret")["L0: %t0 = addr $0; store.16 [%t0 + 0], %t9; init $0; %t1 = addr $0; %t2 = load.16 [%t1 + 0] => store $0, %t9; %t2 = load $0"]
+#test("%t0 = addr $0; store.16 [%t0], %t9; call f(%t0); ret")[""] // a call takes the address
+#test("%t0 = addr $0; store.16 [%t0], %t9; ret %t0")[""]
+#test("%t0 = addr $0; store.16 [%t0], %t9; %t1: float32 = load.4 [%t0 + 4]; ret %t1")[""] // a lane of it
+#test("%t0 = addr $0; store.16 [%t0], %t9; %t0 = addr $1; %t2 = load.16 [%t0]; store.16 [%t7], %t2; ret")[""] // the address of one of two
+#test("%t0 = addr $2; %t2 = load.16 [%t0]; store.16 [%t7], %t2; ret")[""] // a parameter keeps its place
+#test("store $0, %t9; store $0, %t8; %t2 = load $0; store.16 [%t7], %t2; ret")[""] // written twice
+#test("%t2 = load $0; store $0, %t9; store.16 [%t7], %t2; ret")[""] // read before it is written
+#test("store $0, %t9; jmp L1; L1: %t2 = load $0; store.16 [%t7], %t2; ret")[""] // read in another block
+#test("%t9 = load.16 [%t7]; %t9 = load.16 [%t6]; store $0, %t9; %t2 = load $0; store.16 [%t7], %t2; ret")[""] // what was stored is written twice
+#test("%t2 = load $1; store $0, %t9; %t2 = load $0; store.16 [%t7], %t2; ret")[""]
+#test("store $0, %t9; %t2 = load $0; store $1, %t2; %t3 = load $1; store.16 [%t7], %t3; ret")["$1 std$simd$float32x4 size 16 => std$simd$float32x4 size 0\nL0: store $1, %t2; %t3 = load $1; store.16 [%t7 + 0], %t3 => store.16 [%t7 + 0], %t2"] // through both
+#test("%t1 = load.16 [%t7]; %t2 = %t1; %t3 = intr vec add float32x4(%t2, %t9); ret")["L0: %t1 = load.16 [%t7 + 0]; %t2 = %t1; %t3 = intr vec add float32x4(%t2, %t9) => "] // nothing reads the last, nor then the others
+#test("%t1 = load.16 [%t7]; %t2 = intr vec sum float32x4(%t1); ret")[""] // a number that nothing reads stays
+#test("%t3 = load $3; ret")[""]
+#test("frame; %t1 = load.16 [%t7]; ret")[""]
+#test("%t1 = intr vec shr uint16x8 8(%t8); %t2 = intr vec shr uint16x8 1(%t9); %t3 = intr vec narrow uint16x8(%t1, %t2); store.16 [%t7], %t3; ret")["L0: %t3 = intr vec narrow uint16x8(%t1, %t2) => %t3 = intr vec narrow_clear uint16x8(%t1, %t2)"] // their top bits are 0
+#test("%t1 = intr vec shr uint16x8 8(%t8); %t3 = intr vec narrow uint16x8(%t1, %t9); store.16 [%t7], %t3; ret")[""] // one's aren't
+#test("%t1 = intr vec shr uint16x8 8(%t8); %t3 = intr vec narrow uint16x8(%t9, %t1); store.16 [%t7], %t3; ret")[""]
+#test("%t1 = intr vec shr uint16x8 0(%t8); %t3 = intr vec narrow uint16x8(%t1, %t1); store.16 [%t7], %t3; ret")[""] // shifted by nothing
+#test("%t1 = intr vec shl uint16x8 8(%t8); %t3 = intr vec narrow uint16x8(%t1, %t1); store.16 [%t7], %t3; ret")[""]
+#test("%t1 = intr vec shr int16x8 8(%t8); %t3 = intr vec narrow int16x8(%t1, %t1); store.16 [%t7], %t3; ret")[""] // the sign's
+#test("%t1 = load.16 [%t7]; %t1 = intr vec shr uint16x8 8(%t8); %t3 = intr vec narrow uint16x8(%t1, %t1); store.16 [%t7], %t3; ret")[""]
+fun settles(src: str) -> str {
+    let f = ir_of(used_slots("$0 float32x4 size 16; $1 float32x4 size 16; $2 float32x4 arg 0 size 16; $3 [int]; ", src) + "%t7: ptr; %t8: uint16x8; %t9: float32x4; L0: " + src)
+    return ir_changes(f, settled_vectors(f))
 }

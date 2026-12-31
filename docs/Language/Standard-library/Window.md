@@ -185,13 +185,52 @@ async fun main() {
 | `set_clipboard(text: str) -> Result<(), WindowError>` (async) | puts text on the clipboard |
 | `clipboard() -> Result<str, WindowError>` (async) | the text on it, `""` if there is none |
 | `set_selection(text: str)`, `selection()` (async) | the same for what a middle click pastes on Linux |
+| `set_clipboard_data(formats: [(str, [uint8])]) -> Result<(), WindowError>` (async) | puts [a picture, a page or files](#more-than-text) on the clipboard |
+| `clipboard_data(format: str) -> Result<Option<[uint8]>, WindowError>` (async) | what is on it in that format; `None` if it isn't there so |
+| `clipboard_formats() -> Result<[str], WindowError>` (async) | the formats it has |
 | `set_cursor(c: Cursor)`, `cursor() -> Cursor` | the shape of the mouse pointer |
 | `set_frame_colors(dark: bool, caption: Option<Color> = None, text: Option<Color> = None, border: Option<Color> = None)` | the colours of the title bar, where the system allows it |
 | `frame_colors() -> FrameColors` | what was asked for: `dark`, `caption`, `text`, `border`; `no_frame_colors()` is the system's own look |
 
-A `Cursor` is `Arrow`, `Text`, `Hand`, `ResizeHorizontal`, `ResizeVertical`, `ResizeTopLeft`, `ResizeTopRight`, `Move`, `NotAllowed`, `Wait`, `Progress` or `Crosshair`.
+A `Cursor` is `Arrow`, `Text`, `Hand`, `ResizeHorizontal`, `ResizeVertical`, `ResizeTopLeft`, `ResizeTopRight`, `Move`, `NotAllowed`, `Wait`, `Progress` or `Crosshair`. `Hidden` shows none, for instance while the user types. `Picture(CursorImage { image: img, x: 8, y: 8 })` shows an image of your own, in the window's pixels; `x` and `y` say which pixel of it points. Keep it below 128 by 128, as browsers show no larger ones.
 
-Use the clipboard in the task that reads the events. Reading may take a moment, because another program has to answer; after `CLIPBOARD_WAIT_MS` (2 seconds) it is given up.
+Use the clipboard in the task that reads the events. Reading may take a moment, because another program has to answer; when nothing comes for `CLIPBOARD_WAIT_MS` (2 seconds), it is given up.
+
+### More than text
+
+A program that copies a picture or a formatted text offers it in several *formats*, and the program that pastes takes the one it knows best. A format is a MIME name with its bytes: `image/png`, `text/html`, `text/uri-list` for files. `text/plain` is the plain text, in UTF-8.
+
+```myla
+import std.bytes as bytes
+import std.window as window
+
+#main
+async fun main() {
+    var w = window.headless(32, 16, 1.0)
+    let _ = await w.set_clipboard_data([("text/html", bytes.from_str("<b>Hello</b>")), ("text/plain", bytes.from_str("Hello"))])
+    print((await w.clipboard()).unwrap_or(""))
+    for format in (await w.clipboard_formats()).unwrap_or([]) { print(format) }
+
+    let _ = await w.set_clipboard_data([("text/uri-list", window.file_list(["/tmp/my notes.txt"]))])
+    if let Ok(Some(list)) = await w.clipboard_data("text/uri-list") {
+        for path in window.file_list_paths(list) { print(path) }
+    }
+}
+// output:
+// Hello
+// text/html
+// text/plain
+// /tmp/my notes.txt
+```
+
+| Function | Gives |
+| --- | --- |
+| `file_list(paths: [str]) -> [uint8]` | files as `text/uri-list` has them; the paths are absolute |
+| `file_list_paths(list: [uint8]) -> [str]` | the paths in such a list |
+
+For a picture, `png.encode(img)` of [[Language/Standard-library/Png]] makes the bytes, and `png.decode` reads them.
+
+This works on Linux. On Windows and in a web page, only the plain text gets to the clipboard; for any other format you get `Unsupported`.
 
 ## Without the system's title bar
 
@@ -307,6 +346,7 @@ A `WindowError` can be printed; `message()` says it in words.
 ## On each system
 
 - **Linux**: the window opens on the Wayland desktop that `WAYLAND_DISPLAY` names, else on the X11 display that `DISPLAY` names. `MYLA_WINDOW=x11` or `MYLA_WINDOW=wayland` chooses one; `shown_by()` tells which it is. Whether the title bar takes your colours depends on the desktop. A few old window managers keep their title bar when you ask for none; `state().framed` says so.
+- **On X11**: what your program copied stays on the clipboard after it ends if the desktop has a clipboard manager, as most do. Close the window with `close()`, which hands it over.
 - **On Wayland**: the window appears with its first picture. `width` and `height` are points: on a screen of scale 2 the first `Resize` is twice as large. GNOME draws no title bar around any window, so yours can't be moved or closed with the mouse unless you draw one; `lacks_frame()` tells you. (The UI library does it for you.) Nobody learns where a window is on the screen: `origin()` is `None`. On a touch screen the first finger is the left button; further fingers do nothing.
 - **Windows**: on Windows 11 the title bar takes your colours, on Windows 10 only light or dark. Start the program with `myla run`, not `myla interp`.
 - **A web page**: a program built for `wasm32-wasi` draws into the page. The page loads `tools/wasm/window_host.mjs` and calls `runWindowProgram`; `canRunWindows()` tells whether the browser can do it. There is one window for each program, `framed: false` changes nothing, the clipboard needs the browser's permission, and a long computation without `await` freezes the page.

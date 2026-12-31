@@ -103,8 +103,8 @@ What a host gives a preview and gets back, in `ui.preview` (not in the facade):
 | Item | Does |
 | --- | --- |
 | `struct Session { commands: task.Channel<Command>, bell: Notifier, faces: Typeface, theme: Theme, own_theme: bool, width: int, height: int, scale: float, show: async (Shown) -> () }` | The host's side: it posts commands and notifies `bell`; the loop shows frames and trees through `show` |
-| `enum Command { Input(Event), Resize(int, int, float), Retheme(Theme), Tree, Redraw, Quit }` | A window event (positions in points), a size in points and a scale (0: kept), a theme, the tree, the whole picture again, the end |
-| `enum Shown { Frame(Image8, image.Rect, float), Tree([Semantic]), Pointer(Cursor) }` | A frame's whole picture, the rectangle that changed (pixels, the union of the damage) and the scale; the semantic tree; the pointer's shape changed |
+| `enum Command { Input(Event), Resize(int, int, float), Retheme(Theme), Relocale(str), Tree, Redraw, Bridge, Clipboard(str), Quit }` | A window event (positions in points), a size in points and a scale (0: kept), a theme, a locale, the tree, the whole picture again, the clipboard is the host's, its text, the end |
+| `enum Shown { Frame(Image8, image.Rect, float), Tree([Semantic]), Pointer(Cursor), Copied(str), Pasting }` | A frame's whole picture, the rectangle that changed (pixels, the union of the damage) and the scale; the semantic tree; the pointer's shape changed; the program copied a text; after a `Bridge`, a paste waits for the host's `Clipboard` |
 | `serve_model<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], s: Session)` | `async`: the loop `run` calls: the model on a headless window of the session's size, the frame clock in real time, until `Quit` |
 | `serve_slots<S: Model<M, D>, M, D>(model: S, deps: D, first: [M], slots: [SlotStart], s: Session)` | `async`: `serve_model`, the slots `slots` started after `first` |
 

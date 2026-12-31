@@ -171,6 +171,8 @@ const TOOLBAR = {
   ],
   preview: "counter_at_three",
   themeChoice: "follow",
+  locale: "",
+  locales: ["qps", "de-CH"],
   scale: 1,
   size: null,
   ownSize: { width: 200, height: 120 },
@@ -332,6 +334,8 @@ test("the preview page in Chromium", { skip: (!playwright && "playwright isn't i
     await toPage(page, { type: "toolbar", toolbar: TOOLBAR });
     await page.evaluate(() => (window.__posted = []));
     await page.selectOption("#theme", "dark");
+    assert.deepEqual(await page.locator("#locale option").allTextContents(), ["Own language", "Pseudo (qps)", "de-CH"]);
+    await page.selectOption("#locale", "qps");
     await page.selectOption("#scale", "2");
     await page.selectOption("#size", "390x844");
     await page.selectOption("#size", "custom");
@@ -341,6 +345,7 @@ test("the preview page in Chromium", { skip: (!playwright && "playwright isn't i
     await page.click("#reload");
     assert.deepEqual(await page.evaluate(() => window.__posted), [
       { type: "theme", choice: "dark" },
+      { type: "locale", locale: "qps" },
       { type: "size", size: null, scale: 2 },
       { type: "size", size: { width: 390, height: 844 }, scale: 2 },
       { type: "size", size: { width: 200, height: 120 }, scale: 2 },

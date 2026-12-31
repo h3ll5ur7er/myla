@@ -299,6 +299,63 @@ class ServingTests(unittest.TestCase):
         # the pointer over the field: an I-beam, said once (MYLA-1219)
         self.assertEqual([json.loads(g)["cursor"] for g in s.got if '"cursor"' in g], ["text"])
 
+    def focused_field(self, s: Session) -> tuple[float, float]:
+        """`the_form`'s field clicked: where it is."""
+        self.hello_and_first(s, "the_form")
+        field = self.tree_node(s, "name")
+        x, y = field["x"] + field["w"] / 2, field["y"] + field["h"] / 2
+        s.send({"pointer": "down", "x": x, "y": y})
+        s.send({"pointer": "up", "x": x, "y": y})
+        return x, y
+
+    def test_the_clipboard_is_the_program_s_own_without_a_bridge(self) -> None:
+        s = self.start("the_form")
+        self.focused_field(s)
+        s.send({"text": "Ada"})
+        for key in ("a", "c", "end", "v"):
+            s.send({"key": key, "mods": "" if key == "end" else "ctrl"})
+        self.assertEqual(s.expect("clipboard"), "Ada")          # the copy is said, for who wants it
+        self.assertEqual(self.tree_node(s, "name")["value"], "AdaAda")
+        self.assertFalse([g for g in s.got if '"paste"' in g], "a client that didn't ask for the bridge is asked for nothing")
+
+    def test_a_client_that_bridges_the_clipboard_is_asked_for_a_paste_s_text(self) -> None:
+        # MYLA-1455: the editor's clipboard, not the program's
+        s = self.start("the_form")
+        s.send({"bridge": "clipboard"})
+        self.focused_field(s)
+        s.send({"text": "Ada"})
+        for key in ("a", "c", "end", "v"):
+            s.send({"key": key, "mods": "" if key == "end" else "ctrl"})
+        self.assertEqual(s.expect("clipboard"), "Ada")
+        self.assertIs(s.expect("paste"), True)
+        self.assertEqual(self.tree_node(s, "name")["value"], "Ada", "it waits for the client's text")
+        s.send({"clipboard": ' "Lovelace" ü'})
+        self.assertEqual(self.tree_node(s, "name")["value"], 'Ada "Lovelace" ü')
+        # asked again for each paste, not answered from the last
+        s.send({"key": "v", "mods": "ctrl"})
+        self.assertIs(s.expect("paste"), True)
+        s.send({"clipboard": ""})
+        s.send({"text": "!"})
+        self.assertEqual(self.tree_node(s, "name")["value"], 'Ada "Lovelace" ü!')
+        self.assertEqual(len([g for g in s.got if '"paste"' in g]), 2)
+
+    def test_a_locale_switch(self) -> None:
+        # MYLA-1643: lib/ui's own words, in the field's context menu
+        s = self.start("the_form")
+        x, y = self.focused_field(s)
+        s.send({"pointer": "down", "x": x, "y": y, "button": "right"})
+        s.send({"pointer": "up", "x": x, "y": y, "button": "right"})
+
+        def labels() -> list[str]:
+            s.send({"tree": True})
+            return [n["label"] for n in s.expect("tree")["nodes"]]
+        self.assertIn("Paste", labels())
+        for tag, word in (("fr", "Coller"), ("de-CH", "Einfügen"), ("", "Paste")):
+            s.send({"locale": tag})
+            got = labels()
+            self.assertIn(word, got)
+            self.assertEqual("Paste" in got, word == "Paste", got)
+
     def test_a_resize_lays_out_again(self) -> None:
         s = self.start("still")
         self.hello_and_first(s, "still")

@@ -210,6 +210,7 @@ class Fake(Peer):
         self.log: list[tuple[str, list]] = []
         self.pools: dict[int, mmap.mmap] = {}
         self.buffers: dict[int, tuple[mmap.mmap, int, int, int, int]] = {}
+        self.gone: list[int] = []       # the buffers destroyed
         self.pending: dict = {"damage": []}
         self.shown = 0                  # the buffer on the screen
         self.size = (0, 0)
@@ -289,6 +290,9 @@ class Fake(Peer):
 
     def on_wl_shm_pool_create_buffer(self, pool: int, buf: int, offset: int, w: int, h: int, stride: int, fmt: int) -> None:
         self.buffers[buf] = (self.pools[pool], w, h, stride, fmt)
+
+    def on_wl_buffer_destroy(self, buf: int) -> None:
+        self.gone.append(buf)
 
     def on_wl_surface_attach(self, surface: int, buf: int, x: int, y: int) -> None:
         self.pending["buffer"] = buf

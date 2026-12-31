@@ -180,7 +180,8 @@ class Imports(unittest.TestCase):
         got = self.imports(PROGRAM)
         self.assertEqual([i for i in got if not i.startswith("wasi_snapshot_preview1.")],
                          ["myla_window." + n for n in ("open", "size", "present", "take", "title", "frame", "cursor",
-                                                       "clipboard_set", "clipboard_get", "grab", "close", "access", "text_input")])
+                                                       "clipboard_set", "clipboard_get", "grab", "close", "access", "text_input",
+                                                       "cursor_picture")])
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -264,6 +265,41 @@ class Canvas(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("MYLA_WINDOW", "MYLA_CANVAS"))}
         p = subprocess.run([*NODE, under_the_runner(wasm)], capture_output=True, text=True, timeout=120, cwd=_REPO, env=env)
         self.assertEqual((p.stdout, p.stderr, p.returncode), (MISFITS_OUT, "", 0))
+
+    def test_no_pointer_and_one_of_the_programs_own(self):
+        source = """import std.window as window
+import std.image as image
+from std.image import Layout
+from std.window import Cursor, CursorImage
+
+#main
+async fun main() {
+    var w = window.open("pointer", 40, 30).expect("no window")
+    PUT
+    w.close()
+}
+"""
+        own = """var img = image.new<uint8>(2, 1, Layout.Rgba, 9u8)
+    img.data[4] = 200u8
+    w.set_cursor(Cursor.Picture(CursorImage { image: img, x: 1, y: 7 }))"""
+        clear = """let none = image.new<uint8>(0, 0, Layout.Gray, 0u8)
+    w.set_cursor(Cursor.Picture(CursorImage { image: none, x: 1, y: 7 }))"""
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("MYLA_WINDOW", "MYLA_CANVAS"))}
+        for name, put, want in [("hidden", "w.set_cursor(Cursor.Hidden)", ("none", None)),
+                                ("own", own, ("picture 2x1 1,0", [9, 9, 9, 9, 200, 9, 9, 9])),
+                                ("clear", clear, ("picture 1x1 0,0", [0, 0, 0, 0]))]:
+            with self.subTest(name), tempfile.TemporaryDirectory(dir=self.tmp.name) as tmp:
+                src = os.path.join(tmp, "pointer.my")
+                with open(src, "w", encoding="utf-8") as fh:
+                    fh.write(source.replace("PUT", put))
+                wasm = os.path.join(tmp, "pointer.wasm")
+                build_wasm(src, wasm)
+                p = subprocess.run([*NODE, under_the_runner(wasm)], capture_output=True, text=True, timeout=120, cwd=_REPO,
+                                   env={**env, "MYLA_CANVAS_FRAMES": tmp})
+                self.assertEqual((p.stdout, p.stderr, p.returncode), ("", "", 0))
+                with open(os.path.join(tmp, "page.json"), encoding="utf-8") as fh:
+                    host = json.load(fh)
+                self.assertEqual((host["cursor"], host["cursorPicture"]), want)
 
     def test_the_close_ends_it(self):
         events = [([4, 8, 8, 0], "move 1 1"), ([8, 0, 0, 0], "close")]
@@ -351,6 +387,46 @@ fun main() {
         self.assertEqual(json.loads(p.stdout), {
             "visitor": {"exit": 0, "stdout": "de-CH\nAmerica/St_Johns 2026-05-28T17:56:40-02:30\n", "stderr": ""},
             "asked": {"exit": 0, "stdout": "fr\nAsia/Tokyo 2026-05-29T05:26:40+09:00\n", "stderr": ""}})
+
+    def test_a_programs_own_pointer(self):
+        """A picture of 8 by 4 at the scale 2, its left half clear: the style
+        the browser takes, and the picture in it."""
+        script = """
+const { readFileSync } = require("node:fs");
+const { chromium } = require("playwright");
+(async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage();
+  await page.route("http://page/**", (route) => {
+    const name = new URL(route.request().url()).pathname.slice(1);
+    return name === "" ? route.fulfill({ contentType: "text/html", body: "<canvas></canvas>" })
+      : route.fulfill({ contentType: "text/javascript", body: readFileSync(`tools/wasm/${name}`, "utf8") });
+  });
+  await page.goto("http://page/");
+  const got = await page.evaluate(async () => {
+    const { PageCanvas } = await import("http://page/window_host.mjs");
+    const canvas = document.querySelector("canvas");
+    const host = Object.assign(Object.create(PageCanvas.prototype), { canvas, scale: 2 });
+    const rgba = new Uint8ClampedArray(8 * 4 * 4);
+    for (let i = 0; i < 32; i++) if (i % 8 >= 4) rgba.set([200, 0, 0, 255], i * 4);
+    host.showCursorPicture(rgba, 8, 4, 6, 3);
+    const style = getComputedStyle(canvas).cursor;
+    const img = new Image();
+    img.src = style.match(/"(.*)"/)[1];
+    await img.decode();
+    const c = document.createElement("canvas").getContext("2d");
+    c.drawImage(img, 0, 0);
+    return { size: [img.width, img.height], after: style.slice(style.indexOf(")") + 1),
+             row: [...c.getImageData(0, 0, 4, 1).data] };
+  });
+  console.log(JSON.stringify(got));
+  await browser.close();
+})();
+"""
+        p = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=120, cwd=_REPO)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout), {"size": [4, 2], "after": " 3 1, default",
+                                                "row": [0] * 8 + [200, 0, 0, 255] * 2})
 
     def test_the_examples_in_a_page(self):
         import base64

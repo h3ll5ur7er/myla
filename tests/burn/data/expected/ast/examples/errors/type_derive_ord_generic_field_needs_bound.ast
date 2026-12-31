@@ -1,0 +1,5 @@
+(struct "W" [(field "v" (tref "T" []))] [] [(tp "T" [])] false)
+(impl (tref "W" [(tref "T" [])]) [(fun "eq" [(param "other" (tref "W" [(tref "T" [])]))] (tref "bool" []) (block [(return (binary "==" (getfield (name "self") "v") (getfield (name "other") "v")))]) [] [] "self" false)] [(tp "T" ["Eq"])] "Eq" [])
+(impl (tref "W" [(tref "T" [])]) [(fun "cmp" [(param "other" (tref "W" [(tref "T" [])]))] (tref "int" []) (block [(return (int 0 nil false))]) [] [] "self" false)] [(tp "T" ["Hash"])] "Ord" [])
+(struct "Q" [(field "w" (tref "W" [(tref "T" [])]))] [(attr "derive" [(name "Eq") (name "Ord")] nil)] [(tp "T" [])] false)
+(fun "main" [] nil (block []) [] [] nil false)

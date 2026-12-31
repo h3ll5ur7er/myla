@@ -320,6 +320,8 @@ pub fun module_candidates(spot: ImportSpot, file: str, opts: LoadOptions) -> [st
     for dir in base_dirs(spot, file, opts) {
         let (hidden, prefix) = internals_seen_from(file, dir, opts)
         for n in children(dir, file) {
+            // the folder's root module, whose path is the folder's (D987)
+            if spot.segments.len() > 0 && n == spot.segments[spot.segments.len() - 1] && children(dir + "/" + n, "").len() == 0 { continue }
             if hidden == no_list() || offered(dir, n, prefix, hidden, opts) { out = add_name(out, n) }
         }
     }

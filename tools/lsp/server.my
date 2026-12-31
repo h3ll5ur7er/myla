@@ -634,8 +634,9 @@ impl Server {
                     DefKind.Global(k) => {
                         text = render(def.name, k, def.detail)
                         doc = self.doc_comment(def.path, def.range.start, d)
-                        // a `priv` member: whose it is (D395, D400)
-                        if is_priv_detail(def.detail) { below = "\n\nPrivate to " + package_words(package_at(def.path, self.context(d.path).opts)) + "." }
+                        // a `priv` member: whose it is (D395, D400); the project's own
+                        // package may be a library, so it isn't called a program
+                        if is_priv_detail(def.detail) { below = "\n\nPrivate to " + package_words(package_at(def.path, self.context(d.path).opts)).replace("the program '", "package '") + "." }
                     },
                     _ => { text = render_local(def) },
                 }
