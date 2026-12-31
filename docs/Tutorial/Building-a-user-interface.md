@@ -325,7 +325,7 @@ Some state belongs to a view and to nobody else: whether a disclosure is open, a
 import ui
 from ui import by, Model, Context, Job, View, Action, vstack, hstack, text, button, text_field
 
-// A disclosure: whether it is open is the view's own.
+// A title that shows and hides a view: whether it does is its own.
 view disclosure(title: str, content: View) {
     state open = false
 
@@ -418,6 +418,7 @@ async fun main() {
 - The rule: what the program, a job or another view reads or sets goes in the model, through `cx.bind`; what only the view's own actions change is the view's state. It holds for every kind of a view's state: whether an overlay shows, a list's selection, a split's position and the focus are a binding where the program sets them, and the view's own otherwise. The focus is bound with `.focused(b)`: `text_field("Title", t).focused(cx.bind(self.editing, Msg.Edit))` takes the focus when `editing` turns true, so a field shown to be typed into needs no click first, and sets `editing` to false when the user moves on ([[Architecture/UI#state-the-program-may-set]] has an example with a key too). `examples/ui_todo.my` keeps its new item's draft in a view (`new_item`: Add sends `Msg.Add(text)` and empties the field, so the model hears only the text).
 - In a test, read the state's effect in the window first (`exists`, `find`); `app.state<T>(query, "field")` reads a field of the nearest view's state around (or else inside) the element the query finds, `"view_name.field"` where another view's is nearer, and `app.set_state(query, "field", value)` starts a view in a state. A preview starts every view at its first values; a view whose state a preview should show takes that value as a parameter (`state open = starts_open`), or a model's preview starts it: `ui.preview(app, ()).set_state(by.label("> Notes"), "open", true)`.
 - A view without state is a function: write it as `fun`, or as a `view` with only a `body`.
+- The library has this disclosure ready, with a mark that turns, and read as open or closed by a screen reader: `disclosure("Notes") { text(self.body) }` ([[Language/UI-library#buttons-and-other-controls]]). The one above shows how such a view is made.
 
 ### What a view is made of: `local`
 

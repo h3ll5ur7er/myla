@@ -11,7 +11,7 @@ from .view import action_of, no_action, Action, Role, Axis, AccessState, AccessA
 from .layout import Node, Handler, FieldState
 from .view import Env
 from .element import Marks, no_marks
-from .controls import hides_inside, CLICKS_TAG, CURSOR_TAG, FOCUS_TAG, HOOK_TAG
+from .controls import hides_inside, CLICKS_TAG, CURSOR_TAG, FOCUS_TAG, HOOK_TAG, DISCLOSURE_TAG
 from .scroll import ScrollWorld, scroll_world, MENU_SCROLL_TAG
 import std.task as task
 from .overlay import OverlayWorld, overlay_world, EDIT_MENU_TAG
@@ -1403,7 +1403,9 @@ fun actions_of(n: Node, bits: int, inside: bool) -> int {
     match n.handler {
         Tap(_) => {
             out = out | action_bit(AccessAction.Press)
-            if expandable && n.role == Role.Button {
+            if expandable && n.tag == DISCLOSURE_TAG {
+                out = out | action_bit(if expanded { AccessAction.Collapse } else { AccessAction.Expand })
+            } else if expandable && n.role == Role.Button {
                 // a menu's button
                 out = out | action_bit(AccessAction.ShowMenu)
             }
@@ -1416,7 +1418,11 @@ fun actions_of(n: Node, bits: int, inside: bool) -> int {
                 out = out | action_bit(AccessAction.Increment) | action_bit(AccessAction.Decrement)
             }
         }
-        Row(_) => { out = out | action_bit(AccessAction.Select) }
+        Row(r) => {
+            if !r.head {
+                out = out | action_bit(AccessAction.Select)
+            }
+        }
         _ => {}
     }
     if expandable && n.role != Role.Button {

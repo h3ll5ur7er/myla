@@ -28,7 +28,7 @@ from ._tools import STDLIB_ROOT, report_blocks, selfhost_tool
 _REPO = os.path.dirname(STDLIB_ROOT)
 NATIVE_ONLY = {"pictures_test.my", "controls_pictures_test.my", "scroll_pictures_test.my", "overlay_pictures_test.my", "menu_pictures_test.my", "palette_pictures_test.my", "textarea_pictures_test.my", "richtext_pictures_test.my",
                "dnd_pictures_test.my", "containers_pictures_test.my", "memo_pictures_test.my", "font_pictures_test.my",
-               "measured_list_pictures_test.my", "motion_pictures_test.my", "selection_pictures_test.my", "compose_pictures_test.my", "guides_pictures_test.my",
+               "measured_list_pictures_test.my", "motion_pictures_test.my", "selection_pictures_test.my", "compose_pictures_test.my", "guides_pictures_test.my", "sections_pictures_test.my",
                # every text drawn at scale 2 in several fonts
                "fallback_test.my", "weight_test.my",
                # a shadow's blur at scale 2: over a case's minute interpreted on aarch64

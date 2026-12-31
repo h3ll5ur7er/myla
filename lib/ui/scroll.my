@@ -101,12 +101,18 @@ pub struct ScrollWorld {
     // the row (its list, its index) of a selection of several a press is on:
     // picked alone at the release, unless a drag took the selection
     priv picking: Option<(int, int)>,
+    // the letters typed on a list to find a row, when, and on which
+    // (ui/list.my)
+    priv typed: str,
+    priv typed_at: int64,
+    priv typed_in: int,
 }
 
 pub fun scroll_world() -> ScrollWorld {
     return ScrollWorld { states: [:], px: -1.0, py: -1.0, drag: 0, drag_y: true, grab: 0.0, grab_offset: 0.0, hot: [],
                          lists: [:], picks: [:], mods: no_modifiers(), again: false, text: text_world(), dnd: drag_world(), panes: pane_world(),
-                         heights: [:], seek: None, by_press: false, picking: None }
+                         heights: [:], seek: None, by_press: false, picking: None,
+                         typed: "", typed_at: 0i64, typed_in: 0 }
 }
 
 // A scroll view's node's handler: its element and offset (internal).
@@ -638,6 +644,10 @@ impl Interaction {
                 if let Some(acts) = self.list_key(info.eid, key, mods.shift, k) {
                     return Some(acts)
                 }
+                if key == Key.Char(' ') && self.finding(info.eid) {
+                    // a space in the name typed, not a page
+                    return Some(none)
+                }
                 let Some((dx, dy)) = key_step(st, key, mods.shift) else {
                     return None
                 }
@@ -646,6 +656,7 @@ impl Interaction {
                 }
                 return Some(none)
             }
+            Text(s) => { return self.list_text(nodes, s, k) }
             Focus(false) => {
                 self.scroll.drag = 0
                 return None

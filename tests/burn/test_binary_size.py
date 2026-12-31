@@ -59,10 +59,11 @@ SIZES = {
     (TODO, "x86_64-linux"): 3_220_912,
     # (5,410,448 before temporaries had registers, MYLA-1021)
     # 36 KB on each target the fonts found for missing characters, a text's
-    # weight and a theme's families (2026-12-31, MYLA-1649, MYLA-1412,
-    # MYLA-1415); the rest since the measurement before is the menus, Markdown
-    # and local time of the same round
-    (TODO, "aarch64-linux"): 3_166_424,
+    # weight and a theme's families (MYLA-1649, MYLA-1412, MYLA-1415), 21 KB
+    # lists in sections, letters typed on a list and the disclosure (MYLA-1356,
+    # MYLA-1444, MYLA-1445, MYLA-1490); the rest since the measurement before
+    # is the menus, Markdown and local time of the same round (2026-12-31)
+    (TODO, "aarch64-linux"): 3_190_000,
     # 71 KB of it the UI Automation bridge (MYLA-1591): ui.uia 53 KB,
     # std.window.com 6 KB, the runtime's stubs 1 KB, what they use of std
     (TODO, "x86_64-windows"): 2_757_120,
