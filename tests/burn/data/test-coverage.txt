@@ -199,7 +199,8 @@ lib/std/window/x11.my 25 90
 lib/std/window/x11_wm.my 3 7
 lib/std/window/xkb.my 1 16
 lib/ui/access.my 11 20
-lib/ui/app.my 38 56
+lib/ui/aim.my 0 4
+lib/ui/app.my 39 56
 lib/ui/atspi.my 22 56
 lib/ui/audit.my 8 32
 lib/ui/automation.my 6 30
@@ -230,12 +231,12 @@ lib/ui/overlay.my 12 21
 lib/ui/paint.my 15 19
 lib/ui/palette.my 2 8
 lib/ui/preview.my 12 15
-lib/ui/record.my 7 24
+lib/ui/record.my 9 24
 lib/ui/remote.my 14 26
 lib/ui/richtext.my 21 50
 lib/ui/scroll.my 10 33
 lib/ui/shortcuts.my 12 20
-lib/ui/test.my 34 38
+lib/ui/test.my 36 40
 lib/ui/textarea.my 21 38
 lib/ui/textfield.my 8 12
 lib/ui/theme.my 7 12
