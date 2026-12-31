@@ -1216,7 +1216,8 @@ fun cells_of(piece: str) -> int {
 // `text` laid out on a grid: each grapheme cluster in cells `cell` pixels
 // wide (two for a wide one, a tab to the next multiple of four), its glyph
 // centred in them, wrapped at `cols` columns (0: not) at the line-break
-// opportunities, a cluster at a time within a word longer than a row; rows
+// opportunities, a cluster at a time within a word longer than a row; a row
+// that ends at a soft hyphen shows a hyphen in a cell of its own; rows
 // `spacing` pixels apart, the first baseline `ascent` below the top. A
 // face with features on (`with_features`: ligatures) gives each character
 // its substituted glyph. The result is a std.font layout, so its carets,
@@ -1246,6 +1247,8 @@ pub fun cell_layout(face: Option<font.Font>, text: str, px: float32, cell: float
     for br in unicode.line_breaks(text) {
         breaks[br.at] = true
     }
+    // whether a row that ends before the cluster `j` ends at a soft hyphen
+    let soft = (j: int) => j > 0 && breaks[starts[j]] && text[starts[j - 1]:starts[j]] == SOFT_HYPHEN
     // each cluster's row and column
     var row_of: [int] = []
     var col_of: [int] = []
@@ -1259,9 +1262,15 @@ pub fun cell_layout(face: Option<font.Font>, text: str, px: float32, cell: float
         let space = text[starts[i]] == ' ' || w0 < 0
         if cols > 0 && col + w > cols && col > 0 && !space {
             // back to the last opportunity on this row, if one is after its start
+            // (at a soft hyphen, if the hyphen fits)
             var j = i
-            while j > row_start && !breaks[starts[j]] {
+            while j > row_start && (!breaks[starts[j]] || (soft(j) && (if j == i { col } else { col_of[j] }) >= cols)) {
                 j -= 1
+            }
+            if j == row_start && soft(i) && i - 2 > row_start {
+                // within a word, but not between a character and the hyphen
+                // it can't show
+                j = i - 2
             }
             if j > row_start {
                 while row_of.len() > j {
@@ -1290,6 +1299,7 @@ pub fun cell_layout(face: Option<font.Font>, text: str, px: float32, cell: float
     var first = 0
     while r < rows {
         var last = first
+        var hyphens: [font.Placed] = []
         while last < starts.len() && row_of[last] == r {
             last += 1
         }
@@ -1299,6 +1309,16 @@ pub fun cell_layout(face: Option<font.Font>, text: str, px: float32, cell: float
         if last > first {
             let lw = widths[last - 1]
             adv = col_of[last - 1] + (if lw < 0 { 4 - col_of[last - 1] % 4 } else { lw })
+        }
+        if r + 1 < rows && adv < cols && soft(last) {
+            if let Some(f) = face {
+                let g = f.glyph(hyphen_of(f))
+                if g > 0 {
+                    let a = (f.advance(g) as float32) * f.scale(px)
+                    hyphens.push(Placed { glyph: g, x: (adv as float32) * cell + (cell - a) / 2.0f32, y: ascent + (r as float32) * spacing, offset: starts[last - 1], face: 0 })
+                }
+            }
+            adv += 1
         }
         lines.push(TextLine { start: start, end: end, baseline: ascent + (r as float32) * spacing, x: 0.0f32, advance: (adv as float32) * cell })
         widest = widest.max((adv as float32) * cell)
@@ -1319,6 +1339,7 @@ pub fun cell_layout(face: Option<font.Font>, text: str, px: float32, cell: float
                 }
             }
         }
+        glyphs.extend(hyphens)
         first = last
         r += 1
     }
@@ -1327,6 +1348,15 @@ pub fun cell_layout(face: Option<font.Font>, text: str, px: float32, cell: float
     let n = if text.len() == 0 { 0 } else { rows }
     return TextLayout { glyphs: glyphs, width: widest, height: ascent + descent + ((rows - 1) as float32) * spacing, lines: n, px: px,
                              text_lines: lines, stops: stops, ascent: ascent, descent: descent, truncated: false }
+}
+
+// A soft hyphen, which shows only where a line ends at it.
+pub const SOFT_HYPHEN: str = "\u{AD}"
+
+// The hyphen a soft one shows as in the font `f`: U+2010, or `-` in a font
+// without it.
+pub fun hyphen_of(f: font.Font) -> char {
+    return if f.glyph('\u{2010}') > 0 { '\u{2010}' } else { '-' }
 }
 
 fun c_len(c: char) -> int {

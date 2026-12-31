@@ -170,3 +170,77 @@ fun blocks_much_lower_than_estimated_are_built_until_the_page_is_full() {
     }
     shows_its_end(s + "the last block\n", 620, 1300, 1.0)
 }
+
+// The lines of `spans` within `room` letters of the test font (which has
+// letters of one width, `a`'s): the text of each (a soft hyphen as `~`),
+// a `-` where a hyphen is drawn, and whether every line fits.
+fun hyphenated(spans: [ui.Span], room: float) -> (str, bool) {
+    let e = env(light(), 1.0, test_face())
+    var g = engine()
+    let letter = g.para_layout([span("aaaaaaaaaa")], e, None).lines[0].width / 10.0
+    let w = room * letter
+    let pl = g.para_layout(spans, e, Some(w))
+    var out: [str] = []
+    for line in pl.lines {
+        var sb = StringBuilder()
+        for p in line.pieces {
+            sb.append(spans[p.span].text[p.start:p.end].replace("\u{AD}", "~"))
+            if p.hyphen > 0.0 {
+                sb.append("-")
+            }
+        }
+        out.push(sb.build())
+    }
+    return (out.join("|"), pl.lines.all((l) => l.width <= w + 0.01))
+}
+
+// MYLA-2588: a line that ends at a soft hyphen shows a hyphen, which counts
+// for whether the line fits.
+#test
+fun a_line_that_ends_at_a_soft_hyphen_shows_one() {
+    let one = (t: str, room: float) => hyphenated([span(t)], room)
+    assert(one("aaa\u{AD}aaa", 6.1) == ("aaa~aaa", true))
+    assert(one("aaa\u{AD}aaa", 5.0) == ("aaa~-|aaa", true))
+    // aaa fits, the hyphen doesn't: the soft hyphen before it, the line
+    // before the word, or a letter earlier
+    assert(one("a\u{AD}aa\u{AD}aaa", 3.1) == ("a~-|aa~-|aaa", true), one("a\u{AD}aa\u{AD}aaa", 3.1).0)
+    assert(one("aa aa\u{AD}aaa", 5.1) == ("aa aa~-|aaa", true), one("aa aa\u{AD}aaa", 5.1).0)
+    assert(one("aaa aa\u{AD}aaa", 5.1) == ("aaa |aa~aaa", true), one("aaa aa\u{AD}aaa", 5.1).0)
+    assert(one("aaa\u{AD}aa", 3.1) == ("aa|a~aa", true), one("aaa\u{AD}aa", 3.1).0)
+    // no room for a letter and a hyphen: letters alone
+    assert(one("a\u{AD}aa", 1.1) == ("a~|a|a", true), one("a\u{AD}aa", 1.1).0)
+    // where a line ends anyway there is none
+    assert(one("aaa\u{AD}\naaa\u{AD}", 5.0) == ("aaa~|aaa~", true))
+    // across spans: the hyphen is the span's that has the soft one
+    assert(hyphenated([span("aa"), span("a\u{AD}").bold(), span("aaa")], 5.0) == ("aaa~-|aaa", true))
+}
+
+#test
+fun the_hyphen_is_drawn_after_its_line() {
+    let e = env(light(), 1.0, test_face())
+    let f = test_face().expect("the test font")
+    let hyphen = f.glyph(if f.glyph('\u{2010}') > 0 { '\u{2010}' } else { '-' })
+    // the width of three letters and a hyphen
+    let node = ui.layout_of(rich_text([span("aaa\u{AD}aaa").strike()]), 32, 100, e)
+    var glyphs: [(int, float)] = []
+    var strikes: [float] = []
+    for n in node {
+        for op in n.pre {
+            match op {
+                Glyphs(run) => {
+                    for p in run.layout.glyphs {
+                        glyphs.push((p.glyph, run.x + (p.x as float)))
+                    }
+                }
+                Fill(o, _) => { strikes.push(o.rect.width) }
+                _ => {}
+            }
+        }
+    }
+    let a = f.glyph('a')
+    t.expect(glyphs.map<int>((g) => g.0) == [a, a, a, hyphen, a, a, a], f"{glyphs.len()} glyphs")
+    // after the third letter, as far as a letter is wide
+    t.expect((glyphs[3].1 - glyphs[2].1 - (glyphs[2].1 - glyphs[1].1)).abs() < 0.5)
+    // the strike goes under the hyphen too
+    t.expect(strikes[0] > strikes[1])
+}
