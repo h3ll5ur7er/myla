@@ -15,6 +15,8 @@
 //     $1 [int] as xs arg 0 size 16 owns inline scope 1   a slot
 //     %t3: uint8 = load.1 [%t2 + 0]                  a temporary's type
 //     %t3: uint8                                     of one nothing writes
+//     enum.E                                         a type that is an enum (any
+//                                                    other name is a struct)
 //     scopes -1 0 0                                  each scope's parent
 //     frame                                          an async function
 //
@@ -243,6 +245,7 @@ impl Reader {
                     if name == f"int{w}" { return Type.TInt(w, true) }
                     if name == f"uint{w}" { return Type.TInt(w, false) }
                 }
+                if name.starts_with("enum.") { return Type.TEnum(name[5:], []) }
                 Type.TStruct(name, [])
             }
         }

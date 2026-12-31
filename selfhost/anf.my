@@ -412,7 +412,6 @@ impl Norm {
         }
     }
 
-    #test(new_norm(0), None)[None]
     fun else_tail(var self, el: Option<ElseTail>) -> Option<ElseTail> {
         return match el {
             Some(et) => match et {
@@ -530,12 +529,10 @@ impl Norm {
         }
     }
 
-    #test(new_norm(0), None)[None]
     fun opt_expr(var self, e: Option<Expr>) -> Option<Expr> {
         return match e { Some(x) => Some(self.expr(x)), None => None }
     }
 
-    #test(new_norm(0), None)[None]
     fun opt_hoist(var self, e: Option<Expr>) -> Option<Expr> {
         return match e { Some(x) => Some(self.hoist(x)), None => None }
     }
@@ -580,7 +577,6 @@ impl Norm {
 
     // `es` evaluated left to right: those before the last with an `await`
     // are put into temporaries.
-    #test(new_norm(0), [])[[]]
     fun seq(var self, es: [Expr]) -> [Expr] {
         var last = -1
         var i = 0
@@ -775,6 +771,24 @@ impl Norm {
 #test("{ let x = f(a(), g()) }", false)["(vardecl \"let\" \"x\" nil (call (name \"f\") [(call (name \"a\") []) (call (name \"g\") [])]))"] // nothing to wait for: as it was
 #test("{ var xs = [k: await g()] }", false)["(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") [])))\n(vardecl \"var\" \"xs\" nil (map [(pair (name \"k\") (name \"%aw1\"))]))"]
 #test("{ let x = (await g())? + b() as int }", false)["(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") [])))\n(vardecl \"let\" \"x\" nil (binary \"+\" (try (name \"%aw1\")) (cast (call (name \"b\") []) (tref \"int\" []))))"]
+#test("{ let x = v[a():await g()] }", false)["(vardecl \"let\" \"%aw1\" nil (call (name \"a\") []))\n(vardecl \"let\" \"%aw2\" nil (await (call (name \"g\") [])))\n(vardecl \"let\" \"x\" nil (index (name \"v\") (binary \":\" (name \"%aw1\") (name \"%aw2\"))))"] // a slice's bounds, each by itself
+#test("{ let x = v[^await g()] }", false)["(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") [])))\n(vardecl \"let\" \"x\" nil (index (name \"v\") (unary \"^\" (name \"%aw1\"))))"] // what a `^` counts
+#test("{ let x = v[a():b()] }", false)["(vardecl \"let\" \"x\" nil (index (name \"v\") (binary \":\" (call (name \"a\") []) (call (name \"b\") []))))"]
+#test("{ let (x, y) = await g() }", false)["(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") [])))\n(destruct \"let\" (btuple [(bname \"x\") (bname \"y\")]) nil (name \"%aw1\"))"]
+#test("{ f((x) => { let y = h(await g()) }) }", false)["(exprstmt (call (name \"f\") [(lambda [(param \"x\" nil)] nil (block [(vardecl \"let\" \"y\" nil (call (name \"h\") [(await (call (name \"g\") []))]))]))]))"] // a lambda's awaits stay in it
+#test("{ f(async () => a(await g())) }", false)["(exprstmt (call (name \"f\") [(async (lambda [] nil (call (name \"a\") [(await (call (name \"g\") []))])))]))"]
+#test("{ a()(await g()) }", false)["(vardecl \"let\" \"%aw1\" nil (call (name \"a\") []))\n(vardecl \"let\" \"%aw2\" nil (await (call (name \"g\") [])))\n(exprstmt (call (name \"%aw1\") [(name \"%aw2\")]))"] // the callee first
+#test("{ a()(b()) }", false)["(exprstmt (call (call (name \"a\") []) [(call (name \"b\") [])]))"]
+#test("{ v[i()].m(await g()) }", false)["(vardecl \"let\" \"%aw1\" nil (call (name \"i\") []))\n(vardecl \"let\" \"%aw2\" nil (await (call (name \"g\") [])))\n(exprstmt (call (getfield (index (name \"v\") (name \"%aw1\")) \"m\") [(name \"%aw2\")]))"] // of a place only its indexes
+#test("{ if a() { b() } else { c(await g()) } }", false)["(if (call (name \"a\") []) (block [(exprstmt (call (name \"b\") []))]) (block [(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") []))) (exprstmt (call (name \"c\") [(name \"%aw1\")]))]))"]
+#test("{ if a() { b() } else if c() { d() } }", false)["(if (call (name \"a\") []) (block [(exprstmt (call (name \"b\") []))]) (if (call (name \"c\") []) (block [(exprstmt (call (name \"d\") []))]) nil))"]
+#test("{ if await g() { a() } else if b() { c() } }", false)["(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") [])))\n(if (name \"%aw1\") (block [(exprstmt (call (name \"a\") []))]) (if (call (name \"b\") []) (block [(exprstmt (call (name \"c\") []))]) nil))"] // nothing waits in the second
+#test("{ for i in a()..await g() { b() } }", false)["(vardecl \"let\" \"%aw1\" nil (call (name \"a\") []))\n(vardecl \"let\" \"%aw2\" nil (await (call (name \"g\") [])))\n(for \"i\" (name \"%aw1\") (name \"%aw2\") (block [(exprstmt (call (name \"b\") []))]) nil)"] // where it begins first
+#test("{ for i in await g()..b() { a() } }", false)["(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") [])))\n(for \"i\" (name \"%aw1\") (call (name \"b\") []) (block [(exprstmt (call (name \"a\") []))]) nil)"]
+#test("{ for x in await g() { await h() } }", false)["(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") [])))\n(for \"x\" nil nil (block [(vardecl \"let\" \"%aw2\" nil (await (call (name \"h\") [])))]) (name \"%aw1\"))"]
+#test("{ let x = v[await g():] }", false)["(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") [])))\n(vardecl \"let\" \"x\" nil (index (name \"v\") (binary \":\" (name \"%aw1\") (hole))))"] // a bound left out
+#test("{ let x = [a(), await g(), b(), await h(), c()] }", false)["(vardecl \"let\" \"%aw1\" nil (call (name \"a\") []))\n(vardecl \"let\" \"%aw2\" nil (await (call (name \"g\") [])))\n(vardecl \"let\" \"%aw3\" nil (call (name \"b\") []))\n(vardecl \"let\" \"%aw4\" nil (await (call (name \"h\") [])))\n(vardecl \"let\" \"x\" nil (list [(name \"%aw1\") (name \"%aw2\") (name \"%aw3\") (name \"%aw4\") (call (name \"c\") [])]))"] // up to the last await
+#test("{ let x = await g()\nreturn }", false)["(vardecl \"let\" \"x\" nil (await (call (name \"g\") [])))\n(return nil)"]
 fun rewritten(src: str, value_matches: bool) -> str {
     var n = new_norm(1000)
     n.value_matches = value_matches
