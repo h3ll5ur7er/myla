@@ -36,6 +36,10 @@ export interface ToolbarState {
   previews: PreviewInfo[];
   preview?: string;
   themeChoice: ThemeChoice;
+  /** The locale picked, "": the texts' own language. */
+  locale: string;
+  /** The locales to pick from. */
+  locales: string[];
   scale: number;
   /** The size picked, in points; null: the preview's own. */
   size: Size | null;
@@ -46,13 +50,16 @@ export interface ToolbarState {
 export type ToPage =
   | { type: "toolbar"; toolbar: ToolbarState }
   | { type: "status"; status: SessionStatus }
-  | { type: "frame"; frame: FrameMessage["frame"] };
+  | { type: "frame"; frame: FrameMessage["frame"] }
+  /** The pointer's shape over the picture, as CSS names it. */
+  | { type: "cursor"; cursor: string };
 
 export type FromPage =
   | { type: "ready"; devicePixelRatio: number }
   | { type: "input"; message: InputMessage }
   | { type: "select"; preview: string }
   | { type: "theme"; choice: ThemeChoice }
+  | { type: "locale"; locale: string }
   | { type: "size"; size: Size | null; scale: number }
   | { type: "reload" }
   | { type: "open"; file: string; line: number };

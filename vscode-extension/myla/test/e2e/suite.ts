@@ -271,6 +271,58 @@ test("closing the panel leaves no process", async () => {
   await until("the processes' end", () => !previewProcesses().length, 5000);
 });
 
+test("the pointer over the picture has the shape the program gives it", async () => {
+  await vscode.commands.executeCommand("myla.openPreviewToSide", vscode.Uri.file(inWork("form.my")));
+  const p = await showing();
+  const shape = () => p.eval<string>(`getComputedStyle(document.getElementById("canvas")).cursor`);
+  await p.hover(230, 110);
+  await until("the arrow", async () => (await shape()) === "default");
+  await p.hover(60, 55);
+  await until("the field's bar", async () => (await shape()) === "text");
+});
+
+test("the language picker shows the program's words in another language", async () => {
+  const p = await showing();
+  const own = await p.picture();
+  assert.deepEqual((await p.eval<string>(`[...document.getElementById("locale").options].map((o) => o.value).join()`)).split(",").slice(0, 3), ["", "qps", "de-CH"]);
+  await p.pick("locale", "de-CH");
+  const german = await changed(p, own, "the German word");
+  assert.ok(!german.part(10, 30).same(own.part(10, 30)));
+  await p.pick("locale", "");
+  assert.ok((await changed(p, german, "the own word")).same(own));
+});
+
+test("Ctrl+C and Ctrl+V in the preview are VS Code's clipboard", async () => {
+  const p = await showing();
+  /** The line that shows the name the program has. */
+  const name = async () => (await p.picture()).part(85, 115);
+  const settled = async (old: Picture, what: string) => (await changed(p, old, what)).part(85, 115);
+  const empty = await p.picture();
+  await p.click(60, 55);
+  for (const c of "abc") await window.press(c, `Key${c.toUpperCase()}`, c.toUpperCase().charCodeAt(0));
+  const abc = await settled(empty, "the text typed");
+  await vscode.env.clipboard.writeText("before");
+  await window.press("a", "KeyA", 65, true);
+  await window.press("c", "KeyC", 67, true);
+  await until("the copy", async () => (await vscode.env.clipboard.readText()) === "abc");
+  // another program's text replaces the selection, once
+  await vscode.env.clipboard.writeText("xy");
+  let before = await p.picture();
+  await window.press("v", "KeyV", 86, true);
+  const xy = await settled(before, "the paste");
+  await sleep(500);
+  assert.ok((await name()).same(xy), "and nothing after it");
+  // the same by hand
+  before = await p.picture();
+  await window.press("a", "KeyA", 65, true);
+  await window.press("x", "KeyX", 88, true);
+  await until("the cut", async () => (await vscode.env.clipboard.readText()) === "xy");
+  await changed(p, before, "the cut's frame");
+  for (const c of "xy") await window.press(c, `Key${c.toUpperCase()}`, c.toUpperCase().charCodeAt(0));
+  await until("the text by hand", async () => (await name()).same(xy));
+  assert.ok(!abc.same(xy));
+});
+
 export async function run(): Promise<void> {
   window = await Page.ofWindow(env.E2E_PROFILE);
   await runTests(tests, window);

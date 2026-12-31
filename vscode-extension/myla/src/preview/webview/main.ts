@@ -34,6 +34,7 @@ const frameBox = $<HTMLDivElement>("frame");
 const empty = $<HTMLDivElement>("empty");
 const previewSel = $<HTMLSelectElement>("preview");
 const themeSel = $<HTMLSelectElement>("theme");
+const localeSel = $<HTMLSelectElement>("locale");
 const scaleSel = $<HTMLSelectElement>("scale");
 const sizeSel = $<HTMLSelectElement>("size");
 const custom = $<HTMLSpanElement>("custom");
@@ -138,6 +139,10 @@ function showToolbar(t: ToolbarState): void {
   previewSel.value = t.preview ?? t.previews[0]?.name ?? "";
   previewSel.disabled = t.previews.length < 2;
   themeSel.value = t.themeChoice;
+  const locales = t.locales ?? []; // a state saved before there was a picker
+  localeSel.replaceChildren(option("", "Own language"), ...locales.map((tag) => option(tag, tag === "qps" ? "Pseudo (qps)" : tag)));
+  if (t.locale && !locales.includes(t.locale)) localeSel.append(option(t.locale, t.locale)); // its catalog is gone since
+  localeSel.value = t.locale ?? "";
   scaleSel.value = String(t.scale);
   const own = `${t.ownSize.width}×${t.ownSize.height}`;
   sizeSel.replaceChildren(
@@ -156,6 +161,8 @@ function showToolbar(t: ToolbarState): void {
 
 previewSel.addEventListener("change", () => post({ type: "select", preview: previewSel.value }));
 themeSel.addEventListener("change", () => post({ type: "theme", choice: themeSel.value as ThemeChoice }));
+
+localeSel.addEventListener("change", () => post({ type: "locale", locale: localeSel.value }));
 
 function postSize(): void {
   const scale = Number(scaleSel.value) || 1;
@@ -225,6 +232,9 @@ const keyLike = (e: KeyboardEvent): KeyLike => ({
   altGraph: e.getModifierState("AltGraph"),
 });
 
+/** When a Ctrl+V last went to the program: VS Code pastes at that key too, into the page. */
+let askedToPaste = -Infinity;
+
 function onKey(e: KeyboardEvent, down: boolean): void {
   // a composition (an input method, a dead key) sends its text when it ends
   if (e.isComposing || e.key === "Process") return;
@@ -232,6 +242,7 @@ function onKey(e: KeyboardEvent, down: boolean): void {
   if (editorOwnsKey(k)) return; // VS Code's keybindings: not forwarded, not prevented
   const m = keyMessage(k, down);
   if (m) send(m);
+  if (m && down && m.key === "v" && m.mods === "ctrl") askedToPaste = performance.now();
   if (preventsDefault(k)) e.preventDefault();
 }
 keys.addEventListener("keydown", (e) => onKey(e, true));
@@ -245,7 +256,10 @@ function typed(text: string | null | undefined): void {
 keys.addEventListener("input", (e) => {
   const ie = e as InputEvent;
   if (ie.isComposing) return;
-  if (ie.inputType === "insertText" || ie.inputType === "insertReplacementText" || ie.inputType === "insertFromPaste") typed(ie.data ?? keys.value);
+  if (ie.inputType === "insertFromPaste" && performance.now() - askedToPaste < 1000) {
+    askedToPaste = -Infinity;
+    keys.value = "";
+  } else if (ie.inputType === "insertText" || ie.inputType === "insertReplacementText" || ie.inputType === "insertFromPaste") typed(ie.data ?? keys.value);
   else keys.value = "";
 });
 keys.addEventListener("compositionend", (e) => typed(e.data));
@@ -259,7 +273,8 @@ window.addEventListener("message", (event: MessageEvent<ToPage>) => {
   if (m.type === "frame") {
     const f = m.frame;
     void frames.push(decode(f), (bitmap) => draw(f, bitmap));
-  } else if (m.type === "status") showStatus(m.status);
+  } else if (m.type === "cursor") canvas.style.cursor = m.cursor;
+  else if (m.type === "status") showStatus(m.status);
   else if (m.type === "toolbar") showToolbar(m.toolbar);
 });
 
