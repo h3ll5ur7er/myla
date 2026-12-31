@@ -318,6 +318,7 @@ const CSS_CURSORS: Readonly<Record<string, string>> = {
   wait: "wait",
   progress: "progress",
   crosshair: "crosshair",
+  none: "none",
   "resize-horizontal": "ew-resize",
   "resize-vertical": "ns-resize",
   "resize-top-left": "nwse-resize",
