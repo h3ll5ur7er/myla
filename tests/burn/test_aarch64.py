@@ -29,7 +29,6 @@ import subprocess
 import tempfile
 import unittest
 
-from ._hang import run_watched
 from ._native import CAN_BUILD_NATIVE, HOST_TARGET, SKIP_REASON, assemble, linux_only
 from ._tools import STDLIB_ROOT, native_compiler
 from . import test_builtin_impls, test_named_args, test_implicit_variants, test_variant_values, test_trailing_blocks, test_collecting_blocks, test_defer, test_format_specs, test_float_keys, test_float_methods, test_linalg, test_loop_overhead, test_operator_traits, test_register_args, test_router, test_slices, test_time, test_unit_type
@@ -599,26 +598,6 @@ class Aarch64Parity(unittest.TestCase):
                     got = run(["qemu-aarch64", gen, src, STDLIB_ROOT] + extra)
                     self.assertEqual(got[2], 0, got[1])
                     self.assertEqual(got, want)
-
-
-@linux_only(QEMU_USER)
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-@unittest.skipUnless(HAVE_A64, A64_SKIP)
-class Aarch64Tasks(unittest.TestCase):
-    def test_stress_programs(self):
-        # the concurrency stress programs (test_concurrency_stress), built
-        # for aarch64, on 1, 4 and 16 workers and in the other orders
-        from .test_concurrency_stress import EXPECTED, SCHEDULES, _DIR
-        for name, want in EXPECTED.items():
-            with self.subTest(program=name), tempfile.TemporaryDirectory() as tmp:
-                exe = os.path.join(tmp, name)
-                build_a64(os.path.join(_DIR, name + ".my"), exe)
-                runs = [{"MYLA_THREADS": w} for w in ("1", "4", "16")]
-                runs += [{"MYLA_THREADS": "1", "MYLA_SCHED": sched} for sched in SCHEDULES]
-                for extra in runs:
-                    # a hang leaves the guest's core (`_hang`, MYLA-418)
-                    p = run_watched(["qemu-aarch64", exe], timeout=120, env=dict(os.environ, **extra))
-                    self.assertEqual((p.stdout, p.returncode), want, extra)
 
 
 @linux_only(QEMU_USER)

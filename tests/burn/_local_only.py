@@ -17,7 +17,6 @@ LOCAL_ONLY = {
     # -- aarch64 programs on an x86-64 machine
     "test_aarch64.Aarch64Parity.test_examples": _QEMU + "test_examples_run runs the examples on the aarch64 machine",
     "test_aarch64.Aarch64Parity.test_compiler": _QEMU + "scripts/play-module.py holds the assembly each machine's compiler writes to x86-64's",
-    "test_aarch64.Aarch64Tasks": _QEMU + "test_concurrency_stress and scripts/stress-native.py run the programs on the aarch64 machine",
     "test_aarch64.Aarch64StackOverflow": _QEMU + "test_native_runtime overflows both stacks on the aarch64 machine",
     "test_aarch64.Aarch64Time": _QEMU + "test_time runs on the aarch64 machine",
     "test_harness_set.OtherTargets.test_aarch64_under_qemu": _QEMU + "the suite's native reports are made on the aarch64 machine",

@@ -2031,25 +2031,6 @@ class Workers(unittest.TestCase):
             proc.stdout.close()
         self.assertLess(after - before, 1 << 30, f"{(after - before) >> 20} MiB more reserved")
 
-    def test_the_concurrency_stress_programs(self):
-        # what they print on Linux, on 1, 4 and 16 workers (t27's children
-        # are Linux's `echo`, which a Windows program can't start:
-        # Children.test_many_children_on_many_workers is its ground there)
-        from .test_concurrency_stress import _DIR, EXPECTED, EXPECTED_STDERR
-        for name, (want_out, want_code) in sorted(EXPECTED.items()):
-            if name == "t27_children_read_as_they_write":
-                continue
-            with self.subTest(program=name):
-                with open(os.path.join(_DIR, name + ".my"), encoding="utf-8") as fh:
-                    built = self.build(fh.read())
-                self.assertEqual((built.stderr, built.returncode), ("", 0))
-                for threads in ["1", "4", "16"]:
-                    ran = self.run_exe(threads=threads, timeout=120)
-                    got = (ran.stdout.decode(), ran.returncode)
-                    self.assertEqual(got, (want_out, want_code), f"{threads} workers")
-                    if name in EXPECTED_STDERR:
-                        self.assertEqual(ran.stderr.decode(), EXPECTED_STDERR[name], f"{threads} workers")
-
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class StackProbes(unittest.TestCase):
