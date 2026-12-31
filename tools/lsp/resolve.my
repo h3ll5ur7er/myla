@@ -55,8 +55,8 @@ pub struct Use { range: Range, def: Def }
 // What a document's identifiers refer to: `uses` in token order, and the
 // declarations made in it (`defs`); `known`: the outlines of the modules it
 // imports, to pass to the next resolution. `symbols`: the document's
-// outline; `deps`: the other files whose outlines or tokens it read (what it
-// means depends on them, MYLA-1260); `links`: the trait methods its impls
+// outline; `deps`: the other files whose outlines or tokens it read, or
+// looked for where there was none (what it means depends on them, MYLA-1260); `links`: the trait methods its impls
 // implement.
 // `unresolved`: the identifiers after a `.` that resolved to nothing (a
 // member of a value whose type isn't known), each with a `Def` that only
@@ -292,13 +292,13 @@ impl Resolver {
     // ordinary name, the owner's decision of 2026-12-03), each for the whole
     // path; with dots in the importing file's directory or one up for each
     // further dot.
-    fun module_file(self, p: ImportPath) -> Option<str> {
+    fun module_file(var self, p: ImportPath) -> Option<str> {
         return self.module_file_from(p, self.path)
     }
 
     // … as an import written in the file `importer` finds it (a module's own
     // `pub` imports are relative to it).
-    fun module_file_from(self, p: ImportPath, importer: str) -> Option<str> {
+    fun module_file_from(var self, p: ImportPath, importer: str) -> Option<str> {
         // each base, with the index of the segment its folders start at
         var bases: [(str, int32)] = []
         let here = dirname(importer)
@@ -355,12 +355,15 @@ impl Resolver {
         return None
     }
 
-    // `path`, if it can be read.
-    fun readable(self, path: str) -> Option<str> {
-        return match self.text_of(path) {
-            Some(t) => Some(path),
-            None => None,
+    // `path`, if it can be read; one that can't counts as read too, as the
+    // document means something else once it is there (MYLA-1290).
+    fun readable(var self, path: str) -> Option<str> {
+        match self.text_of(path) {
+            Some(_) => { return Some(path) },
+            None => {},
         }
+        self.read[path] = true
+        return None
     }
 
     // What the module file `file` gives an importer: its own declarations,

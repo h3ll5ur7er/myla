@@ -473,7 +473,7 @@ pub fun module_exports(spot: ImportSpot, file: str, opts: LoadOptions) -> [Symbo
         if !seen.contains(name) {
             seen[name] = true
             let r = no_range()
-            out.push(Symbol { name: name, kind: SymKind.Constant, detail: "", range: r, selection: r, parent: -1 })
+            out.push(Symbol { name: name, kind: SymKind.Constant, detail: "", range: r, selection: r, parent: -1, params: [] })
         }
     }
     return out
