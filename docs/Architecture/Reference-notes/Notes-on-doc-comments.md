@@ -910,3 +910,14 @@ What [[Architecture/Reference-notes]] describes, for the comments of `lib/std/` 
 - line 1058: A heading of the level `level` (1 to 6) to assistive technology (MYLA-1580): what a screen reader's heading navigation jumps between. Markdown's headings are; a program's title text can say so.
 - line 1072: Identity among its siblings (docs/Architecture/UI.md, D353).
 - line 1092: The kind's name: what identity compares (D353).
+
+## What was left (MYLA-2557)
+
+The lines [[MYLA-1781]] missed, taken out on 2026-12-31; a test holds the rest (`test_no_comment_a_reader_sees_names_a_decision_or_a_task` in [[tests/burn/test_website.py]]).
+
+- `lib/std/slice.my`: what a slice takes (D142, D143, [[MYLA-280]]); a plain negative bound is an error, reported as a negative index is (D154); whole characters (D143, D174); `take_bytes`: a run of elements without heap cells copied as one block ([[MYLA-951]]).
+- `lib/std/io.my`: waiting for input in a task without blocking the worker (D124).
+- `lib/std/hash.my`: the integers wrap (D4).
+- `lib/std/locale/*.my`: the locale data (D484, [[MYLA-1632]]); [[scripts/gen_std_cldr.py]] writes them.
+- `lib/ui/app.my`: `Runtime.ground` ([[MYLA-1244]]).
+- Cases: `find` of `UnionFind` (D184, [[MYLA-550]]), `rasterize_clipped`, `coverage`, `text_size` and `to_bgra` ([[MYLA-1102]]), `shortest_digits` ([[MYLA-910]]), `pad_start` (D184), std.test's `case_detail` (D183).

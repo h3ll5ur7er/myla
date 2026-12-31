@@ -334,6 +334,31 @@ class Reference(unittest.TestCase):
         self.assertEqual([m["signature"] for m in items["Scene"]["members"]], ["front: any Shape", "rest: [any Shape]"])
         self.assertIn("any io.Read + io.Seek", items["Source"]["signature"])
 
+    def test_no_comment_a_reader_sees_names_a_decision_or_a_task(self) -> None:
+        # MYLA-2557, docs/Development/Writing-docs.md: what tools/doc puts out
+        # for the site has no decision number, task id or review's finding,
+        # case comments included. std.platform is public for std.rt's sake and
+        # not on the site; its comments are a maintainer's
+        lib = os.path.join(_REPO, "lib")
+        modules = [m for top in ("std", "ui") for m in sorted(glob.glob(os.path.join(lib, top, "**", "*.my"), recursive=True))]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "api.json")
+            p = subprocess.run([myla_tool("tools/doc/main.my", "doc"), "-o", out, *modules], capture_output=True, text=True, timeout=300)
+            self.assertEqual((p.stderr, p.returncode), ("", 0))
+            with open(out, encoding="utf-8") as fh:
+                api = [m for m in json.load(fh) if m["name"] != "std.platform"]
+        number = re.compile(r"\bMYLA-\d+|(?<!U\+)\bD\d+\b|\breview's [A-Z]\d")
+        found, seen = [], 0
+        for m in api:
+            entries = [m, *m["items"], *(x for i in m["items"] for x in i.get("members", []))]
+            for e in entries:
+                # a case's own text may hold anything: only its comment counts
+                texts = [e.get("doc") or "", *(c for t in e.get("tests", []) for c in re.findall(r"\]\s*//(.*)", t))]
+                seen += len(texts)
+                found += [f"{m['name']}, {e['name']}: {t[:200]}" for t in texts if number.search(t)]
+        self.assertGreater(seen, 3000)
+        self.assertEqual(found, [], "\n".join(found))
+
     def test_the_ui_library_s_page_names_every_public_item(self) -> None:
         # docs/Language/UI-library.md (MYLA-1188) is written by hand from
         # lib/ui; tools/doc lists what is `pub` there (and each impl's
