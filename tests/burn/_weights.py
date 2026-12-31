@@ -7,8 +7,9 @@ stale number costs balance, never a test. Taken again from CI's logs with
 
 These are the times of the run 52372132320 of 2026-12-28, the first with no
 Wine and no qemu on the Linux machines (D940), with Linux in 4 shards,
-aarch64 in 2 and Windows in 5 (D707, D864, D880); test_aarch64's and
-test_images' are estimates, as they ran less then (MYLA-2558)."""
+aarch64 in 2 and Windows in 5 (D707, D864, D880); estimates are
+test_aarch64's and test_images', which ran less then (MYLA-2558), and on x86-64
+those of the suites that count instructions (MYLA-2516)."""
 
 DEFAULT = 3
 
@@ -115,6 +116,7 @@ WEIGHTS = {
         "test_doc_blocks_c": 72,
         "test_preview": 67,
         "test_selfhost_codegen": 67,
+        "test_check_cost": 65,
         "test_doc_blocks": 61,
         "test_images": 60,
         "test_lazy_std": 53,
@@ -130,6 +132,7 @@ WEIGHTS = {
         "test_window": 39,
         "test_loop_checks": 38,
         "test_aarch64": 35,
+        "test_selfhost_interp": 35,
         "test_term": 34,
         "test_selfhost_parser": 33,
         "test_big_cells": 32,
@@ -147,7 +150,6 @@ WEIGHTS = {
         "test_atspi": 23,
         "test_compress": 23,
         "test_examples_tests": 23,
-        "test_selfhost_interp": 23,
         "test_harness_set": 22,
         "test_generated_writes": 20,
         "test_int_ops": 19,
@@ -158,6 +160,7 @@ WEIGHTS = {
         "test_vscode_preview": 15,
         "test_math": 14,
         "test_ui_wake": 13,
+        "test_async_place_writes": 12,
         "test_debug_info": 12,
         "test_generated_widths": 12,
         "test_reactor_scaling": 12,
@@ -174,6 +177,7 @@ WEIGHTS = {
         "test_unit_programs": 9,
         "test_generated_objects": 8,
         "test_float32": 7,
+        "test_float_print": 7,
         "test_fs": 7,
         "test_stdio": 7,
         "test_unicode": 7,
@@ -184,7 +188,6 @@ WEIGHTS = {
         "test_native_runtime": 6,
         "test_part_moves": 6,
         "test_vscode_debugger": 6,
-        "test_float_print": 5,
         "test_generated_deep_copies": 5,
         "test_imageio": 5,
         "test_lzw": 5,
