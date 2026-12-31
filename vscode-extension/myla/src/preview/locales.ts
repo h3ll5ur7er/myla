@@ -17,7 +17,7 @@ function catalogs(dir: string): string[] {
 
 /** The folder of the catalogs a manifest names (`locales` of its `[i18n]`), "locales" by default. */
 export function localesFolder(manifest: string): string {
-  const section = /^\s*\[i18n\]\s*(?:#.*)?$([\s\S]*?)(?=^\s*\[|$(?![\s\S]))/m.exec(manifest)?.[1] ?? "";
+  const section = manifest.split(/^\s*\[/m).find((s) => s.startsWith("i18n]")) ?? "";
   return /^\s*locales\s*=\s*"([^"]*)"/m.exec(section)?.[1] || "locales";
 }
 

@@ -143,7 +143,7 @@ function start(...more) {
 const code = await start(`--extensionTestsPath=${suite}`).ended;
 fs.rmSync(path.join(profile, "DevToolsActivePort"), { force: true });
 const window = start("--goto", path.join(workspace, "ui_counter.my"));
-await createRequire(import.meta.url)(reload).run().catch((err) => (output += err.stack));
+const reloaded = await createRequire(import.meta.url)(reload).run().then(() => true, (err) => ((output += `\n${err.stack}`), false));
 window.end();
 await window.ended;
 
@@ -154,7 +154,8 @@ for (const t of tests) {
 }
 const failed = tests.filter((t) => t.error).length;
 console.log(`${tests.length} tests, ${failed} failed, VS Code ended with ${code}`);
-if (failed || code !== 0 || !tests.length) {
+// an end without a failed test counts too: a window that never came
+if (failed || code !== 0 || !reloaded || !tests.length) {
   console.log(output.split("\n").slice(-60).join("\n"));
   process.exitCode = 1;
 }
