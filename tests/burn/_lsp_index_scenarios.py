@@ -49,7 +49,7 @@ class IndexHelpers(LspRequestHelpers):
 
     def hover(self, uri, line, character):
         h = self.at("textDocument/hover", uri, line, character)
-        return h and h["contents"]["value"].removeprefix("```myla\n").removesuffix("\n```")
+        return h and h["contents"]["value"].removeprefix("```myla\n").split("\n```")[0]    # (its comment: TestMylaLspDocs)
 
 
 A = ("pub fun update(n: int) -> int {\n"         # 0

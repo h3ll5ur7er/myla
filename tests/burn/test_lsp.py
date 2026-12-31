@@ -742,7 +742,7 @@ class ScopeScenarios(LspRequestHelpers):
 
     def hover(self, uri, line, character):
         h = self.at("textDocument/hover", uri, line, character)
-        return h and h["contents"]["value"].removeprefix("```myla\n").removesuffix("\n```")
+        return h and h["contents"]["value"].removeprefix("```myla\n").split("\n```")[0]    # (its comment: TestMylaLspDocs)
 
     def refs(self, uri, line, character, decl=True):
         found = self.at("textDocument/references", uri, line, character, context={"includeDeclaration": decl})
@@ -1137,7 +1137,7 @@ class TypeScenarios(LspRequestHelpers):
 
     def hover(self, uri, line, character):
         h = self.at("textDocument/hover", uri, line, character)
-        return h and h["contents"]["value"].removeprefix("```myla\n").removesuffix("\n```")
+        return h and h["contents"]["value"].removeprefix("```myla\n").split("\n```")[0]    # (its comment: TestMylaLspDocs)
 
     def labels(self, uri, line, character):
         return sorted(i["label"] for i in self.at("textDocument/completion", uri, line, character)["items"])
@@ -1367,7 +1367,7 @@ class TestMylaLspABrokenLibraryBody(LspRequestHelpers, unittest.TestCase):
 
     def hover(self, uri, line, character):
         h = self.at("textDocument/hover", uri, line, character)
-        return h and h["contents"]["value"].removeprefix("```myla\n").removesuffix("\n```")
+        return h and h["contents"]["value"].removeprefix("```myla\n").split("\n```")[0]    # (its comment: TestMylaLspDocs)
 
     def labels(self, uri, line, character):
         return sorted(i["label"] for i in self.at("textDocument/completion", uri, line, character)["items"])

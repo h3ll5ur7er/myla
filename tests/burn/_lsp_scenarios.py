@@ -703,7 +703,7 @@ class ProjectScenarios(LspRequestHelpers):
         self.assertEqual(self.at("textDocument/definition", uri, 3, 11),
                          {"uri": self.geo_file("geo.my"), "range": rng(0, 0, 0)})      # the module
         hover = self.at("textDocument/hover", uri, 3, 15)["contents"]["value"]
-        self.assertEqual(hover, "```myla\npub fun area(n: int) -> int\n```")
+        self.assertEqual(hover, "```myla\npub fun area(n: int) -> int\n```\n\ngeo")
 
     def test_references_include_the_dependency_s_files(self):
         uri = self.open_src("src/main.my", APP_MAIN)
