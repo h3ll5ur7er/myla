@@ -44,7 +44,7 @@ from .layout import Engine, Node, Op, Outline, Handler
 from .element import Matcher, matcher, no_marks, no_element
 from .events import Interaction, hit, find, next_focus
 from .controls import Part, part, bordered, Hook
-from .menu import MenuSpec, ItemSpec, GlyphShape, Opened, is_menu_key, type_ahead, TYPE_AHEAD_NS
+from .menu import MenuSpec, ItemSpec, GlyphShape, Opened, opened_by_pointer, heads_for, HEADING_NS, is_menu_key, type_ahead, TYPE_AHEAD_NS
 from .shortcuts import Shortcut, KeyEntry
 from .palette import PaletteSpec
 from .local import is_local_tag
@@ -54,9 +54,9 @@ from .motion import Animation, Transition
 import .messages as words
 
 // Where a popover goes: beside its view (on the other side where there is no
-// room), in the middle of the window, or at its top.
+// room), over it, in the middle of the window, or at its top.
 #derive(Eq, Hash)
-pub enum Placement { Below, Above, Leading, Trailing, Center, Top }
+pub enum Placement { Below, Above, Leading, Trailing, Over, Center, Top }
 
 // What a layer is (internal). `Quiet` is a popover that leaves the focus and
 // the keys where they are.
@@ -192,6 +192,12 @@ pub struct OverlayWorld {
     priv pick: int,
     priv before: [Action],
     priv keep: int,
+    // where the pointer was last on the item of an open submenu, the item it
+    // crosses on its way from there to the submenu (0: none), and since when
+    // (the frame clock's ns)
+    priv left_at: Point,
+    priv toward: int,
+    priv toward_since: int64,
 }
 
 pub fun overlay_world() -> OverlayWorld {
@@ -199,7 +205,8 @@ pub fun overlay_world() -> OverlayWorld {
                           open: [:], triggers: [:], contexts: [], next_triggers: [:], next_contexts: [], typed: "", typed_at: 0i64,
                           keys: [], next_keys: [], placing: -1, query: "", picked: 0, found: 0,
                           tips: [], next_tips: [], tip: 0, tip_since: 0i64, tip_x: 0.0, tip_y: 0.0, binds: [:], next_binds: [:],
-                          hooks: [:], next_hooks: [:], focus_in: [], pick: 0, before: [], keep: -1 }
+                          hooks: [:], next_hooks: [:], focus_in: [], pick: 0, before: [], keep: -1,
+                          left_at: point(-1.0, -1.0), toward: 0, toward_since: 0i64 }
 }
 
 // How far a layer stays from the window's edges, and from its anchor.
@@ -509,6 +516,8 @@ fun role_of(k: LayerKind) -> Role {
 #test(Placement.Above, rect(10.0, 10.0, 50.0, 20.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(10.0, 34.0, 80.0, 40.0)] // flipped below
 #test(Placement.Trailing, rect(10.0, 10.0, 50.0, 20.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(64.0, 10.0, 80.0, 40.0)]
 #test(Placement.Trailing, rect(250.0, 10.0, 50.0, 20.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(166.0, 10.0, 80.0, 40.0)] // flipped leading
+#test(Placement.Over, rect(10.0, 10.0, 50.0, 20.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(10.0, 10.0, 80.0, 40.0)]
+#test(Placement.Over, rect(300.0, 230.0, 50.0, 20.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(236.0, 196.0, 80.0, 40.0)] // shifted inside
 #test(Placement.Center, rect(10.0, 10.0, 50.0, 20.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(120.0, 100.0, 80.0, 40.0)]
 #test(Placement.Top, rect(10.0, 10.0, 50.0, 20.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(120.0, 12.0, 80.0, 40.0)]
 #test(Placement.Below, rect(100.0, 100.0, 0.0, 0.0), size(80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(100.0, 100.0, 80.0, 40.0)] // at a point
@@ -531,6 +540,7 @@ pub fun placed(pl: Placement, a: Rect, s: Size, w: Rect) -> Rect {
         Above => { y = if s.height > up && down > up { below } else { above } }
         Trailing => { x = if s.width > right && left > right { before } else { after } }
         Leading => { x = if s.width > left && right > left { after } else { before } }
+        Over => {}
         Center => {
             x = w.x + (w.width - s.width) / 2.0
             y = w.y + (w.height - s.height) / 2.0
@@ -540,11 +550,13 @@ pub fun placed(pl: Placement, a: Rect, s: Size, w: Rect) -> Rect {
             y = w.y + TOP
         }
     }
-    if pl != Placement.Center && pl != Placement.Top {
-        x = x.min(w.max_x() - MARGIN - s.width).max(w.x + MARGIN)
-        y = y.min(w.max_y() - MARGIN - s.height).max(w.y + MARGIN)
-    }
-    return rect(x, y, s.width, s.height)
+    let r = rect(x, y, s.width, s.height)
+    return if pl == Placement.Center || pl == Placement.Top { r } else { kept_in(r, w) }
+}
+
+// `r` moved as little as keeps it inside the window `w`.
+fun kept_in(r: Rect, w: Rect) -> Rect {
+    return rect(r.x.min(w.max_x() - MARGIN - r.width).max(w.x + MARGIN), r.y.min(w.max_y() - MARGIN - r.height).max(w.y + MARGIN), r.width, r.height)
 }
 
 impl Engine {
@@ -629,17 +641,25 @@ impl Engine {
             let top = self.nodes.len()
             let most = size((w - 2.0 * MARGIN).max(0.0), (h - 2.0 * MARGIN).max(0.0))
             var s = self.size_of(p.content, p.env, Proposal { width: None, height: None })
-            // a menu below its button is at least as wide (a picker's)
-            if p.kind == LayerKind.Menu && p.placement == Placement.Below && p.anchor.width > s.width {
+            // a menu below or over its button is at least as wide (a picker's)
+            if p.kind == LayerKind.Menu && (p.placement == Placement.Below || p.placement == Placement.Over) && p.anchor.width > s.width {
                 s = self.size_of(p.content, p.env, Proposal { width: Some(p.anchor.width), height: None })
             }
             if s.width > most.width || s.height > most.height {
                 s = self.size_of(p.content, p.env, Proposal { width: Some(s.width.min(most.width)), height: Some(s.height.min(most.height)) })
             }
             s = size(s.width.min(most.width), s.height.min(most.height))
-            let r = placed(p.placement, p.anchor, s, window).snapped(e.scale)
+            var r = placed(p.placement, p.anchor, s, window).snapped(e.scale)
             self.overlay.placing = layers.len()
             self.place(p.content, p.env, r, -1, 0, window)
+            if p.kind == LayerKind.Menu && p.placement == Placement.Over {
+                let over = self.over_choice(p, top, r, window).snapped(e.scale)
+                if over != r {
+                    r = over
+                    self.nodes.truncate(top)
+                    self.place(p.content, p.env, r, -1, 0, window)
+                }
+            }
             self.overlay.placing = -1
             if p.kind == LayerKind.Dialog || p.kind == LayerKind.Sheet || p.kind == LayerKind.Alert || p.kind == LayerKind.Popover || p.kind == LayerKind.Quiet {
                 // it comes and goes with a fade, one in the middle of the
@@ -727,6 +747,10 @@ impl Engine {
                 }
             }
         }
+        let stopped = self.stopped_on(layers, e.now)
+        if stopped > 0 {
+            refocus = stopped
+        }
         self.overlay.binds = self.overlay.next_binds
         self.overlay.next_binds = [:]
         self.overlay.hooks = self.overlay.next_hooks
@@ -737,6 +761,68 @@ impl Engine {
             // a second pass of this rebuild draws the focus where it went
             self.scroll.again = true
         }
+    }
+
+    // The box of the menu `p`, its nodes from `top` on placed in `r`, moved so
+    // that its checked item's title is on the title in its anchor (a
+    // picker's), and wide enough to cover the anchor.
+    priv fun over_choice(self, p: Pending, top: int, r: Rect, window: Rect) -> Rect {
+        for i in top..self.nodes.len() {
+            let n = self.nodes[i]
+            if n.role != Role.MenuItem || (n.states & state_bit(AccessState.Checked)) == 0 {
+                continue
+            }
+            let Some(title) = self.title_in(i) else {
+                break
+            }
+            let Some(shown) = self.title_in(self.node_of(p.eid)) else {
+                break
+            }
+            let x = r.x + shown.x - title.x
+            let y = r.y + shown.y - title.y
+            return kept_in(rect(x, y, r.width.max(p.anchor.max_x() - x), r.height), window)
+        }
+        return r
+    }
+
+    // The box of the first text inside the node `at`.
+    priv fun title_in(self, at: int) -> Option<Rect> {
+        for i in at..self.nodes[at].end + 1 {
+            if self.nodes[i].role == Role.Text && self.nodes[i].label.len() > 0 {
+                return Some(self.nodes[i].rect)
+            }
+        }
+        return None
+    }
+
+    // The item the pointer stopped on, on its way to a submenu beside it
+    // (`OverlayWorld.toward`), once it has rested there long enough at `now`:
+    // highlighted, the submenu closed, its own opened. 0 for none; until then
+    // the clock is asked to wake the tree.
+    priv fun stopped_on(var self, layers: [LayerInfo], now: int64) -> int {
+        let it = self.overlay.toward
+        if it == 0 {
+            return 0
+        }
+        let due = self.overlay.toward_since + HEADING_NS
+        if now < due {
+            self.wake = self.wake.min(due)
+            return 0
+        }
+        self.overlay.toward = 0
+        let Some(j) = layers.position((l) => l.eids.contains(it)) else {
+            return 0
+        }
+        for l in layers[j + 1:] {
+            if l.kind == LayerKind.Menu {
+                self.overlay.open.remove(l.eid)
+            }
+        }
+        if let Some(own) = self.overlay.triggers.get(it) {
+            self.overlay.open[own] = opened_by_pointer()
+        }
+        self.scroll.again = true
+        return it
     }
 
     // Where the focus goes for a `.focused(b)` whose binding changed since
@@ -1350,21 +1436,32 @@ impl Interaction {
             PointerMove(px, py) => {
                 let h = hit(nodes, px / k, py / k)
                 let j = self.layer_with(h, bottom, top)
+                self.overlay.toward = 0
                 if j >= 0 {
                     // the wheel is a long menu's
                     self.scroll.px = px / k
                     self.scroll.py = py / k
                 }
                 if j >= 0 && nodes[h].focusable && self.capture == 0 {
-                    self.mark(m.pressed, nodes[h].eid, nodes[h].eid)
                     // an item opens its submenu, and closes the others
                     let sub = self.overlay.triggers.get(nodes[h].eid)
+                    let at = point(px / k, py / k)
                     var keep = j
-                    if let Some(s) = sub {
-                        if j + 1 <= top && self.overlay.layers[j + 1].eid == s {
+                    if j + 1 <= top {
+                        let l = self.overlay.layers[j + 1]
+                        if sub == Some(l.eid) {
                             keep = j + 1
+                            self.overlay.left_at = at
+                        } else if heads_for(self.overlay.left_at, at, l.rect) {
+                            // on its way to the submenu open: this item is
+                            // taken only if it stops here (`stopped_on`)
+                            self.overlay.toward = nodes[h].eid
+                            self.overlay.toward_since = self.now
+                            self.changed = true
+                            return Some(none)
                         }
                     }
+                    self.mark(m.pressed, nodes[h].eid, nodes[h].eid)
                     self.close_menus_above(keep)
                     if let Some(s) = sub {
                         if !self.overlay.open.contains(s) {

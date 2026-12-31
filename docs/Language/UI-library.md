@@ -437,7 +437,7 @@ view settings() {
 | `cursor(c: Cursor)` | the shape of the mouse pointer over it |
 | `tooltip(text)` | a hint that appears when the pointer rests on it |
 
-A picker with many choices is better as a menu: `.picker_style(menu_picker)`. To change how a control looks, see [Your own look](#your-own-look).
+A picker with many choices is better as a menu: `.picker_style(menu_picker)`. The menu opens over the picker, with the chosen entry where the picker shows it. To change how a control looks, see [Your own look](#your-own-look).
 
 ## Text input
 
@@ -602,7 +602,7 @@ view file_menu() {
 | `item(title, action: Action)` | an entry; `.checked(yes)` puts a check mark before it, `.disabled()` fades it |
 | `separator()`, `submenu(title) { … }` | a line; an entry that opens another menu |
 
-A menu that is longer than the window scrolls.
+A menu that is longer than the window scrolls. A submenu stays open while the pointer is on its way to it, also across other entries.
 
 ### Dialogs
 
@@ -630,7 +630,7 @@ view asking_delete(delete: Action) {
 | `dialog(is_presented: Binding<bool>) { … }`, `sheet(is_presented: Binding<bool>) { … }` | anything in the middle, or at the top, of the window; nothing else can be used meanwhile |
 | `popover(is_presented: Binding<bool>, placement: Placement = .Below, takes_focus: bool = true) { … }` | something beside the view; a click elsewhere closes it |
 
-`alert_button(title, action: Action, role: ButtonRole = .Normal) -> AlertButton`: `Default` is pressed by Enter, `Cancel` by Escape, `Destructive` is red. `Placement` is `Below`, `Above`, `Leading`, `Trailing`, `Center` or `Top`.
+`alert_button(title, action: Action, role: ButtonRole = .Normal) -> AlertButton`: `Default` is pressed by Enter, `Cancel` by Escape, `Destructive` is red. `Placement` is `Below`, `Above`, `Leading`, `Trailing`, `Over` (on the view itself), `Center` or `Top`.
 
 A popover takes the keyboard when it opens. With `takes_focus: false` the text field it belongs to keeps it, so you can offer suggestions while someone types:
 
