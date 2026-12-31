@@ -37,19 +37,19 @@
 
 from std.window import Event, Key, Button, Modifiers, no_modifiers
 from .geometry import Size, Point, Rect, Proposal, rect, size, point, INFINITY
-from .theme import Color
+from .theme import Color, light
 from .view import action_of_parts, View, Kind, Env, Role, Action, ButtonState, view_of, vstack, hstack, text, spacer, button, button_view, no_action, prominent, with_env, AccessState, state_bit
-from .binding import Binding
-from .layout import Engine, Node, Op, Outline, Handler
+from .binding import Binding, constant
+from .layout import Engine, Node, Op, Outline, Handler, layout_of // (layout_of: a case)
 from .element import Matcher, matcher, no_marks, no_element
-from .events import Interaction, hit, find, next_focus
-from .controls import Part, part, bordered, Hook, Styles, styled
+from .events import Interaction, interaction, hit, find, next_focus
+from .controls import Part, part, bordered, Hook, Styles, styled, text_field
 from .menu import MenuSpec, ItemSpec, GlyphShape, Opened, opened_by_pointer, heads_for, HEADING_NS, is_menu_key, type_ahead, TYPE_AHEAD_NS
 from .shortcuts import Shortcut, KeyEntry
 from .palette import PaletteSpec
 from .local import is_local_tag
 from .lang import Label, Labelled, plain_of
-from .view import Mod
+from .view import Mod, env
 from .motion import Animation, Transition
 import .messages as words
 
@@ -585,6 +585,10 @@ pub fun placed(pl: Placement, a: Rect, s: Size, w: Rect) -> Rect {
 }
 
 // `r` moved as little as keeps it inside the window `w`.
+#test(rect(20.0, 30.0, 80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(20.0, 30.0, 80.0, 40.0)] // where it is
+#test(rect(300.0, 230.0, 80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(236.0, 196.0, 80.0, 40.0)]
+#test(rect(-9.0, -9.0, 80.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(4.0, 4.0, 80.0, 40.0)]
+#test(rect(0.0, 0.0, 400.0, 40.0), rect(0.0, 0.0, 320.0, 240.0))[rect(4.0, 4.0, 400.0, 40.0)] // wider than it: from its start
 fun kept_in(r: Rect, w: Rect) -> Rect {
     return rect(r.x.min(w.max_x() - MARGIN - r.width).max(w.x + MARGIN), r.y.min(w.max_y() - MARGIN - r.height).max(w.y + MARGIN), r.width, r.height)
 }
@@ -997,6 +1001,26 @@ fun takes_typing(ui: Interaction, n: Node) -> bool {
         Edit(_, _) => true
         _ => ui.area_of(n.eid) >= 0
     }
+}
+
+#test
+fun a_nodes_element_and_what_it_does() {
+    let v = vstack {
+        button("Go", no_action()).id("go")
+        text("plain").id("plain")
+        text_field("Name", constant("")).id("name")
+    }
+    let ns = layout_of(v, 200, 120, env(light(), 1.0, None))
+    let at = (id: str) => ns.position((n) => n.id == id).unwrap_or(-1)
+    let (go, plain, name) = (at("go"), at("plain"), at("name"))
+    assert(fires(ns[go]) && !fires(ns[plain]) && !fires(ns[name]))
+    let ui = interaction()
+    assert(takes_typing(ui, ns[name]) && !takes_typing(ui, ns[go]) && !takes_typing(ui, ns[plain]))
+    // its own node, its title's and the last inside; not the one before nor the next
+    let eid = ns[go].eid
+    assert(belongs_to(ns, go, eid) && belongs_to(ns, ns[go].end, eid) && ns[go].end > go)
+    assert(!belongs_to(ns, go - 1, eid) && !belongs_to(ns, ns[go].end + 1, eid))
+    assert(!belongs_to(ns, go, -7) && belongs_to(ns, name, ns[0].eid))
 }
 
 impl Interaction {
