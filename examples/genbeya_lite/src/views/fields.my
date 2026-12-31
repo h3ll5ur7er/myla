@@ -210,7 +210,7 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                 // the focus as it opens (MYLA-1365); leaving it with a
                 // click elsewhere keeps the draft, as before
                 .focused(constant(true))
-                .shortcut("escape") {
+                .focused_shortcut("escape") {
                     if editable {
                         editing = false
                         refused = ""

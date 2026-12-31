@@ -636,6 +636,13 @@ view asking_delete(delete: Action) {
 
 `.shortcut(chord: str, action: Action)` on any view reacts to keys while the view is there. A chord is written `ctrl+s`, `ctrl+shift+p`, `f2`, `alt+enter`; `cmd+` is the platform's usual one (ctrl on Linux and Windows). A text field keeps the keys it needs itself.
 
+`.focused_shortcut(chord: str, action: Action)` is the same, but the keys work only while the focus is inside the view, and before the same keys of any other view. So a field can have an Escape of its own, also in a dialog, which Escape would close otherwise:
+
+```myla fragment
+text_field("Title", $draft)
+    .focused_shortcut("escape") { editing = false }
+```
+
 A `Command` is something your program can do, with a name and keys. One list of them serves as shortcuts, menu and search:
 
 ```myla

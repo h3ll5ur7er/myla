@@ -20,7 +20,7 @@ from .events import Interaction, EditPort, EditCommand, edit_bit, edit_action
 from .controls import PickerState, Part, part, focus_ring, faded, lines_bounds
 from .scroll import menu_scroll
 from .overlay import LayerSpec, LayerKind, Placement, panel
-from .shortcuts import Shortcut, shortcut_title, parse_chord, shortcut_words
+from .shortcuts import Shortcut, shortcut_of, shortcut_words
 from .lang import Labelled, Label
 from .view import labelled
 import .messages as words
@@ -313,7 +313,7 @@ fun keys_of_items(items: [View]) -> [Shortcut] {
         match v.kind {
             Layer(LayerSpec.Item(it), _) => {
                 if it.chord.len() > 0 && !it.sub {
-                    out.push(Shortcut { text: it.chord, chord: parse_chord(it.chord), action: it.action })
+                    out.push(shortcut_of(it.chord, it.action))
                 }
             }
             Layer(LayerSpec.Menu(m), _) => { out.extend(m.keys) }
@@ -370,7 +370,7 @@ impl Engine {
                         }
                     }
                     if here {
-                        self.register_keys(m.keys, e, depth + 1)
+                        self.register_keys(m.keys, e, depth + 1, v.eid)
                     }
                 }
                 if kids.len() > 1 {

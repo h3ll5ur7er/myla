@@ -561,7 +561,7 @@ impl Engine {
                 if kids.len() > 0 {
                     self.place(kids[0], e, r, index, depth + 1, clip)
                 }
-                self.register_keys(list, e, depth)
+                self.register_keys(list, e, depth, v.eid)
                 return part(Role.Group, "", "", Handler.Inert, false)
             }
             Palette(ps) => { return self.place_palette(v, ps, kids, e, r, index, depth, clip) }
@@ -1060,7 +1060,10 @@ impl Interaction {
             }
             Key(key, mods, true) => {
                 if key == Key.Escape {
-                    return Some(self.dismiss(top))
+                    return Some(match self.own_escape(nodes, mods, top) {
+                        Some(acts) => acts
+                        None => self.dismiss(top)
+                    })
                 }
                 // a text editor focused in the layer takes Enter (a new line)
                 if key == Key.Enter && self.area_of(m.focused) < 0 {
