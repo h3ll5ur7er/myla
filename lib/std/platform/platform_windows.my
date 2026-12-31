@@ -6480,10 +6480,7 @@ pub fun window_set_cursor_picture(w: int64, rgba: [uint8], width: int64, height:
 // BITMAPINFOHEADER of twice the height, the pixels (blue, green, red,
 // alpha) and the mask of those that stay as they are, a bit each and rows of
 // whole 32-bit words, both from the bottom row up.
-#test([1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 0u8], 1, 2, 0, 1)[[0u8, 0u8, 1u8, 0u8,
-    40u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8, 1u8, 0u8, 32u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-    7u8, 6u8, 5u8, 0u8, 3u8, 2u8, 1u8, 4u8, 128u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]]
+#test([1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 0u8], 1, 2, 0, 1)[[0u8, 0u8, 1u8, 0u8, 40u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8, 1u8, 0u8, 32u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 7u8, 6u8, 5u8, 0u8, 3u8, 2u8, 1u8, 4u8, 128u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]]
 fun cursor_resource(rgba: [uint8], width: int, height: int, x: int, y: int) -> [uint8] {
     var out: [uint8] = []
     for (v, size) in [(x, 2), (y, 2), (40, 4), (width, 4), (height * 2, 4), (1, 2), (32, 2), (0, 8), (0, 8), (0, 8)] {
