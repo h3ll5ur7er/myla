@@ -83,7 +83,7 @@ Read again at the owner's request, after rounds 8 to 10, the editor plan and Gen
 
 ## The short answers
 
-**1. Planned tasks to finish first** ([[Project/GUI-plan/Prerequisites]]). Before any GUI code: round 7's review queue closed (the native memory and place-write bugs are in exactly the code shapes a view tree uses; the fixes are in master and wave A's proposals were accepted as D263 to D278, but the tasks still wait in review), the design round on what std is and how code is chosen per target ([[MYLA-245]]), leading-dot continuation ([[MYLA-589]]) and private fields ([[MYLA-433]]). Before the first real window: one Linux platform layer ([[MYLA-758]], built since and in review) and the poller in Myla's terms ([[MYLA-265]], [[MYLA-885]]). The C FFI ([[MYLA-166]]), macOS ([[MYLA-164]]) and wasm exports ([[MYLA-241]]) gate single platforms, not the start.
+**1. Planned tasks to finish first** ([[Project/GUI-plan/Prerequisites]]). Before any GUI code: round 7's review queue closed (the native memory and place-write bugs are in exactly the code shapes a view tree uses; the fixes are in master and wave A's proposals were accepted as D263 to D278, but the tasks still wait in review), the design round on what std is and how code is chosen per target ([[MYLA-245]]), leading-dot continuation ([[MYLA-589]], built since) and private fields ([[MYLA-433]]). Before the first real window: one Linux platform layer ([[MYLA-758]], built since and in review) and the poller in Myla's terms ([[MYLA-265]], [[MYLA-885]]). The C FFI ([[MYLA-166]]), macOS ([[MYLA-164]]) and wasm exports ([[MYLA-241]]) gate single platforms, not the start.
 
 **2. Gaps no task covers** ([[Project/GUI-plan/Gaps]]). The three that shape the design:
 - **No type-erased storage with typed recovery** (no trait objects, no `Any`, no shared cell): SwiftUI's `@State`, state that belongs to a view and survives its parent's rebuild, can't be written in Myla today. A model with messages can.
@@ -141,7 +141,7 @@ Done on 2026-11-18 at `dd57b05`, on a 4-CPU Xeon at 2.1 GHz, with the tools buil
 | --- | --- |
 | A non-generic `View` whose actions are erased by closures, a model with messages, a text field, a conditional child | Checks; prints the same under `myla run` and natively (the program on [[Project/GUI-plan/Syntax-without-grammar-change]]) |
 | A generic `View<M>` (the message type in the view's type) | `text("x").font(f)` fails: `cannot infer type parameter(s) M for 'text'`. The expected type doesn't reach a call through a method chain, so leaves would be written `text<Msg>("x")` |
-| A leading-dot modifier chain | Works inside `[ ]` and `( )`, where line breaks don't end statements, so in every child list. Fails only on the outermost view ([[MYLA-589]]) |
+| A leading-dot modifier chain | Works everywhere since [[MYLA-589]] (D315); when this was written, only inside `[ ]` and `( )`, so not on the outermost view |
 | An enum variant as a function value (`ui.send_text(Msg.Rename)`) | `variant 'Msg.Rename' takes 1 argument(s); call it like 'Msg.Rename(...)'`: a lambda is needed |
 | `xs + ys` on lists | `operator '+' requires numeric or string operands`; `xs.concat(ys)` works |
 | A function named `Text` | Accepted: capitalised function names are only a convention |

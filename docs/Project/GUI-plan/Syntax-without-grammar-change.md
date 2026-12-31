@@ -12,7 +12,7 @@ What a SwiftUI-like API looks like in the Myla of 18 November 2026: no new synta
 | `VStack { A; B }` | `vstack([a, b])` | Children are a list literal; a trailing comma is fine |
 | `VStack(alignment: .leading, spacing: 8) { … }` | `vstack([…]).spacing(8).align(Alignment.Leading)` | No named arguments, so settings are modifiers |
 | `Text("Hi").font(.title).padding()` | `text("Hi").font(Font.Title).padding(8)` | Methods on `View` |
-| A modifier on its own line | Works inside `[ ]` and `( )`; the outermost view is wrapped in `( )` | [[MYLA-589]] removes the parentheses |
+| A modifier on its own line | Works inside `[ ]` and `( )`; on the outermost view too, without parentheses | [[MYLA-589]] (D315), built since: this page's examples still wrap that chain in `( )` |
 | `if big { Text("big") }` | `if big { text("big") } else { empty() }`, or `when(big, text("big"))` | An `if` value needs an `else` |
 | `ForEach(items) { Row($0) }` | `for_each(items, (it) => it.id, (it) => row(it))` | The key gives each row its identity |
 | `@State var count = 0` | A field of the model | A view's own state needs a cell ([[Project/GUI-plan/Gaps]], L1); sketched below |
@@ -209,7 +209,7 @@ vstack([
 ])
 ```
 
-The outermost view of a `body` isn't inside brackets, so its chain is wrapped until [[MYLA-589]]:
+The outermost view of a `body` isn't inside brackets, so its chain was wrapped when this was written. Since [[MYLA-589]] (D315) a line that starts with `.name` continues the one before, and the outer parentheses can go:
 
 ```myla fragment
 return (vstack([
@@ -299,7 +299,7 @@ In the order it would be felt:
 
 1. **No labels on arguments.** `slider(self.volume, 0.0, 100.0, 1.0, …)` says nothing about which number is the step.
 2. **`else { empty() }`** on every conditional child, and `for_each` with two lambdas for every loop.
-3. **Parentheses around the outermost chain** (until [[MYLA-589]]).
+3. **Parentheses around the outermost chain** (gone since [[MYLA-589]], D315).
 4. **`Font.Title`, `Color.Red`, `Alignment.Leading`** in full everywhere.
 5. **Commas and brackets** around children.
 6. **A message type and an `update` method** for a counter. It is the right structure for a large app and ceremony for a small one.

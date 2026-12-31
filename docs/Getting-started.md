@@ -100,7 +100,7 @@ myla> twice(xs.len())
 4
 ```
 
-It remembers what you declare. End it with Ctrl+D.
+It remembers what you declare: functions, types, actors and imports. You can `await` a call right at the prompt. A child task you start with `async let` runs to its end before the next prompt, and you can still read its result then. End the session with Ctrl+D.
 
 ## Projects
 
