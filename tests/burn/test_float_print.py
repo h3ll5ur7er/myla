@@ -17,6 +17,7 @@ import unittest
 
 from tests.burn._native import (CAN_BUILD_NATIVE, SKIP_REASON, Program, native_build, run_source_both_now,
                                 write_program)
+from tests.burn._tools import log_figures
 from tests.burn.test_check_cost import COUNTER, instructions
 
 
@@ -201,6 +202,7 @@ class FloatPrint(unittest.TestCase):
             out = subprocess.run([binary], capture_output=True, text=True, check=True).stdout
             self.assertEqual(out, "".join(_print_form(_f64(b)) + "\n" for b in _RANDOM_BITS))
             n = instructions([binary], tmp)
+            log_figures(f"200 floats printed: {n:,} instructions, bound {PRINT_BOUND:,}")
             self.assertLessEqual(n, PRINT_BOUND, f"printing 200 floats ran {n:,} instructions (by {COUNTER})")
 
     def test_random_float32s_in_both_runners(self):
@@ -216,6 +218,7 @@ class FloatPrint(unittest.TestCase):
             binary = os.path.join(tmp, "prog")
             native_build(Program(write_program(tmp, _bits32_program(_RANDOM_BITS32))), binary)
             n = instructions([binary], tmp)
+            log_figures(f"200 float32s printed: {n:,} instructions, bound {PRINT_BOUND32:,}")
             self.assertLessEqual(n, PRINT_BOUND32, f"printing 200 float32s ran {n:,} instructions (by {COUNTER})")
 
 

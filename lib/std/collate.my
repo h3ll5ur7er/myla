@@ -1,0 +1,218 @@
+// std.collate: the order people expect of a list of names or titles. Byte
+// order puts "Zebra" before "apple" and "Äpfel" after both.
+//
+// A text's place is decided by its letters without their accents and case,
+// numbers in it by their value; where two texts are the same so far, by
+// their accents, then small letters go before capitals. `key` writes all that as one string,
+// whose byte order is the order (MYLA-1654):
+//
+//     letters \0 accents \0 capitals \0 the text
+//
+// There is no table: letters of other alphabets follow Latin's in the order
+// of their code points. A language in which a letter with a mark is a letter
+// of its own is named: `ñ` in Spanish, `ă` or `đ` in Vietnamese.
+
+import std.int as int_m // `min`
+import std.list as list_m // `sort_by_key`
+import std.normalize as normalize
+import std.str as str_m // `replace`
+import std.unicode as unicode
+
+// What a letter of its own has after the letter it follows in the alphabet,
+// once for each place: more than any character that can stand there.
+const AFTER: char = '\u{10FFFF}'
+
+// `xs` in the order people expect: "apple", "Äpfel", "file 2", "file 10",
+// "Zebra". `lang` is the reader's language as a tag such as `"vi"` or
+// `"es-MX"`; it matters for Vietnamese and Spanish only.
+#test(["Zebra", "Äpfel", "apple", "file 10", "file 2"], "")[["Äpfel", "apple", "file 2", "file 10", "Zebra"]]
+#test(["Zug", "Öl", "oben", "Übung", "über", "Ofen", "Maße", "Masse", "Mast", "uber"], "")[["Masse", "Maße", "Mast", "oben", "Ofen", "Öl", "uber", "über", "Übung", "Zug"]] // German
+#test(["été", "côté", "zéro", "cote", "œuvre", "côte", "coté", "ete", "offre", "Oder"], "")[["cote", "coté", "côte", "côté", "ete", "été", "Oder", "œuvre", "offre", "zéro"]] // French
+#test(["élève", "élevé", "abrègement", "abrégement"], "fr")[["abrégement", "abrègement", "élevé", "élève"]]
+#test(["nube", "ñu", "nz", "o"], "es-MX")[["nube", "nz", "ñu", "o"]]
+#test(["nube", "ñu", "nz", "o"], "")[["ñu", "nube", "nz", "o"]]
+#test(["đi", "êm", "dương", "ăn", "an", "ấn", "anh", "ân", "em", "ơn", "ôn", "on", "ưa", "ung"], "vi")[["an", "anh", "ăn", "ân", "ấn", "dương", "đi", "em", "êm", "on", "ôn", "ơn", "ung", "ưa"]]
+#test(["mạ", "má", "mã", "mả", "mà", "ma"], "vi")[["ma", "mà", "mả", "mã", "má", "mạ"]] // the tones
+#test(["ặc", "ắc", "ậm", "ấm"], "vi")[["ắc", "ặc", "ấm", "ậm"]] // a tone below is stored before the letter's own mark
+#test(["йод", "ия", "Ива", "ёж", "еда", "ели"], "")[["еда", "ёж", "ели", "Ива", "ия", "йод"]]
+#test([], "")[[]]
+pub fun sorted(xs: [str], lang: str = "") -> [str] {
+    var out = xs
+    out.sort_by_key((s) => key(s, lang))
+    return out
+}
+
+// -1 where `a` comes before `b`, 1 where it comes after, 0 for the same
+// text.
+#test("apple", "Zebra", "")[-1]
+#test("page 10", "page 9", "")[1]
+#test("resume", "résumé", "")[-1]
+#test("polish", "Polish", "")[-1]
+#test("Polish", "polished", "")[-1]
+#test("a", "a", "")[0]
+#test("đi", "dù", "vi")[1]
+#test("đi", "dù", "")[-1]
+pub fun compare(a: str, b: str, lang: str = "") -> int {
+    let ka = key(a, lang)
+    let kb = key(b, lang)
+    return if ka < kb { -1 } else if ka > kb { 1 } else { 0 }
+}
+
+// A string for each text whose order by `<` is `sorted`'s: to sort records
+// by a name in them, `people.sort_by_key((p) => collate.key(p.name))`, or to
+// keep beside each.
+#test("Ab", "")["ab\0\u{1}\u{1}\0C.\0Ab"]
+#test("é-7", "")["e!-0\u{1}7\0\u{300}\u{1}\u{1}\u{1}\0...\0é-7"]
+#test("a007", "")["a0\u{1}7\0\u{1}\u{1}\0....\0a007"]
+pub fun key(s: str, lang: str = "") -> str {
+    let vietnamese = speaks(lang, "vi")
+    let spanish = speaks(lang, "es")
+    var letters = StringBuilder(3 * s.len() + 2)
+    var accents = StringBuilder(s.len() + 1)
+    // `ß` is `ss`, but after it
+    let cs = spelled(normalize.nfd(unicode.fold(s.replace("ß", "ss\u{332}")))).chars()
+    var base = ' '
+    var i = 0
+    while i < cs.len() {
+        let c = cs[i]
+        i += 1
+        if is_accent(c) {
+            let places = place(base, c, vietnamese, spanish)
+            for _ in 0..places {
+                letters.append_char(AFTER)
+            }
+            if places == 0 {
+                accents.append_char(in_turn(c, vietnamese))
+            }
+            continue
+        }
+        if unicode.is_default_ignorable(c) {
+            continue
+        }
+        if i > 1 {
+            accents.append_char('\u{1}')
+        }
+        base = c
+        if c >= '0' && c <= '9' {
+            // a number: how many digits, then those, zeros before it aside
+            var first = i - 1
+            while i < cs.len() && cs[i] >= '0' && cs[i] <= '9' {
+                i += 1
+            }
+            while first < i - 1 && cs[first] == '0' {
+                first += 1
+            }
+            letters.append("0")
+            letters.append_char((i - first).min(0xD7FF) as char)
+            for d in cs[first:i] {
+                letters.append_char(d)
+            }
+        } else if unicode.is_alphabetic(c) || unicode.is_numeric(c) || in_script(c) {
+            letters.append_char(c)
+        } else if unicode.is_whitespace(c) || c < ' ' {
+            letters.append(" ")
+        } else {
+            // signs after spaces and before digits
+            letters.append("!")
+            letters.append_char(c)
+        }
+    }
+    accents.append_char('\u{1}')
+    var capitals = StringBuilder(s.len())
+    for c in s {
+        capitals.append(if unicode.category(c) == unicode.Category.Lu { "C" } else { "." })
+    }
+    return letters.build() + "\0" + accents.build() + "\0" + capitals.build() + "\0" + s
+}
+
+// Whether the tag `tag` is one of the language `lang`.
+#test("vi", "vi")[true]
+#test("vi-VN", "vi")[true]
+#test("ES_mx", "es")[true]
+#test("vie", "vi")[false]
+#test("", "vi")[false]
+fun speaks(tag: str, lang: str) -> bool {
+    let n = lang.len()
+    return tag.len() >= n && unicode.to_lower(tag[:n]) == lang && (tag.len() == n || tag[n] == '-' || tag[n] == '_')
+}
+
+// `s`, folded and taken apart, with the letters that Unicode doesn't take
+// apart as those they are sorted as, and a mark: `o` and a stroke for `ø`.
+#test("søster")["so\u{338}ster"]
+#test("œuvre")["oe\u{332}uvre"]
+#test("abc")["abc"]
+fun spelled(s: str) -> str {
+    var out = StringBuilder(s.len())
+    for c in s {
+        match c {
+            'æ' => out.append("ae\u{332}")
+            'œ' => out.append("oe\u{332}")
+            'ø' => out.append("o\u{338}")
+            'đ' => out.append("d\u{335}")
+            'ł' => out.append("l\u{335}")
+            'ħ' => out.append("h\u{335}")
+            'ı' => out.append("i\u{332}")
+            _ => out.append_char(c)
+        }
+    }
+    return out.build()
+}
+
+// Whether `c` is a mark on a letter that matters only between texts that are
+// the same without it: the accents of Latin, Greek and Cyrillic, the points
+// of Hebrew and Arabic, the voicing of kana. The vowels of India's and
+// Thailand's scripts are marks too, but are read as letters.
+#test('\u{301}')[true]
+#test('\u{3099}')[true]
+#test('\u{64E}')[true]
+#test('\u{93F}')[false]
+#test('e')[false]
+fun is_accent(c: char) -> bool {
+    return c >= '\u{300}' && (c <= '\u{36F}' && c != '\u{34F}' || c >= '\u{591}' && c <= '\u{5C7}' && in_script(c) ||
+        c >= '\u{64B}' && c <= '\u{65F}' || c == '\u{670}' || c >= '\u{1DC0}' && c <= '\u{1DFF}' || c == '\u{3099}' || c == '\u{309A}')
+}
+
+// Whether `c` is a mark, which belongs to the letters of its script.
+#test('\u{94D}')[true]
+#test('-')[false]
+fun in_script(c: char) -> bool {
+    let g = unicode.category(c)
+    return g == unicode.Category.Mn || g == unicode.Category.Mc
+}
+
+// How many places after `base` in the alphabet the letter is that `base`
+// and `mark` make; 0 for `base` with an accent.
+#test('a', '\u{306}', true, false)[1]
+#test('a', '\u{302}', true, false)[2]
+#test('a', '\u{301}', true, false)[0]
+#test('a', '\u{302}', false, false)[0]
+#test('n', '\u{303}', false, true)[1]
+#test('и', '\u{306}', false, false)[1]
+fun place(base: char, mark: char, vietnamese: bool, spanish: bool) -> int {
+    return match (base, mark) {
+        ('и', '\u{306}') => 1
+        ('n', '\u{303}') if spanish => 1
+        ('a', '\u{306}') | ('d', '\u{335}') | ('e', '\u{302}') | ('o', '\u{302}') | ('u', '\u{31B}') if vietnamese => 1
+        ('a', '\u{302}') | ('o', '\u{31B}') if vietnamese => 2
+        _ => 0
+    }
+}
+
+// The mark `c` as one whose code point is in the accents' order: acute,
+// grave, circumflex, as in French, or Vietnamese's tones, huyền, hỏi, ngã,
+// sắc, nặng.
+#test('\u{301}', false)['\u{300}']
+#test('\u{302}', false)['\u{302}']
+#test('\u{300}', true)['\u{300}']
+#test('\u{323}', true)['\u{304}']
+fun in_turn(c: char, vietnamese: bool) -> char {
+    return match c {
+        '\u{309}' if vietnamese => '\u{301}'
+        '\u{303}' if vietnamese => '\u{302}'
+        '\u{301}' if vietnamese => '\u{303}'
+        '\u{323}' if vietnamese => '\u{304}'
+        '\u{300}' if !vietnamese => '\u{301}'
+        '\u{301}' if !vietnamese => '\u{300}'
+        _ => c
+    }
+}

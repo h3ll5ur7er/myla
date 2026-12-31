@@ -1,0 +1,11 @@
+//~ type error: 'await' needs a call that may suspend
+//~ span: await size(1)?
+//~ help: 'await' takes what follows the call too: write '(await size(…))?'
+// `await size(1)?` is `await (size(1)?)`: what follows a call binds before
+// the `await` in front of it.
+async fun size(n: int) -> Result<int, str> { return Ok(n) }
+async fun twice() -> Result<int, str> {
+    let n = await size(1)?
+    return Ok(2 * n)
+}
+fun main() {}

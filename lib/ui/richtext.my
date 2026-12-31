@@ -29,7 +29,7 @@ from .element import Matcher
 from .paint import Painter
 from .scroll import ScrollAxes, ScrollInfo, fresh_state, clamped
 from .textarea import cell_layout, ligatures_on, bounded, TextWorld
-from .textfield import word_at
+from .words import word_at
 from .events import Interaction, hit, find, EditCommand
 from .fonts import is_monospaced
 

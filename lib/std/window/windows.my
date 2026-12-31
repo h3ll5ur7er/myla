@@ -29,7 +29,7 @@
 from ..image import Image, Image8, Rect, Layout, Color
 import ..image as image
 import ..platform as os
-import ..pixels as pixels // `convert`
+import ..pixels as pixels // `convert`, `check`
 from ..ioerror import IoError
 import ..ioerror as ioerror
 
@@ -459,6 +459,7 @@ impl Win {
         }
         let (x, y, w, h) = (c.x as int64, c.y as int64, c.w as int64, c.h as int64)
         let width = img.width as int64
+        pixels.check(img.data.len(), img.width, c.x, c.y, c.w, c.h)
         let src = __list_addr(img.data) + 16 + (y * width + x) * 4
         let (to, resized) = os.window_lock(self.rec, x, y, w, h, width, img.height as int64)
         if to < 0 {

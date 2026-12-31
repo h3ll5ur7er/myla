@@ -1,5 +1,5 @@
-// std.unicode: grapheme clusters, line break opportunities, case mapping,
-// general categories and character widths beyond ASCII.
+// std.unicode: grapheme clusters, words, line break opportunities, case
+// mapping, general categories and character widths beyond ASCII.
 //
 // From the Unicode Character Database 15.1.0, the version of the compiler's
 // identifier tables, by scripts/gen_std_unicode.py: every property of a code
@@ -14,77 +14,18 @@
 //
 // - Grapheme clusters are UAX #29's extended grapheme clusters (`graphemes`,
 //   `grapheme_ranges`, `next_grapheme`, `prev_grapheme`).
+// - Word boundaries are UAX #29's default ones (`word_breaks`), without a
+//   dictionary for the scripts that write no spaces.
 // - Line break opportunities are UAX #14's default rules with its Example 7
 //   for numbers, which the conformance file uses (`line_breaks`); classes AI,
 //   SG and XX are resolved to AL, SA to CM or AL, CJ to NS (LB1).
 // - Case mappings are the full ones, without a language's tailoring:
 //   `to_upper("ß")` is "SS", `fold` is CaseFolding.txt's C and F, and
 //   `to_lower` turns a final capital sigma into `ς` (Final_Sigma).
-// - Composition is UAX #15's, a character and a mark at a time (`compose`).
+// - Composition is UAX #15's, a character and a mark at a time (`compose`);
+//   whole texts are std.normalize's.
 
-// --- characters of a string ----------------------------------------------------
-
-// The code point at byte `at` of `s` and its length in bytes, as
-// `cp | len << 21`; a byte that doesn't start a well-formed character is
-// U+FFFD, one byte long.
-#test("a", 0)[2097249]
-#test("é", 0)[4194537]
-#test("€", 0)[6299820]
-#test("😀", 0)[8517120]
-#test("\u{e9}", 1)[2162685]
-fun decode(s: str, at: int) -> int {
-    let b0 = s[at] as int
-    if b0 < 0x80 {
-        return b0 | 1 << 21
-    }
-    let n = s.len()
-    if b0 >= 0xC2 && b0 <= 0xDF {
-        if at + 1 < n && cont(s[at + 1]) {
-            return ((b0 & 0x1F) << 6 | (s[at + 1] as int) & 0x3F) | 2 << 21
-        }
-    } else if b0 >= 0xE0 && b0 <= 0xEF {
-        if at + 2 < n && cont(s[at + 2]) {
-            let b1 = s[at + 1] as int
-            let lo = if b0 == 0xE0 { 0xA0 } else { 0x80 }
-            let hi = if b0 == 0xED { 0x9F } else { 0xBF }
-            if b1 >= lo && b1 <= hi {
-                return ((b0 & 0x0F) << 12 | (b1 & 0x3F) << 6 | (s[at + 2] as int) & 0x3F) | 3 << 21
-            }
-        }
-    } else if b0 >= 0xF0 && b0 <= 0xF4 {
-        if at + 3 < n && cont(s[at + 2]) && cont(s[at + 3]) {
-            let b1 = s[at + 1] as int
-            let lo = if b0 == 0xF0 { 0x90 } else { 0x80 }
-            let hi = if b0 == 0xF4 { 0x8F } else { 0xBF }
-            if b1 >= lo && b1 <= hi {
-                return ((b0 & 0x07) << 18 | (b1 & 0x3F) << 12 | ((s[at + 2] as int) & 0x3F) << 6 | (s[at + 3] as int) & 0x3F) | 4 << 21
-            }
-        }
-    }
-    return 0xFFFD | 1 << 21
-}
-
-// Whether `b` is a continuation byte, 10xxxxxx.
-#test(0x80u8)[true]
-#test(0xC0u8)[false]
-fun cont(b: uint8) -> bool {
-    return b & 0xC0 == 0x80
-}
-
-// Where the character before byte `at` (> 0) of `s` starts.
-#test("aé", 3)[1]
-#test("aé", 1)[0]
-#test("a\u{1F600}", 5)[1]
-fun prev_start(s: str, at: int) -> int {
-    var p = at - 1
-    while p > 0 && at - p < 4 && cont(s[p]) {
-        p -= 1
-    }
-    if decode(s, p) >> 21 == at - p {
-        return p
-    }
-    return at - 1
-}
+from .codepoints import decode, prev_start, digit, pair, triple
 
 // --- properties --------------------------------------------------------------------
 
@@ -97,25 +38,14 @@ fun record(cp: int) -> int {
     return pair(STAGE3, (b3 * 8 + (cp & 7)) * 2)
 }
 
-// The two base-95 digits of `t` at `i`.
-#test("!\"", 0)[97]
-fun pair(t: str, i: int) -> int {
-    return ((t[i] as int) - 32) * 95 + (t[i + 1] as int) - 32
-}
-
-// The digit of `t` at `i`.
-#test("#", 0)[3]
-fun digit(t: str, i: int) -> int {
-    return (t[i] as int) - 32
-}
-
 // Field `k` of record `r`: 0 the general category, 1 the grapheme cluster
 // break property times 4 plus Indic_Conjunct_Break, 2 the line break class,
-// 3 the East Asian width, 4 the flags.
+// 3 the East Asian width, 4 the flags, 5 the word break property.
 #test(record(0x41), 0)[0]
 #test(record(0x41), 2)[3]
+#test(record(0x41), 5)[WB_ALETTER]
 fun field(r: int, k: int) -> int {
-    return digit(RECORDS, r * 5 + k)
+    return digit(RECORDS, r * 6 + k)
 }
 
 const EXT_PICT: int = 1
@@ -123,6 +53,7 @@ const ALPHABETIC: int = 2
 const WHITE_SPACE: int = 4
 const CASED: int = 8
 const CASE_IGNORABLE: int = 16
+const DEFAULT_IGNORABLE: int = 32
 
 // Whether the code point `cp` has the flag `f`.
 #test(0x1F600, 1)[true]
@@ -347,6 +278,23 @@ pub fun is_whitespace(c: char) -> bool {
     return has(c as int, WHITE_SPACE)
 }
 
+// Whether `c` shows nothing by itself, so that a text drawn without it looks
+// the same: a mark that sets the direction, joins or keeps apart its
+// neighbours or picks a variant, or a soft hyphen, which shows only where a
+// line ends at it.
+#test('\u{ad}')[true]
+#test('\u{200D}')[true]
+#test('\u{200E}')[true]
+#test('\u{2068}')[true]
+#test('\u{FE0F}')[true]
+#test(' ')[false]
+#test('\u{A0}')[false]
+#test('\u{301}')[false]
+#test('\n')[false]
+pub fun is_default_ignorable(c: char) -> bool {
+    return has(c as int, DEFAULT_IGNORABLE)
+}
+
 // The columns a character takes in a terminal: 2 for Chinese, Japanese and
 // emoji, 0 for accents and control characters, else 1.
 #test('a')[1]
@@ -426,12 +374,6 @@ fun simple(table: str, cp: int) -> int {
         return -1
     }
     return cp + triple(table, at + 5) - 428687
-}
-
-// The three base-95 digits of `t` at `i`.
-#test("!!!", 0)[9121]
-fun triple(t: str, i: int) -> int {
-    return pair(t, i) * 95 + digit(t, i + 2)
 }
 
 // Where the full mapping of `cp` is in the text of `table`, as
@@ -1005,6 +947,125 @@ pub fun grapheme_ranges(s: str) -> Graphemes {
     return Graphemes { s: s, at: 0 }
 }
 
+// --- words (UAX #29) -----------------------------------------------------------
+
+// A character with the marks and joiners that follow it (WB4): its word
+// break property, where it starts, whether any follow it, whether the last
+// is a ZWJ, and whether it is an Extended_Pictographic.
+struct WordItem {
+    p: int,
+    at: int,
+    marked: bool,
+    zwj: bool,
+    pict: bool,
+}
+
+fun word_items(s: str) -> [WordItem] {
+    var out: [WordItem] = []
+    var i = 0
+    while i < s.len() {
+        let d = decode(s, i)
+        let r = record(d & 0x1FFFFF)
+        let p = field(r, 5)
+        let n = out.len() - 1
+        if (p == WB_EXTEND || p == WB_FORMAT || p == WB_ZWJ) && n >= 0 && !ends_line(out[n].p) {
+            out[n].marked = true
+            out[n].zwj = p == WB_ZWJ
+        } else {
+            out.push(WordItem { p: p, at: i, marked: false, zwj: p == WB_ZWJ, pict: field(r, 4) & EXT_PICT != 0 })
+        }
+        i += d >> 21
+    }
+    return out
+}
+
+// Whether `p` is a line break's property.
+#test(WB_LF)[true]
+#test(WB_WSEGSPACE)[false]
+fun ends_line(p: int) -> bool {
+    return p == WB_CR || p == WB_LF || p == WB_NEWLINE
+}
+
+// Whether `p` is a letter's property (AHLetter).
+#test(WB_HEBREW_LETTER)[true]
+#test(WB_KATAKANA)[false]
+fun letter(p: int) -> bool {
+    return p == WB_ALETTER || p == WB_HEBREW_LETTER
+}
+
+// Whether a word goes on from item `k - 1` of `it` to item `k` (WB3 to
+// WB16); `flags` is how many regional indicators end at `k - 1`.
+fun same_word(it: [WordItem], k: int, flags: int) -> bool {
+    let p = it[k - 1].p
+    let q = it[k].p
+    if ends_line(p) || ends_line(q) {
+        return p == WB_CR && q == WB_LF
+    }
+    if it[k - 1].zwj && it[k].pict || p == WB_WSEGSPACE && q == WB_WSEGSPACE && !it[k - 1].marked {
+        return true
+    }
+    if (letter(p) || p == WB_NUMERIC) && (letter(q) || q == WB_NUMERIC) || p == WB_KATAKANA && q == WB_KATAKANA {
+        return true
+    }
+    if p == WB_HEBREW_LETTER && q == WB_SINGLE_QUOTE || p == WB_REGIONAL_INDICATOR && q == p && flags % 2 == 1 {
+        return true
+    }
+    if p == WB_EXTENDNUMLET || q == WB_EXTENDNUMLET {
+        let other = if p == WB_EXTENDNUMLET { q } else { p }
+        return letter(other) || other == WB_NUMERIC || other == WB_KATAKANA || other == WB_EXTENDNUMLET
+    }
+    // a mark between two letters or two digits: this side of it, or that
+    let next = k + 1 < it.len() && inside_word(p, q, it[k + 1].p)
+    return next || k >= 2 && inside_word(it[k - 2].p, p, q)
+}
+
+// Whether the punctuation `m` between `a` and `b` belongs to their word: the
+// apostrophe of `don't`, the point of `3.14`.
+#test(WB_ALETTER, WB_SINGLE_QUOTE, WB_ALETTER)[true]
+#test(WB_NUMERIC, WB_MIDNUM, WB_NUMERIC)[true]
+#test(WB_ALETTER, WB_MIDNUM, WB_ALETTER)[false]
+#test(WB_ALETTER, WB_MIDNUMLET, WB_NUMERIC)[false]
+#test(WB_HEBREW_LETTER, WB_DOUBLE_QUOTE, WB_HEBREW_LETTER)[true]
+fun inside_word(a: int, m: int, b: int) -> bool {
+    let both = m == WB_MIDNUMLET || m == WB_SINGLE_QUOTE
+    if letter(a) && letter(b) {
+        return both || m == WB_MIDLETTER || m == WB_DOUBLE_QUOTE && a == WB_HEBREW_LETTER && b == a
+    }
+    return a == WB_NUMERIC && b == a && (both || m == WB_MIDNUM)
+}
+
+// Where the words of `s` end, and the spaces and signs between them, in
+// bytes: the end of the text is the last. `don't` and `3.14` are one word
+// each. A text in Chinese, Japanese or Thai, which writes no spaces, has an
+// end after nearly every character.
+#test("")[[]]
+#test("one, two")[[3, 4, 5, 8]]
+#test("don't")[[5]]
+#test("'don't'")[[1, 6, 7]]
+#test("3.14 3. x")[[4, 5, 6, 7, 8, 9]]
+#test("a  b")[[1, 3, 4]]
+#test("cafe\u{301} x")[[6, 7, 8]]
+#test("\r\n\n")[[2, 3]]
+#test("中文")[[3, 6]]
+#test("カタカナ")[[12]]
+#test("🇩🇪🇫🇷")[[8, 16]]
+#test("👩‍👧!")[[11, 12]]
+pub fun word_breaks(s: str) -> [int] {
+    var out: [int] = []
+    let it = word_items(s)
+    var flags = 0
+    for k in 1..it.len() {
+        flags = if it[k - 1].p == WB_REGIONAL_INDICATOR { flags + 1 } else { 0 }
+        if !same_word(it, k, flags) {
+            out.push(it[k].at)
+        }
+    }
+    if s.len() > 0 {
+        out.push(s.len())
+    }
+    return out
+}
+
 // --- line breaks (UAX #14) -----------------------------------------------------
 
 // A line break opportunity: the byte offset a line may start at, and whether
@@ -1284,7 +1345,7 @@ pub fun line_breaks(s: str) -> [LineBreak] {
 
 // --- BEGIN GENERATED TABLES
 // Generated by scripts/gen_std_unicode.py from the Unicode Character Database
-// 15.1.0: don't edit, run the script. 52908 bytes of tables.
+// 15.1.0: don't edit, run the script. 53712 bytes of tables.
 
 // The version of the Unicode Character Database the tables are from.
 pub const UNICODE_VERSION: str = "15.1.0"
@@ -1356,6 +1417,25 @@ const LB_VI: int = 44
 const LB_WJ: int = 45
 const LB_ZW: int = 46
 const LB_ZWJ: int = 47
+const WB_OTHER: int = 0
+const WB_CR: int = 1
+const WB_LF: int = 2
+const WB_NEWLINE: int = 3
+const WB_EXTEND: int = 4
+const WB_ZWJ: int = 5
+const WB_FORMAT: int = 6
+const WB_REGIONAL_INDICATOR: int = 7
+const WB_KATAKANA: int = 8
+const WB_HEBREW_LETTER: int = 9
+const WB_ALETTER: int = 10
+const WB_SINGLE_QUOTE: int = 11
+const WB_DOUBLE_QUOTE: int = 12
+const WB_MIDNUMLET: int = 13
+const WB_MIDLETTER: int = 14
+const WB_MIDNUM: int = 15
+const WB_NUMERIC: int = 16
+const WB_EXTENDNUMLET: int = 17
+const WB_WSEGSPACE: int = 18
 const EAW_N: int = 0
 const EAW_A: int = 1
 const EAW_H: int = 2
@@ -1365,51 +1445,51 @@ const EAW_NA: int = 5
 
 // 2176 blocks of STAGE2, one per 512 code points (4352 bytes)
 const STAGE1: str = "   ! \" # $ % & ' ( ) * + , - . / 0 1 2 3 4 5 6 7 8 9 : : : : : : : : : : : : ; : : : : : : : : : : :" +
-    " : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : < : = > ? @ A B C D E F G A B C D E F G" +
-    " A B C D E F G H I I I I J J J J J J J J J J J J K L M N O P Q R S T U V W X Y Z [ \\ ] ^ _ ` a b b b" +
-    " b c _ d e b b b b b b b f g b b b b b b b b b b b b b b b b _ h b i : : : : : : : : : : : j : k l b" +
-    " b b b b b b b b b b b b b b b m n o b b b b p b b b b b b b b q r s t u v w b x y z { | } b ~! !!!\"" +
-    "!#!$!%!&!'!( : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : :" +
-    " : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : :!) : : : : : : :!*!+ :" +
-    " : : : : : : : : :!, : : : : : : : : : : : : :!- :!.!/!/!/!/ :!0!/!1 : : : : : : : : :!2 : : : : : :" +
-    " :!3!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/" +
-    "!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/!/" +
-    "!/!/!/!/!/!/!/!/!/!/!/!1 b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b!4!5!5!5!5!5!5!5" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b" +
-    " b b b b b b b b b b b b b b b b b b b b J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J" +
-    " J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J" +
-    " J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J!6 J J" +
-    " J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J" +
-    " J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J J" +
-    " J J J J J J J J J J J J J J J J J J J J J J J J J!6"
+    " : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : < = > ? @ A B C D E F G H B C D E F G H" +
+    " B C D E F G H I J J J J K K K K K K K K K K K K L M N O P Q R S T U V W X Y Z [ \\ ] ^ _ ` a b c c c" +
+    " c d ` e f c c c c c c c g h c c c c c c c c c c c c c c c c ` i c j : : : : : : : : : : : k : l m c" +
+    " c c c c c c c c c c c c c c c n o p c c c c q c c c c c c c c r s t u v w x c y z { | } ~ c! !!!\"!#" +
+    "!$!%!&!'!(!) : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : :" +
+    " : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : :!* : : : : : : :!+!, :" +
+    " : : : : : : : : :!- : : : : : : : : : : : : :!. :!/!0!0!0!0 :!1!0!2 : : : : : : : : :!3 : : : : : :" +
+    " :!4!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0" +
+    "!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0!0" +
+    "!0!0!0!0!0!0!0!0!0!0!0!2 c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c!5!6!6!6!6!6!6!6" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c" +
+    " c c c c c c c c c c c c c c c c c c c c K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K" +
+    " K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K" +
+    " K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K!7 K K" +
+    " K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K" +
+    " K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K K" +
+    " K K K K K K K K K K K K K K K K K K K K K K K K K!7"
 
-// 118 blocks of 64 blocks of STAGE3 (15104 bytes)
+// 119 blocks of 64 blocks of STAGE3 (15232 bytes)
 const STAGE2: str = "   !     \" # $ % & ' ' ( ) * * + ,       - . / 0 1 2 3 4 5 6 7 8 9 : ; < = < > ? @ A B : = < : C D E" +
     " F G H I J K L M N O : : P : : : : : : : Q R S : T U T U U U U U V U U U W X Y Z [ \\ ] ^ _ _ ` ` ` `" +
     " ` ` ` ` a b ` c d ` e f g h i j k l m n o p q : : : r s t 2 j j j j n n n n T U : : : : u v : : : :" +
@@ -1421,352 +1501,359 @@ const STAGE2: str = "   !     \" # $ % & ' ' ( ) * * + ,       - . / 0 1 2 3 4 5
     "\"4\"+!g!*!*!g\"5\"6\"7\"8\"9\":!a!.\";!#\"<\"+\",!P!P!P!P\"=\">\"?\"@\"A!a!.\"B\"C!y!*\"D\"E!*!*\"F\"G\"D\"H\"I\"J!n!.\"K!#\"L\"M" +
     "\"M\"M\"M\"M\"N\"O\"P\"Q!.\"R!#!#!#!#\"S\"T\"M\"M\"U\"M\"N\"V\"W\"X!.\"Y!#!#!#!#\"Z\"[\"\\\"]!.\"^\"_\"`!*\"a!*!*!*\"b\"c\"d\"e\"f!;\"g" +
     "!;!;!;\"h\"i\"j\"k\"l!#!#!#!#\"M\"M\"M\"M\"M\"m\"n\"o!.\"p\"q\"r\"s\"t\"u\"M\"v\"w!.\"x 2 2 2 2\"y\"z U U U U U\"{\"|\"|\"|\"|\"|\"|" +
-    "\"|\"|\"|\"|\"|\"|\"}\"}\"}\"}\"}\"}\"}\"}\"}\"~\"~\"~\"~\"~\"~\"~\"~\"~\"~\"~!*!*!*!*!*!*!*!*!*\"!\"D\"!!*!*!*!*!*\"!!*!*!*!*\"!\"D" +
-    "\"!!*\"D!*!*!*!*!*!*!*\"!!*!*!*!*!*!*!*!*# #!#\"\"B##!*!*#$#% 2 2 2 2 2 2 2 2 2 2#&#'#(!*!*!*!*!*!*!*!*!*" +
+    "\"|\"|\"|\"|\"|\"}\"~# # # # # # # # #!#!#!#!#!#!#!#!#!#!#!!*!*!*!*!*!*!*!*!*\"!\"D\"!!*!*!*!*!*\"!!*!*!*!*\"!\"D" +
+    "\"!!*\"D!*!*!*!*!*!*!*\"!!*!*!*!*!*!*!*!*#\"###$\"B#%!*!*#&#' 2 2 2 2 2 2 2 2 2 2#(#)#*!*!*!*!*!*!*!*!*!*" +
     "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
-    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*#)!*!*#*!*!*#+!*!*!*!*!*!*!*!*!*#,#-!v!*!*#.#/!*!*#0!#!*!*#1!#!*\"+" +
-    "#2!#\"M\"M\"M\"M\"M\"M#3#4#5#6#7#8!.#9\"B#:#;#<!.#9!*!*!*!*#=!*!*!*!*!*!*!v#>!*!*!*!*#?!*!*!*!*!*!*!*!*#@!#" +
-    "!*!*!*\"D#A#B#C#D#E!.\"M\"M\"M#F#G!#\"M\"M\"M\"M\"M#H\"M\"M\"M#I!.#J#$#$#$#$!*!*#K#L\"M\"M\"M\"M\"M\"M#M#N#O#P#Q#R!.#9" +
-    "!.#9#S#T ~#U#V#W!#!#!#!#!#!##X#Y#Y#Y#Y#Y#Z#[#\\#]#^#_#`#a#b#c#d!*!*!*#e#f!.!=#g#g#g#g#h#i#j#k!*!*!*!*" +
-    "#l#m#n#o!.#p!.!=!*!*!*#q U#r 2 2 2 2 2#s!6!##t ~#u#v#w#x U U U U U#y W W W W W W W#z U#{ U U U#| W W" +
-    " W W ~#} ~ ~#~! $ $! : : : : : : : : : : : : : : : : : :$\"$# : : : : : : : : : : : : U 2#'#& U 2 U 2" +
-    "#'#& U$$ U 2 U#' U$% U$% U$%$&$'$($)$*$+ U$,$-$.$/$0$1$2$3$4$5$6$7$8$9$:$;$<$=$>$?$@ W$A$B$C$D$E$F$G" +
-    " ~$H$I ~$J!#$K$L$M$N$O$P$Q$R$S$T$U$V$W$X$W$Y$Z$[$\\$]$^$_#$$`#$$a$b#$$c#$$d$e$f$g$h$i$j$k$l$m$e$n$o$e" +
-    "$p$q$e$e$q$e$r$s$r$e$e$t$e$e$e$e$e$u$e$e#$$v$w$x$y$z#$#$#$#$#$#$#$#$#$${#$$|#$$}$e$e$~#$#$% #$$d$y%!" +
-    "%\"%##$#$#$#$%$!#!#!##$%%!#!#%&%&%&%&%&%&%&%'%(%(%)%*%+%*%*%*%*%,%&%-%(%(%(%(%(%(%(%(%(%.%(%(%(%(%/#$" +
-    "%(%(%0#$%1%2%3%4%5%6%7#$%0%8#$%9%:%;%<%=%>%>%>%?%@%A%B%>%C%D%>%E%F#$%G%H%I%J%>%K%L%M%N%O%P%Q%R%S%T%U" +
-    "%V%W%X%Y%Z%[%\\%]%^%_%`%a%b%&%c%c%d#$%X#$%Y%e%f$e$e$e%g%h$e$e#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$" +
-    "#$#$#$#$#$#$#$#$#$#$#$#$$e$e$e$e$e$e%i$e$e$e$e$e$e$e$e$e%j%k%k%l$e$e$e$e$e$e$e%m$e$e$e%n$e$e$e$e$e$e" +
-    "$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e$e%o#$#$%p#$#$$e$e%q%r%s%7#$#$%t#$#$#$%u#$#$#$#$#$" +
-    "#$#$#$#$#$#$#$#$ 2 2 2 2 2 2 U U U U U U%v%w%x%y : : : : : : : : : : : :%z%{%|%} U U U U%~& !*!*!*!*" +
-    "!*!*!*&!&\"&#!*!*\"D!#\"D\"D\"D\"D\"D\"D\"D\"D! ! ! ! &$&%&&&'&(&)&*&+&,&-&.&/!#!#!#!#&0&0&0&1&0&0&0&0&0&0&0&0" +
-    "&0&0&2!#&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&3!#!#!#&0&0&4&5&6&7&8&9&:&;&<&=&>&>&?&>" +
-    "&>&>&@&A&B&C&D&=&>&>&?&>&>&>&@&A&E&F&G&>&>&>&>&>&H&>&>&>&>&>&>&>&>&>&>&I&J&0&>&>&>&>&0&0&0&0&2&K&L&L" +
-    "&0&0&0&M&N&O&0&0&0%&&P&N&0&0&0&0&N&O&Q&R&0&0&P&N&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0&0" +
-    "&0&0&0&0&0&0&0&0&0&0&0&0&0&0&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>#$#$#$#$#$#$#$#$&>&>&S&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&T&0&0&0&0&0&0&M!#!*!*!*!*!*#q!*!*!*!*!*!*!*!*!*!*!*!*" +
-    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*&U!*!*!.&V!#!# : : : : :&W&X&Y : : :&Z!*!*!*!*!*!*!*!*&[&\\" +
-    "&]!# _ _&^&_&` :&a : : : : : : :#{&b :&c&d : :&e&f :&g&h&i&j!#!#&k&l&m&n!*!*&o&p&q&r!*!*!*!*!*!*&s!#" +
-    "&t!*!*!*!*!*#l&u&v&w!.#9 ~ ~&x&y!.!=!*!*!:&z!*!*&{!;&|&}\"|\"|\"|&~' #Y#Y#Y#Y#Y'!'\"'#'$#^'%'&\"M!.''#g#g" +
-    "#g#g#g'(')!#'*'+#^',\"M\"M'-'.\"M\"M\"M\"M\"M\"M'/'0'1!#!#'2!*'3'4!#'5'5'5!#\"D\"D U U U U U'6 U'7 U U U U U U" +
-    " U U U U!*!*!*!*'8'9!.#9':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';" +
-    "'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<" +
-    "';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';" +
-    "';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';" +
-    "';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';" +
-    "':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':" +
-    "';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';" +
-    "';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';" +
-    "'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<" +
-    "';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';';';':';';'<';" +
-    "';';':';';'<';';';':';';'=!#\"}\"}'>'?\"~\"~\"~\"~\"~'@'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A" +
-    "'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'A'B'B'B'B'B'B'B'B'B'B'B'B" +
-    "'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B" +
-    "'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>'C&>&>&>&>&>&>&>&>&>&>&>&>&>'D'E'E'E'E'F!#" +
-    "'G'H!$'I'J'K'L!$!*!*!*!*!*!*!*!*!*!*!*!*'M _'N!#'O!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
-    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*'P#$#$!*!*!*!*!*!*!*!*\"E!*!*!*!*!*!*'Q!#!#!#!#!*'R'S'S'T'U ~ ~" +
-    "'V'W'X'Y'Z'['\\']\"+!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*'^'_'`'a'b'c'd'd'e'f'g'g'h'i'j'k'l'l'l'l'm'l'l'l'n" +
-    "'o'o'o'p'q'r's't!*\"5!*!*\"D!*!*'u!*#@!*#@!#!#!#!#!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!G'v\"B\"B\"B\"B\"B'w#$&\\&\\" +
-    "&\\&\\&\\&\\'x'y#$'z#$'{'|!#!#!#!#!##$#$#$#$#$'}!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*\"b!*!*!*!*!*!*!v!#" +
-    "'~\"B\"B( !*!*!*!*( (!!*!*(\"(#!*!*!*!*!A($!*!*!*(%!*!*!*!*(&!*('!#!#!#!#!# 2 2 2 2 2 U U U U U!*!*!*!*" +
-    "!*!*!*!*!*#@!.#9 2 2 2 2(( U U U U()!*!*!*!*!*!#!*!*!*!*!*!*(&&} 2(* 2(*(+ U(, U(,(-!#!#!#!#!#!#!#!#" +
-    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*\"D!#!*!*#@!#!*!#!#!#(. W" +
-    " W W W W(/(0!#!#!#!#!#!#!#!##@!g!*!*!*!*!p(1!*!*(%\"B!*!*(2(3!*!*!*\"D(4\"B!#!#!#!#!#!#!*!*(5(6!*!*(7(8" +
-    "!*!*!*(9!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*(:\"B\"B(;\"B\"B\"B\"B\"B(<(=\"5\"a!*!*#@(>\"B(?(@(A!*!*!*(B!*!*!*(C!#!#" +
-    "!#!#!*(D!*!*(E(6(F!#!*!*!*!*!*!*#@(G!*!*#@\"B!*!*!G\"B!*!*(H(I!#(J!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*!*" +
-    "!*!v!#!#!#!#!#!# 2 2 2 2 2 2(K!# U U U U U U(L(;!*!*!*!*(M!#!.#9!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
-    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#\"B\"B\"B(N!*!*!*!*!*(O(H!#!#!#!#!#!#!#!#(P!*!*!*(C\"A!#!*!*(Q ~(R(S" +
-    "!#!#!*!*(T(S!#!#!#!#!*!*(C( !#!#!*!*\"D!#(U#Y#Y#Y#Y#Y#Y!;(V(W(X(Y(Z([(\\(]#d!*!*!*!*!*(^(_(`(a!*!*!*!v" +
-    "!.#9(b!*!*!*&{(c(d!.(e!#!*!*!*!*(f!##d!*!*!*!*!*(g(h(i(j!.(k(J\"B##!#!*!*\"F!*!*(l(m(n(o!#!#!#!#!#!#!#" +
-    "\"D(p!*!p!*(q!*!*!*!*!*&{(r(s!.#9(t(u(v#Y#Y(w(x(y(z({(|(}(~) ) !#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*" +
-    "!*!*!*!*)!!;)\")#!.)$(H!#!#!#!*!*!*!*!*!*)%)&)'!#!.#9!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*" +
-    "!*)()))*)+),(@)-!#!#!#!#!*!*!*!*!*!*(r).)/!#!.#9)0)1!#!#!*!*!*!*!*)2)3)4!.#9!#!#!#!#!#!#\"M\"M\"M)5)6)7" +
-    "!.)8)9!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*(l!;):!#!#!#!#!#!#!#!#!#!#!#!# 2 2 2 2" +
-    " U U U U!.\"^);#/)<)=)>#Y#Y#Y)?)@)A!##^)B!#!#!#!#!#!#!#!#!*\"E!*!*!*!*)C)D)E!#!#!#)F)G!*!*!*!*)H)I)J!#" +
-    ")K)L!*!*!*!*)M)N(h)O)P!#!*!*!*!*!*!*!*!*!*!v)0)Q!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
-    "!#!#!#!#!*!g!*!*!*)R)S)T)U!#!.\"^\"B##)V!*!*!*)W!;!;)X)Y!#!#!#!#!#!#!#!#!#\"D\"F!*!*!*!*)Z)[)\\!#!.#9!p!g" +
-    "!*!*!*)])^!v!.#9!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!##g#g)_&\"" +
-    ")`#Y(w#Y#Y#Y)a)b)c)d([)e!#!#!#!#!#!#!#!#!#!#!v!#\"B\"B)f)g)h#$#%)i!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
+    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*#+!*!*#,!*!*#-!*!*!*!*!*!*!*!*!*#.#/!v!*!*#0#1!*!*#2!#!*!*#3!#!*\"+" +
+    "#4!#\"M\"M\"M\"M\"M\"M#5#6#7#8#9#:!.#;\"B#<#=#>!.#;!*!*!*!*#?!*!*!*!*!*!*!v#@!*!*!*!*#A!*!*!*!*!*!*!*!*#B!#" +
+    "!*!*!*\"D#C#D#E#F#G!.\"M\"M\"M#H#I!#\"M\"M\"M\"M\"M#J\"M\"M\"M#K!.#L#&#&#&#&!*!*#M#N\"M\"M\"M\"M\"M\"M#O#P#Q#R#S#T!.#;" +
+    "!.#;#U#V ~#W#X#Y!#!#!#!#!#!##Z#[#[#[#[#[#\\#]#^#_#`#a#b#c#d#e#f!*!*!*#g#h!.!=#i#i#i#i#j#k#l#m!*!*!*!*" +
+    "#n#o#p#q!.#r!.!=!*!*!*#s U#t 2 2 2 2 2#u!6!##v ~#w#x#y#z U U U U U#{ W W W W W W W#| U#} U U U#~ W W" +
+    " W W ~$  ~ ~$!! $\"$# : : : : : : : : : : : : : : : : : :$$$% : : : : : : : : : : : : U 2#)#( U 2 U 2" +
+    "#)#( U$& U 2 U#) U$' U$' U$'$($)$*$+$,$- U$.$/$0$1$2$3$4$5$6$7$8$9$:$;$<$=$>$?$@$A$B W$C$D$E$F$G$H$I" +
+    " ~$J$K ~$L!#$M$N$O$P$Q$R$S$T$U$V$W$X$Y$Z$Y$[$\\$]$^$_$`$a#&$b#&$c$d#&$e#&$f$g$h$i$j$k$l$m$n$o$g$p$q$g" +
+    "$r$s$g$g$s$g$t$u$t$g$g$v$g$g$g$g$g$w$g$g#&$x$y$z${$|#&#&#&#&#&#&#&#&#&$}#&$~#&% $g$g%!#&#&%\"#&$f${%#" +
+    "%$%%#&#&#&#&%&!#!#!##&%'!#!#%(%(%(%(%(%(%(%)%*%*%+%,%-%,%,%,%,%.%(%/%*%*%*%*%*%*%*%*%*%0%*%*%*%*%1#&" +
+    "%*%*%2#&%3%4%5%6%7%8%9#&%2%:#&%;%<%=%>%?%@%@%@%A%B%C%D%@%E%F%@%G%H#&%I%J%K%L%@%M%N%O%P%Q%R%S%T%U%V%W" +
+    "%X%Y%Z%[%\\%]%^%_%`%a%b%c%d%(%e%e%f#&%Z#&%[%g%h$g$g$g%i%j$g$g#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&" +
+    "#&#&#&#&#&#&#&#&#&#&#&#&$g$g$g$g$g$g%k$g$g$g$g$g$g$g$g$g%l%m%m%n$g$g$g$g$g$g$g%o$g$g$g%p$g$g$g$g$g$g" +
+    "$g$g$g$g$g$g$g$g$g$g$g$g$g$g$g$g$g$g$g$g$g$g$g$g$g$g%q#&#&%r#&#&$g$g%s%t%u%9#&#&%v#&#&#&%w#&#&#&#&#&" +
+    "#&#&#&#&#&#&#&#& 2 2 2 2 2 2 U U U U U U%x%y%z%{ : : : : : : : : : : : :%|%}%~&  U U U U&!&\"!*!*!*!*" +
+    "!*!*!*&#&$&%!*!*\"D!#\"D\"D\"D\"D\"D\"D\"D\"D! ! ! ! &&&'&(&)&*&+&,&-&.&/&0&1!#!#!#!#&2&2&2&3&2&2&2&2&2&2&2&2" +
+    "&2&2&4!#&2&2&2&2&2&2&2&2&2&2&2&2&2&2&2&2&2&2&2&2&2&2&2&2&2&2&5!#!#!#&2&2&6&7&8&9&:&;&<&=&>&?&@&@&A&@" +
+    "&@&@&B&C&D&E&F&G&H&H&I&H&H&H&J&K&L&M&N&O&O&O&O&O&P&O&O&O&O&O&Q&O&O&O&O&R&S&2&O&O&O&O&2&2&2&2&4&T&U&U" +
+    "&2&2&2&V&W&X&2&2&2%(&Y&W&2&2&2&2&W&X&Z&[&2&2&Y&W&2&2&\\&\\&\\&\\&\\&]&\\&\\&\\&\\&\\&\\&\\&\\&\\&\\&\\&2&2&2&2&2&2&2" +
+    "&2&2&2&2&2&2&2&2&2&2&2&2&2&2&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@" +
+    "&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@" +
+    "&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@#&#&#&#&#&#&#&#&&O&O&^&O&O&O&O&O" +
+    "&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O" +
+    "&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O" +
+    "&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&O&_&2&2&2&2&2&2&V!#!*!*!*!*" +
+    "!*#s!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*&`!*!*!.&a!#!# : : : : :&b&c&d" +
+    " : : :&e!*!*!*!*!*!*!*!*&f&g&h!#&i _&j&k&l :&m : : : : : : :#}&n :&o&p : :&q&r :&s&t&u&v!#!#&w&x&y&z" +
+    "!*!*&{&|&}&~!*!*!*!*!*!*' !#'!!*!*!*!*!*#n'\"'#'$!.#; ~ ~'%'&!.!=!*!*!:''!*!*'(!;')'*\"|\"|\"|'+',#[#[#[" +
+    "#[#['-'.'/'0#`'1'2\"M!.'3#i#i#i#i#i'4'5!#'6'7#`'8\"M\"M'9':\"M\"M\"M\"M\"M\"M';'<'=!#!#'>!*'?'@!#'A'A'A!#\"D\"D" +
+    " U U U U U'B U'C U U U U U U U U U U!*!*!*!*'D'E!.#;'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G" +
+    "'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H" +
+    "'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G" +
+    "'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G" +
+    "'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G" +
+    "'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F" +
+    "'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G" +
+    "'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G" +
+    "'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H" +
+    "'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G" +
+    "'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'H'G'G'G'F'G'G'I!## # 'J'K#!#!#!#!#!'L'M'M'M'M'M'M'M'M'M'M'M'M" +
+    "'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M'M" +
+    "'M'M'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N" +
+    "'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N&@&@" +
+    "&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@'O&@&@&@&@&@&@" +
+    "&@&@&@&@&@&@&@'P'Q'Q'Q'Q'R!#'S'T!$'U'V'W'X!$!*!*!*!*!*!*!*!*!*!*!*!*'Y&i'Z!#'[!*!*!*!*!*!*!*!*!*!*!*" +
+    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*'\\#&#&!*!*!*!*!*!*!*!*\"E!*!*!*!*!*" +
+    "!*']!#!#!#!#!*'^'_'_'`'a ~ ~'b'c'd'e'f'g'h'i\"+!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*'j'k'l'm'n'o'p'p'q'r's" +
+    "'s't'u'v'w'x'x'x'x'y'z'{'{'|'}'}'}'~( (!(\"(#!*\"5!*!*\"D!*!*($!*#B!*#B!#!#!#!#!*!*!*!*!*!*!*!*!*!*!*!*" +
+    "!*!*!*!G(%\"B\"B\"B\"B\"B(&#&&g&g&g&g&g&g('((#&()#&(*(+!#!#!#!#!##&#&#&#&#&(,!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!*!*!*\"b!*!*!*!*!*!*!v!#(-\"B\"B(.!*!*!*!*(.(/!*!*(0(1!*!*!*!*!A(2!*!*!*(3!*!*!*!*(4!*(5!#!#!#!#!#" +
+    " 2 2 2 2 2 U U U U U!*!*!*!*!*!*!*!*!*#B!.#; 2 2 2 2(6 U U U U(7!*!*!*!*!*!#!*!*!*!*!*!*(4'* 2(8 2(8" +
+    "(9 U(: U(:(;!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
+    "!*!*\"D!#!*!*#B!#!*!#!#!#(< W W W W W(=(>!#!#!#!#!#!#!#!##B!g!*!*!*!*!p(?!*!*(3\"B!*!*(@(A!*!*!*\"D(B\"B" +
+    "!#!#!#!#!#!#!*!*(C(D!*!*(E(F!*!*!*(G!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*(H\"B\"B(I\"B\"B\"B\"B\"B(J(K\"5\"a!*!*#B(L" +
+    "\"B(M(N(O!*!*!*(P!*!*!*(Q!#!#!#!#!*(R!*!*(S(D(T!#!*!*!*!*!*!*#B(U!*!*#B\"B!*!*!G\"B!*!*(V(W!#(X!#!#!#!#" +
+    "!#!#!#!#!#!#!*!*!*!*!*!*!*!*!*!v!#!#!#!#!#!# 2 2 2 2 2 2(Y!# U U U U U U(Z(I!*!*!*!*([!#!.#;!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#\"B\"B\"B(\\!*!*!*!*!*(](V!#!#!#!#!#!#!#" +
+    "!#(^!*!*!*(Q\"A!#!*!*(_ ~(`(a!#!#!*!*(b(a!#!#!#!#!*!*(Q(.!#!#!*!*\"D!#(c#[#[#[#[#[#[!;(d(e(f(g(h(i(j(k" +
+    "#f!*!*!*!*!*(l(m(n(o!*!*!*!v!.#;(p!*!*!*'((q(r!.(s!#!*!*!*!*(t!##f!*!*!*!*!*(u(v(w(x!.(y(X\"B#%!#!*!*" +
+    "\"F!*!*(z({(|(}!#!#!#!#!#!#!#\"D(~!*!p!*) !*!*!*!*!*'()!)\"!.#;)#)$)%#[#[)&)')()))*)+),)-).).!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*!*)/!;)0)1!.)2(V!#!#!#!*!*!*!*!*!*)3)4)5!#!.#;!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*)6)7)8)9):(N);!#!#!#!#!*!*!*!*!*!*)!)<)=!#!.#;)>)?!#!#!*!*!*!*!*)@)A)B" +
+    "!.#;!#!#!#!#!#!#\"M\"M\"M)C)D)E!.)F)G!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*(z!;)H!#!#" +
+    "!#!#!#!#!#!#!#!#!#!# 2 2 2 2 U U U U!.\"^)I#1)J)K)L#[#[#[)M)N)O!##`)P!#!#!#!#!#!#!#!#!*\"E!*!*!*!*)Q)R" +
+    ")S!#!#!#)T)U!*!*!*!*)V)W)X!#)Y)Z!*!*!*!*)[)\\(v)])^!#!*!*!*!*!*!*!*!*!*!v)>)_!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!g!*!*!*)`)a)b)c!#!.\"^\"B#%)d!*!*!*)e!;!;)f)g!#!#!#!#!#!#!#!#!#" +
+    "\"D\"F!*!*!*!*)h)i)j!#!.#;!p!g!*!*!*)k)l!v!.#;!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!##i#i)m&$)n#[)&#[#[#[)o)p)q)r(i)s!#!#!#!#!#!#!#!#!#!#!v!#\"B\"B)t)u)v#&#')w!*!*!*!*" +
     "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
-    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*(H!#!#" +
-    "!#!#!#!#!#!#!#!#!#!#&\\&\\&\\&\\&\\&\\&\\&\\&\\&\\&\\&\\&\\)j)k!#!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
-    "(&!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
+    "!*!*!*!*!*!*!*!*!*!*!*(V!#!#!#!#!#!#!#!#!#!#!#!#&g&g&g&g&g&g&g&g&g&g&g&g&g)x)y!#!*!*!*!*!*!*!*!*!*!*" +
+    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*(4!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
     "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
-    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*!*!*!*!*!*" +
-    ")l!#!*!*!*!*!*!*!*!*!*!*!*)m!*!*!*!*)n)o!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*)p" +
-    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*)q)r)s)t)u)v!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
-    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
-    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*)w!*!*!*!*!*!*!*!*!*!*!*!*" +
-    "!*!*\"D!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
-    "!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*!v!*!*!*\"D!.)x!*!*!*!*!*!*!*!*!*\"D!.#9!*!*!*#@)y!#!*!*!*!*!*!*)z){)|!#" +
-    "!.)})~!*!*(!!*!*!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!# 2 2 2 2 U U U U\"B\"B* *!!#!#!#!#!#!#!#!#" +
-    "!#!#!#!#!*!*!*!*!*!*!*!*!**\"*#&u&u&u&u&u&u*$*%&_!#!#!#!#!#!#!#!#*&!#*'!#&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>!#" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(" +
-    "*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*)!#!#!#!#!#&>**!#!#" +
     "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
-    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#*+*,&>&>&>&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>*-!#*.!#!#!#*/!#*0!#&>&>&>&>&>&>&>&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>*1!#!#!#!#!#!#!#!#!#!#!#!#" +
-    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*!*!*!*!*!*!*!G!*\"b!*!v!**2*3!#!#!#!#!#!#!#!#!#" +
+    "!#!#!*!*!*!*!*!*!*!*!*!*!*!*)z!#!*!*!*!*!*!*!*!*!*!*!*){!*!*!*!*)|)}!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
+    "!*!*!*!*!*!*!*!*!*!*!*!*!*)~!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!** *!*\"*#*$*%!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*!*" +
+    "!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*" +
+    "!**&!*!*!*!*!*!*!*!*!*!*!*!*!*!*\"D!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*!v!*!*!*\"D!.*'!*!*!*!*!*!*!*!*!*\"D!.#;!*!*" +
+    "!*#B*(!#!*!*!*!*!*!**)***+!#!.*,*-!*!*(/!*!*!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!# 2 2 2 2 U U" +
+    " U U\"B\"B*.*/!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*!*!**0*1'\"'\"'\"'\"'\"'\"*2*3&k!#!#!#!#!#!#!#!#*4!#*5!#" +
+    "&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@" +
+    "&@&@&@&@&@&@&@&@&@&@&@&@&@!#&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@*6*6*6*6" +
+    "*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6*6" +
+    "*6*6*6*6*7!#!#!#!#!#&@*8!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
     "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
-    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#)u)u)u)u)u)v)u)u*4!##$#$#$#$#$#$#$#$#$#$#$#$#$#$*5!#!#!#!#!#!#!##$#$" +
-    "#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$*6!##$#$#$#$%$*7#$#$#$#$#$#$*8*9*:*;*<*=#$#$" +
-    "#$*>#$#$#$#$#$#$#$%%!#!##$#$#$#$#$#$#$#$*?!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#\"B\"B( !#\"B\"B( !##$#$#$#$#$#$" +
-    "#$#$#$#$%$!#\"B\"B\"B(?!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!# 2 2 2*@ U U*A 2 2*B$& U U 2 2 2*@ U U*C*D*E*B*F" +
-    "*G U 2 2 2*@ U U*H#s*I*J U U U*K*L*M*N U U*A 2 2*B U U U 2 2 2*@ U U*A 2 2*B U U U 2 2 2*@ U U*A 2 2" +
-    "*B U U U 2 2 2*@ U U#' 2 2 2*O U U*P*Q 2 2*R U U*S*A 2 2*T U U*U*V 2 2*W U U U*X 2 2 2*O U U*P*Y!.!." +
-    "!.!.!.!.#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$" +
-    "#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$#$)u)u)u)u)u)u*Z*[)u)u)u)u)u*\\*]#$*^*_!#*`*a)u!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#*9*:*;&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@*<!#*=!#!#!#*>!#" +
+    "*?!#&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@" +
+    "&@*@!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*!*!*!*!*!*!*!*!*!G!*\"b" +
+    "!*!v!**A*B!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#*$*$*$*$*$*%*$*$*C!##&#&#&#&#&#&#&#&#&#&" +
+    "#&#&#&#&*D!#!#!#!#!#!#!##&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&*E!##&#&#&#&%&*F" +
+    "#&#&#&#&#&#&*G*H*I*J*K*L#&#&#&*M#&#&#&#&#&#&#&%'!#!##&#&#&#&#&#&#&#&*N!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "\"B\"B(.!#\"B\"B(.!##&#&#&#&#&#&#&#&#&#&%&!#\"B\"B\"B(M!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!# 2 2 2*O U U*P 2 2*Q" +
+    "$( U U 2 2 2*O U U*R*S*T*Q*U*V U 2 2 2*O U U*W#u*X*Y U U U*Z*[*\\*] U U*P 2 2*Q U U U 2 2 2*O U U*P 2" +
+    " 2*Q U U U 2 2 2*O U U*P 2 2*Q U U U 2 2 2*O U U#) 2 2 2*^ U U*_*` 2 2*a U U*b*P 2 2*c U U*d*e 2 2*f" +
+    " U U U*g 2 2 2*^ U U*_*h!.!.!.!.!.!.#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&" +
+    "#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&*$*$*$*$*$*$*i*j*$*$*$*$*$*k*l#&*m*n" +
+    "!#*o*p*$!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!# U*q U'R*r(Z!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#*s! ! *t*u(2 W W W W W W W*v!#!#!#*w!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*\"b*x*y" +
+    "!.*z!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!**{!#!#!*!*" +
+    "!*!*!**|!.*}!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!**~!.#;!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
     "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
-    "!#!#!#!#!#!#!#!#!#!#!#!#!#!# U*b U'F*c(L!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#*d! ! *e" +
-    "*f($ W W W W W W W*g!#!#!#*h!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!*!*!*\"b*i*j!.*k!#!#!#!#!#!#!#!#!#!#!#!#" +
-    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!*!*!**l!#!#!*!*!*!*!**m!.*n!#!#!#!#!#!#!#!#" +
-    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
-    "!*!*!**o!.#9!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
-    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#\"D*p" +
-    "!*\"D!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!**q\"B*r!#!#!#!#!# 2 2 2 2*@ U U U*s*t!.*u!#!#!#!#" +
-    "!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#(J\"B\"B\"B\"B\"B\"B*v*w!#!#!#!#!#!#!#!#!#(J\"B" +
-    "\"B\"B\"B*x\"B*y!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#\"5!*!*!**z\"a*{*|*}*~*z+ *z*{*{!m!*\"F!*(&" +
-    "+!\"F!*(&!#!#!#!#!#!#+\"!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#+#+$+$+$+$+%" +
-    "+$+$+$+$+$+$+$+$+$+$+$+$+%+&+$+'+(+$+(+)+(+$+$+$+*+&%&++%(%(%(+,%*%*%*+-%*%*%*+.+/+0%*+1+2+3%(+4+&+&" +
-    "+&+&+&+&+5+6+6+6+7+&&0+8&0&Q+9+:&0+;+<+&+=+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+>+>+>+>+?+@+A+>+>+>" +
-    "+>+>+>+>+>+B+C+>+D+E+>+>+F+G+H+I+D+$+>+>+J+K+>+>+>+>+>+>+>+L+M+N+O+>+P+N+N+Q+R+S+T+>+U+V+W+>+>+>+>+>" +
-    "+>+>+>+X+Y+>+Z%A+[+>+\\+]+^+_+>+>+>+$+`+a+$+$+b+$+#+$+$+$+$+$+c+d+$+$+c+e+>+>+>+>+>+>+>+>+f+g#$#$#$#$" +
-    "+h+i+>+>+>+>+j+>+k+>+l+m+n+o+$+p+q+r#$#$#$#$#$#$#$#$#$#$#$#$#$#$+s+t#$#$#$#$#$#$#$#$#$#$+u+v+>+w+x+&" +
-    "#$+y#$#$#$#$#$#$#$+&#$+z#$#$#$#$#$+&#$#$#$+{+v+&+&+&+&+&+&+&+&+&#$+|+>+N+}+>+N+~, +>+>+>+>+>+S+>+>+>" +
-    "+>+>+>+>,!,\"+>+f,#,$+>+>+>+>%>%>%>%>%>%>%>%>%>%>,%+&+$+*+>+r+>+x+>+>+>+>+>,&,',(+>+w+>+x+N,)#$#$#$#$" +
-    "#$#$#$#$#$#$#$#$#$#$#$#$#$#$,*#$#$#$#$#$#$%%!#!#!#!#!.#9+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&" +
-    "+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&" +
-    "+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&+&" +
-    "+&+&+&+&+&,+&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>'E'E'E'E&>&>&>&>&>&>&>&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>'D&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>'C&>&>&>&>&>&>&>&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>'D'E&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>,,'E&>&>&>&>&>&>&>&>&>&>&>&>&>'C'E'E'E'E'E'E'E'E'E'E'E'E" +
-    "'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E" +
-    "'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E" +
-    "'E'E'E'E&>&>&>'C'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E" +
-    "'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E" +
-    "'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E'E,-&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>,.&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
-    "&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>&>" +
-    "'E'E'E'E'E'E'E'E'E'E,/'s's's,0,0,0,0,0,0,0,0,0,0,0,0's's's's's's's's's's's's's's's's'S'S'S'S'S'S'S'S" +
-    "'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S'S's's's's's's's's's's's's's's's's's's's's's's's's's's's's" +
-    "'s's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's's'B'B'B'B'B'B'B'B'B'B'B'B" +
-    "'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B'B" +
-    "'B,1"
+    "!#!#!#!#!#!#!#!#!#!#!#!#\"D+ !*\"D!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*!*+!\"B+\"!#!#!#!#!# 2 2" +
+    " 2 2*O U U U+#+$!.+%!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#(X\"B\"B\"B\"B\"B" +
+    "\"B+&+'!#!#!#!#!#!#!#!#!#(X\"B\"B\"B\"B+(\"B+)!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#\"5!*!*!*+*\"a" +
+    "+++,+-+.+*+/+*++++!m!*\"F!*(4+0\"F!*(4!#!#!#!#!#!#+1!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#!#" +
+    "!#!#!#!#!#!#!#!#+2+3+3+3+3+4+3+3+3+3+3+3+3+3+3+3+3+3+4+5+3+6+7+3+7+8+7+3+3+3+9+5%(+:%*%*%*+;%,%,%,+<" +
+    "%,%,%,+=+>+?%,+@+A+B%*+C+5+5+5+5+5+5+D+E+E+E+F+5&2+G&2&Z+H+I&2+J+K+5+L+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5" +
+    "+5+5+5+5+M+M+M+M+N+O+P+M+M+M+M+M+M+M+M+Q+R+M+S+T+M+M+U+V+W+X+S+3+M+M+Y+Z+M+M+M+M+M+M+M+[+\\+]+^+M+_+]" +
+    "+]+`+a+b+c+M+d+e+f+M+M+M+M+M+M+M+M+g+h+M+i%C+j+M+k+l+m+n+M+M+M+3+o+p+3+3+q+3+2+3+3+3+3+3+r+s+3+3+r+t" +
+    "+M+M+M+M+M+M+M+M+u+v#&#&#&#&+w+x+M+M+M+M+y+M+z+M+{+|+}+~+3, ,!,\"#&#&#&#&#&#&#&#&#&#&#&#&#&#&,#,$#&#&" +
+    "#&#&#&#&#&#&#&#&,%,&+M,',(+5#&,)#&#&#&#&#&#&#&+5#&,*#&#&#&#&#&+5#&#&#&,+,&+5+5+5+5+5+5+5+5+5#&,,+M+]" +
+    ",-+M+],.,/+M+M+M+M+M+b+M+M+M+M+M+M+M,0,1+M+u,2,3+M+M+M+M%@%@%@%@%@%@%@%@%@%@,4+5+3+9+M,\"+M,(+M+M+M+M" +
+    "+M,5,6,7+M,'+M,(+],8#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&#&,9#&#&#&#&#&#&%'!#!#!#!#!.#;+5+5+5+5+5+5+5+5" +
+    "+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5" +
+    "+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5" +
+    "+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5+5,:&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@'Q'Q" +
+    "'Q'Q&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@" +
+    "&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@'P&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@" +
+    "&@'O&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@" +
+    "&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@'P'Q&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@" +
+    "&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@" +
+    "&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@,;'Q&@&@&@&@&@&@&@&@&@&@&@&@" +
+    "&@'O'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q" +
+    "'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q" +
+    "'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q&@&@&@'O'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q" +
+    "'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q" +
+    "'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q,<&@&@&@&@" +
+    "&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@,=&@&@&@&@&@&@&@&@&@&@&@&@" +
+    "&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@&@" +
+    "&@&@&@&@&@&@&@&@&@&@&@&@&@&@'Q'Q'Q'Q'Q'Q'Q'Q'Q'Q,>(\"(\"(\",?,?,?,?,?,?,?,?,?,?,?,?(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"" +
+    "(\"(\"(\"(\"(\"(\"'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_'_(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"" +
+    "(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"" +
+    "(\"(\"'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N" +
+    "'N'N'N'N'N'N'N'N'N'N'N'N'N'N'N,@"
 
-// 1158 blocks of 8 records (18528 bytes)
-const STAGE3: str = "                   ! \" # # $     % & ' ( ) * ( + , - ( . / 0 1 2 3 3 3 3 3 3 3 3 3 3 1 / 4 4 4 & ( 5" +
-    " 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 , 6 - 7 8 7 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 , : ; 4          " +
-    "   <     = > ? ) @ ) A B C D E F 4 G H 7 I J K K L M B N C K E O K K K > P P P P P P Q P P P P P P P" +
-    " P P Q P P P P P P R Q P P P P P Q S S S M M M M S M S S S M S S M M S M S S M M M R S S S M S M S M" +
-    " P S P M P M P M P M P M P M P M P S P S P M P M P M P S P M P M P M P M P M Q S P S Q S P M P M S P" +
-    " M P M P M Q S Q S P S P M P S S Q S P S P M P M Q S P M P M P P M P M P M M M P P M P M P P M P P P" +
-    " M M P P P P M P P M P P P M M M P P M P P M P M P M P P M P M M P M P P M P P P M P M P P M M T P M" +
-    " M M T T T T P U M P U M P U M P S P S P S P S P S P S P S P S M P M M P U M P M P P P M P M M M M M" +
-    " M M P P M P P M M P M P P P P M M S M M M M M M M M M M M M M M M M M M T M M M V V V V V V V V V W" +
-    " W W W W W W V V X X Y X W Z [ Z Z Z [ Z W W Z W X X X X X X C C C C X C X L V V V V V X X X X X X X" +
-    " W X W X X X X X X X X X \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ ] \\ \\ \\ \\ \\ \\ \\ \\ \\ ^ \\ \\ \\ \\ _ _ _ _ _ _ _ \\ \\ \\" +
-    " \\ \\ P M P M W X P M ` ` V M M M a P ` ` ` ` X X P b P P P ` P ` P P M Q Q Q Q Q Q Q Q Q Q Q Q Q Q Q" +
-    " Q Q ` Q Q Q Q Q Q Q P P M M M M M S S S S S S S S S S S S S S S S S M S S S S S S S M M M M M P M M" +
-    " P P P M M M M M M M P M c P M P P M M P P P P Q P P P P P P P M d e e e e e f f P M P M P M P P M P" +
-    " M P M P M P M P M P M M ` P P P P P P P P P P P P P P ` ` W g g g g g b M a h ` ` d d i ` e e e e e" +
-    " e e e e e e e e e e j j j j j j j j j j j j j j h j g j j g j j k j ` ` ` ` ` ` ` ` l l l l l l l l" +
-    " l l l ` ` ` ` l l l l g b ` ` ` m m m m m m c c c n n o a a d d j j j k p k k k T T T T T T T T W T" +
-    " T T T T T T T T T j j j j j e j j j j j j j q q q q q q q q q q n r r g T T j T T T T T T T T T T T" +
-    " k T j j j j j j j m d e e j j j j W W j j d e e e j T T q q T T T d d T g g g g g g g g g g g g g g" +
-    " ` s T j T T T T T T e e e ` ` T T T T T T T T T t t t t t t t t t t t T ` ` ` ` ` ` q q T T T T T T" +
-    " T T T e e e e e e e e e W W d g a k W ` ` e i i T T T T T T j j e e W j j j j j j j j j W j j j W j" +
-    " j j j e ` ` g g g g g g g ` T e e e ` ` g ` T T T ` ` ` ` ` X T T T T T T ` m m ` ` ` ` ` ` T W e e" +
-    " e e e e e e e e j j j j e e m j j j j j j j e e e e e e t t t u T T T T T T T T T v v v v v v v v v" +
-    " v v v v t u e T u u u t t t t t t t t u u u u w u u T e e e e t t t T T t t x x q q g W T T T T T T" +
-    " T t u u ` T T T T T T T T ` ` T T ` ` T T v v v v ` v v v v v v v ` v ` ` ` v v v v ` ` e T y u u t" +
-    " t t t ` ` u u ` ` u u w T ` ` ` ` ` ` ` ` y ` ` ` ` v v ` v T T t t ` ` q q v v o o z z z z z { d i" +
-    " T g e ` ` t t u ` T T T T T T ` ` ` ` T T ` ` T T T T T T ` T T T T T T T ` T T ` T T ` T T ` ` e `" +
-    " u u u t t ` ` ` ` t t ` ` t t | ` ` ` t ` ` ` ` ` ` ` T T T T ` T ` ` ` ` ` ` ` q q t t T T T t g `" +
-    " T T T T T T ` T T T ` T T v v v v ` v v ` v v v v v ` ` e T u u u t t t t t ` t t u ` u u w ` ` T `" +
-    " ` ` ` ` ` ` g i ` ` ` ` ` ` ` v t t t | | | ` t u u ` T T T v v ` ` e T y t u ` ` u u w ` ` ` ` ` `" +
-    " ` | t y d v z z z z z z ` ` t T ` T T T T T T ` ` ` T T T ` T T T T ` ` ` T T ` T ` T T ` ` ` T T `" +
-    " ` ` T T ` ` ` ` y u t u u ` ` ` u u u ` u u u | ` ` T ` ` ` ` ` ` y z z z d d d d d d i d ` ` ` ` `" +
-    " t u u u t T T T T T T T T ` T T T ` T T T v v v v v ` ` e T t t t u u u u ` t t t ` t t t w ` ` ` `" +
-    " ` ` ` j j ` v v v ` ` T ` ` ` ` ` ` ` ` ` } z z z z z z z d T t u u } T T T T T T T ` T T T T T ` `" +
-    " e T u t u u y u u ` t u u ` u u t | ` ` ` ` ` ` ` y y ` ` ` ` ` ` T T ` ` T T u ` ` ` ` t t u u T T" +
-    " T T v v v e e T y u u t t t t ` u u u ` u u u w ~ d ` ` ` ` T T T y z z z z z z z T z z z z z z z z" +
-    " z!  T T T T T T T T T T T T T ` ` ` T T T T T T T T ` T T T T T T T T T ` T ` ` ` ` | ` ` ` ` y u u" +
-    " t t t ` t ` u u u u u u u y ` ` u u g ` ` ` `!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\"!!!#!\"!\"!\"!\"!$!$!$ `" +
-    " ` ` ` i!!!!!!!!!!!!!%!&!'!'!'!'!&!\"!& g q q x x ` ` ` ` `!!!! `!! `!!!!!!!!!! `!!!!!!!!!!!!!!!! `!!" +
-    " `!!!$!$!'!\"!\"!! ` `!!!!!!!!!! `!% `!'!'!'!'!&!\"!& ` q q ` `!!!!!!!! T!(!(!( } g } }!) } } x!) k k k" +
-    " k k!) d k d d d e e d d d d d d q q z z z z z z z z z z!* e d e d e!+!,!+!,!-!- ` T T T T T T T T T" +
-    " T T T ` ` ` ` j j t j t t t t t j j j j t!. j t j j e x e e T T T T T t t t ` t t t t t t t t t t t" +
-    " t `!*!* d d d d d d e d d d d d d ` d d } } x } g d d d d!)!) ` ` ` ` `!!!!!!!/!/!\"!\"!\"!\"!0!\"!\"!\"!\"" +
-    "!\"!'!/!'!'!0!0!\"!\"!! q q x x g g g g!!!!!!!!!!!!!0!0!\"!\"!!!!!!!!!\"!\"!\"!!!/!/!/!!!!!/!/!/!/!/!/!/!!!!" +
-    "!!!\"!\"!\"!\"!!!!!!!!!!!\"!/!0!\"!\"!/!/!/!/!/!/!$!!!/ q q!/!/!/!\"!1!1 P P P P P P ` P ` ` ` ` ` P ` ` M M" +
-    " M g V M M M!2!2!2!2!2!2!2!2!3!3!3!3!3!3!3!3!4!4!4!4!4!4!4!4 T T T ` ` e e e g x g g g g g g g z z z" +
-    " z z z z z z z z z ` ` ` d d d d d d d d d d ` ` ` ` ` ` P P P P P P ` ` M M M M M M ` ` h T T T T T" +
-    " T T T T T T T d g T!5 T T T T T T T T T T!+!, ` ` ` T T T x x x!6!6!6 T T T T T T T T T t t e!- ` `" +
-    " ` ` ` ` ` ` ` T T T t t!- x x ` T T t t ` ` ` ` T ` t t ` ` ` `!!!!!!!!!&!&!0!\"!\"!\"!\"!\"!\"!\"!0!0!0!0" +
-    "!0!0!0!0!\"!0!0!&!&!&!&!&!&!&!&!&!'!& x x!7!% x g x i!!!' ` ` q q ` ` ` ` ` ` z z ` ` ` ` ` ` g g k k" +
-    " x x!8 g k k g | | |!9 | T T T W T T T T T T T T T t t T T j T ` ` ` ` ` T T T T T T ` ` t t t u u u" +
-    " u t t u u u ` ` ` ` u u t u u u u u u e e e ` ` ` ` d ` ` ` k k q q!!!!!!!!!!!! ` `!!!!!!!!!! ` ` `" +
-    "!!!!!!!! ` ` ` `!!!! ` ` ` ` ` ` q q!: ` ` `!1!1 T T T T T T T j j u u t ` ` g g!!!!!!!!!!!0!\"!0!\"!\"" +
-    "!\"!\"!\"!\"!\" `!'!/!\"!/!/!\"!\"!\"!\"!\"!\"!\"!\"!0!0!0!0!0!0!\"!\"!'!'!'!'!'!'!'!' ` ` e!;!;!;!;!;!;!;!%!;!;!;!;" +
-    "!;!; ` ` e e e e e e f j j e e e e e e e e e e e j j j ` t t t t u!<!<!<!<!<!<!<!<!<!<!<!<!<!<!< e y" +
-    " t t t t t u t u u u u u t u!=!<!<!<!<!<!<!<!< ` ` `!>!>!>!>!>!>!>!>!>!> x x!? x x x x!@!@!@!@!@!@!@" +
-    "!@!@!@ e e e e e e e e e!@!@!@!@!@!@!@!@!@ x x ` t t u T T T T T T u t t t t u u t t!- e t t T T!A!A" +
-    "!A!A!A!A!A!A!A!A!A!A!A!A e u t t u u u t u t t t!B!B ` ` ` ` ` ` ` ` g g g g T T T T u u u u u u u u" +
-    " t t t t t t t t u u t e ` ` ` x x x x x q q ` ` ` T T T W W W W W W x x M ` ` ` ` ` ` ` P P P ` ` P" +
-    " P P e e e g e e e e e!- e e e e e e e T T T T e T T T T T T e T T!- e e T ` ` ` ` ` M M M M V V V V" +
-    " V V V M M M M M V M M M M M M M M M M V V V V V e e e e e!C e e e e e e e e e j j j j j j e e e e e" +
-    " e e!C e e e P M P M P M M M M M M M M M P M ` P ` P ` P ` P U U U U U U U U M M M M M ` M M P P P P" +
-    " U X M X X X M M M ` M M P P P P U X X X M M M M ` ` M M P P P P ` X X X P P P P P X X X ` ` M M M `" +
-    " M M P P P P U!D X `!5!5!5!5!5!5!5 =!5!5!5!E!F!G p p!H!I h!H!J!K B g!L!M!+ F!N!O!+ F B B!P g!Q!R!R!S" +
-    "!T!U p p p p p =!V n!V!V n!V n n g F O B!W!7!P!X!X g g g!Y!+!,!7!7!W g g g g g g g g c g!X g x n x x" +
-    " x x g x x!5!Z![![![![!\\ p p p p p p p p p p z V ` ` K z z z z z c c c!+!,!] z K K K K z z z z z c c" +
-    " c!+!, ` V V V V V ` ` ` i i i i i i i o i!^ i i @ i i i i i i i i i o i i i i o i i o i o!_!_!_!_!_" +
-    "!_!_!_!_!_!_!_!_!_!_ e e e e e f f f f e f f f e e e e ` ` ` ` ` ` ` d d P I d!` d P d I M P P P M M" +
-    " P P P!a d P!b d c P P P P P d d d!`!c d P d Q d P d P!d P P d M P P P P M T T T T!e d d M M P P c c" +
-    " c c c P M M M M d c d d M d z z z!f K!g z z z z z K!f!f K z!h!h!h!h!h!h!h!h!h!h!h!h!i!i!i!i!h!h!i!i" +
-    "!i!i!i!i!6!6!6 P M!6!6!6!6 K d d ` ` ` ` R R R R!j!c!c!c!c!c c c d d d d c d d c d d c d d D D d d d" +
-    " c d!k!k d d d d d d d d d d d d c c d d R d R d d d d d d d d d d!k d d d d c c c c c c c c c c c c" +
-    " R c R R c c c R R c c R c c c R c R!l!l c R c c c c R c c R R R R c c R c R c R R R R R R c R c c c" +
-    " c c R R R R c c c c R R c c R c c c R c c c c c R c c c c c R R c c R R R R c c R R c c R R c c c c" +
-    " c R c c c R c c c c c c c c c c c c c R c c c c c c c!m!+!,!+!, d d d d d d!` d d d d d d d!n!n d d" +
-    " d d c c d d d d d d D!o!p d d d d d d d d d c d d d D d d d d d d d d d d c c c c c c c c c d d d d" +
-    " d d d d d d d D d!q!q!q!q D D D!n!r!r!n d d d d D D D d d d d d d d d d d d d ` d d d ` ` ` ` ` K K" +
-    " K K K K K K K K K K!`!`!`!`!`!`!`!`!`!`!`!`!`!`!`!`!`!`!s!s!s!s!s!s!s!s!s!s!s!s!t!s!s!s!s!s!s!s!g K" +
-    " K K K K K K K K K K K!f!`!`!`!` d d d d!`!`!`!`!u d d d d d!`!`!`!` d d!`!` d!`!`!`!`!`!`!` D D d d" +
-    " d d d d!`!` d d!c R d d d d!`!` d d!c R d d d d!`!`!` d d!` d d!`!`!`!` d d d d d d d d d d d d d!`" +
-    " c c c!v!v!w!w c!r!r!r!r D!c!` D D!c D D D D!c!c D D D d!n!n!x!x!r D!r!r!y!z!y!r D D D D D D D D D!r" +
-    "!r!r D D D D!c D!c D D D D D!q!q!q!q!q!q!q!q!q!q!q!q D D D D!c!c D!c!c!c D!c!y!c!c D!c!c D!j D D D D" +
-    " D D D!n D D D D D D d d D D D!q D D D D D D D D D D!c!c D!q D D D D D D D D!q!q D D D D D D D D D!n" +
-    "!n!y!r!r!r!r!n!n!y!y!y!c!c!c!c!y!q!y!y!y!c!y!n!c!c!c!y!y!c!c!y!c!c!y!y!y D!c D D D D!c!c!n!c!c!c!c!c" +
-    "!c!y!n!n!y!n!c!y!y!{!n!c!c!n!y!y!r!r!r!r!r!q d d!r!r!|!|!z!z D D D D D d D d D d d d d d d D d d d D" +
-    " d d d d d d!q d d d d d d d d d d D D d d d d d d d d!k d d d d d d D d d D d d d d!q d!q d d d d!q" +
-    "!q!q d!} d d d!~!~!~!~!~!~ d\" \"!!r D D D!+!,!+!,!+!,!+!,!+!,!+!,!+!, K K!g!g!g!g!g!g!g!g!g!g!g!g d!q" +
-    "!q!q d d d d d d d!q c c c c c!+!, c c c c c c c , ; , ; , ; , ;!+!, c c c c!v!v c c c c c!+!, , ;!+" +
-    "!,!+!,!+!,!+!,!+!, c c c c c c c!+!,!+!, c c c c c c c c!+!, c c d d d d d D D D d d d!q!q d d d c c" +
-    " c c c d d c c c c c c d d d!q d d d d!}!`!` d d d d ` ` d d d d d d d d ` d P M P P P M M P M P M P" +
-    " M P P P P M P M M P M M M M M M V V P P P M P M M d d d d d d P M P M e e e P M ` ` ` ` ` k x x x z" +
-    " k x M M M M M M ` M ` ` ` ` ` M ` ` ` ` ` ` ` ` ` W x ` ` ` ` ` ` ` ` ` ` ` ` ` ` e\"\"\"\" F O F O\"\"\"\"" +
-    "\"\" F O\"\" F O x x x x x x x x g h\"# x\"$ g F O g g F O!+!,!+!,!+!,!+!, x x x x k W x x g x x g g g g g" +
-    "\"%\"% x x x g h x!+ x x x x x x x x g x g x x d d g k k!+!,!+!,!+!,!+!, h ` `\"&\"&\"&\"&\"&\"&\"&\"&\"&\"& `\"&" +
-    "\"&\"&\"&\"&\"&\"&\"&\"& ` ` ` `\"&\"&\"&\"&\"&\"& ` `\"'\"(\"(\")\"&\"*\"+\",!o!p!o!p!o!p!o!p!o!p\"&\"&!o!p!o!p!o!p!o!p\"-!o" +
-    "!p!p\"&\",\",\",\",\",\",\",\",\",\".\".\".\".\"/\"/\"0\"1\"1\"1\"1\"2\"&\"&\",\",\",\"*\"3\"4\"&!@ `\"5\"+\"5\"+\"5\"+\"5\"+\"5\"+\"+\"+\"+\"+\"+" +
-    "\"+\"+\"+\"+\"+\"+\"+\"+\"+\"+\"+\"5\"+\"+\"+\"+\"+\"+\"+\"5\"+\"5\"+\"5\"+\"+\"+\"+\"+\"+\"5\"+\"+\"+\"+\"+\"+\"5\"5 ` `\".\".\"6\"6\"*\"*\"+\"-\"5" +
-    "\"+\"5\"+\"5\"+\"5\"+\"+\"+\"+\"+\"5\"5\"+\"+\"+\"+\"7\"8\"*\"*\"+ ` ` ` ` `\"+\"+\"+ `\"+\"+\"+\"+\"+\"+\"+\"+\"+\"+\"+\"+\"+\"+ `\"&\"&\"9\"9" +
-    "\"9\"9\"&\"& ` ` ` ` ` ` `\"&\"5\"5\"5\"5\"5\"5\"5\"5\"&\"&\"&\"&\"&\"&\"& `\"9\"9\"9\"9\"9\"9\"9\"9\"9\"9\"&\"&\"&\"&\"&\"&\"&\"9\"9\"9\"9\"9" +
-    "\"9\"9\"&\"&\"&\"&\"&\"&\"&!n\"&!n\"&\"&\"&\"&\"&\"&\"+\"+\"+\"+\"+\"*\"+\"+\"+\"+\"+\"+\"+ ` ` ` T T T T W x k x q q T T ` ` ` `" +
-    " P M P M P M T e f f f g j j j j j j j j e e g W P M P M V V j j T T T T T T!6!6!6!6!6!6!6!6!6!6 e e" +
-    " g x x x x x X X X X X X X W W W W W W W W W X X P M P M P M M M P M P M P M M P M P M P P M W X X P" +
-    " M P M T P M P M M M P M P M P P P P P M P P P P P M P M P M P M P P P P M P M ` ` ` ` ` P M ` M ` M" +
-    " P M P M ` ` ` ` ` ` ` ` V V V P M T V V M T T T T T T T t T T T | T T T T t T T T T T T T u u t t u" +
-    " d d d d e ` ` ` z z z z z z d d o d ` ` ` ` ` ` T T T T } } k k u u T T T T T T u u u u u u u u u u" +
-    " u u | t ` ` ` ` ` ` ` ` x x e e T T T T T T g g g T } T T t t t t e e e x x T T T T T T T t t t u!-" +
-    " ` ` ` ` ` ` ` ` ` ` ` g!2!2!2!2!2 ` ` ` t t t u!<!<!<!<!<!<!< e u u t t t t u u t t u u!=!?!?!?!?!?" +
-    "!? x x x!?!?!?!? `\":!>!> ` ` ` `!?!?!!!!!!!!!!!\"!%!! q q!!!!!!!!!! `!A t t t t t t u u t t u u t t `" +
-    "\";\";\"; t\";\";\";\";\";\";\";\"; t u ` `!>!> ` `!? x x x!%!!!!!!!!!!!!!1!1!1!!!/!\"!/!!!!!$!!!$!$!$!!!!!$!$!!" +
-    "!!!!!!!!!$!'!!!'!! ` ` ` ` ` ` ` `!!!!!%!;!; T T T u t t u u x x T W W u e ` ` T T T T T T ` M M M X" +
-    " V V V V M V X X ` ` ` ` T T T u u t u u t u u x!- e ` `\"<\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"=\"<\"=" +
-    "\"=\"=\"=\"=\"=\"= ` ` ` `!3!3!3!3!3!3!3 ` ` ` `!4!4!4!4!4!4!4!4!4 ` ` ` `\">\">\">\">\">\">\">\">\"?\"?\"?\"?\"?\"?\"?\"?" +
-    "\"+\"+\"+\"+\"+\"+\"@\"@\"+\"+\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@ M M M M M M M ` ` ` ` M M M M M ` ` ` ` ` l j l l c" +
-    " l l l l l l l l l l l l l ` l l l l l ` l ` l l ` l l ` l l T T X X X X X X X X X ` ` ` ` ` ` ` ` T" +
-    " T T T T T T T T T T!,!+ ` ` ` ` ` ` ` d T T T T o d d d\"A\"A\"A\"A\"A\"A\"A\"A\"B\"(\"(\"C\"B\"D\"D!o!p\"E ` ` ` `" +
-    " ` `\")\"F\"F\"G\"G!o!p!o!p!o!p!o!p!o!p!o!p!o!p!o!p\")\")!o!p\")\")\")\")\"G\"G\"G\"(\")\"H `\"7\"I\"D\"D\"F!o!p!o!p!o!p\")" +
-    "\")\")\"J\"F\"J\"J\"J `\")\"K\"L\") ` ` ` ` T T T T T ` `!Z `\"M\"N\"N\"O\"P\"N\"Q\"R\"S\"N\"T\"U\"V\"W\"N\"X\"X\"X\"X\"X\"X\"X\"X\"X\"X" +
-    "\"Y\"Z\"T\"T\"T\"M\"N\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"[\"R\"N\"S\"\\\"]\"\\\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"^\"R" +
-    "\"T\"S\"T\"R\"S\"_\"`\"a\"_\"b\"c\"d\"d\"d\"d\"d\"d\"d\"d\"d\"e\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"c\"f\"f\"c\"c\"c\"c\"c\"c" +
-    "\"c ` ` `\"c\"c\"c\"c\"c\"c ` `\"c\"c\"c ` ` `\"g\"O\"T\"\\\"h\"O\"O `\"i\"j\"j\"j\"j\"i\"i `!\\!\\!\\!\\!\\!\\!\\!\\!\\ p p p\"k!` ` `" +
-    " T T T ` T T ` T x x x ` ` ` ` z z z z z ` ` ` d!6!6!6!6!6 z z z z d d d d d d d d d z z d d d ` d d" +
-    " d d d ` ` ` d ` ` ` ` ` ` ` d d d d d e ` ` e z z z z z z z z z z z ` ` ` ` ` ` ` ` ` T T T T!6 T T" +
-    " T T T T T T!6 ` ` ` ` ` j j j ` ` ` ` ` T T T T T T ` x T T T T ` ` ` ` x!6!6!6!6!6 ` ` P P P P ` `" +
-    " ` ` M M M M ` ` ` ` P P P ` P P P P P P P ` P P ` M M M ` M M M M M M M ` M M ` ` ` V W W V V V ` V" +
-    " V ` V V V V V V V V V ` ` ` ` ` T ` ` ` T ` ` T T T T T T T T d d z z z z z z z ` ` ` ` ` ` ` z T T" +
-    " T ` T T ` ` ` ` ` z z z z z T T T T T T z z z z z z ` ` ` x T T ` ` ` ` ` g ` ` ` ` z z T T ` ` z z" +
-    " z z z z T t t t ` t t ` ` ` ` ` t j t j e e e ` ` ` ` e z ` ` ` ` ` ` ` x x x x x x x x g ` ` ` ` `" +
-    " ` ` T T T T T z z g T T T T T z z z d T T T T T T T T T T T T e e ` x x x x x x\"l ` ` x x x x x x x" +
-    " T T ` ` ` ` ` ` ` g g g g ` ` ` ` z z z z z z z P P P ` ` ` ` ` M M M ` ` ` ` ` T T T T j j j j z z" +
-    " z z z z z ` T T ` j j h ` ` ` ` ` ` ` e e e T T T T T T e e e z z z z g g g g g ` ` ` ` ` ` T T e e" +
-    " e e g g u t u\"m\"m!<!<!< t t t t t t\"n x x!?!?!?!?!? ` ` ` `\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o\"o" +
-    "\"p\"p\"p\"p\"p\"p\"p\"p\"p\"p e!<!< t t!< ` ` ` ` ` ` ` ` `!C u u u t t t t u u | e g g m x x x x t ` ` ` ` `" +
-    " ` ` ` ` ` m ` ` j j j T T T T T t t t t u t t t t t t e e ` q q x x x x T u u T T T T e g } T ` T T" +
-    " T u u u t t t t t t t t t u!- T ~ ~ T x x g x | e | | g u t q q T } T x x x T T T T u u u t t t u u" +
-    " t!- e t x x g x x g t T T t ` ` ` ` ` ` T ` T T T T ` T T x ` ` ` ` ` ` u u u t t t t t t e e ` ` `" +
-    " ` ` t t u u `!<!<!<!<!<!<!<!< ` `!<!< ` `!<!<!<!<!<!< `!<!<!<!<!<!<!< `!<!< `!<!<!<!<!< ` e e\"; y u" +
-    " t u u u u ` ` u u ` ` u u!= ` `!A ` ` ` ` ` ` y ` ` ` ` `\";!A!A!<!< u u ` ` e e e e e e e ` ` ` T T" +
-    " T T T u u u u u | t t u e T T T T x x x x g q q x x ` g e T y u u t t t t t t u t u u y u t t u | e" +
-    " T T g T T T T T T T T y u u t t t t ` ` u u u u t t u | e } x x k k g g g x x x x x x x T T T T t t" +
-    " ` ` t t t u u t u | t x x g T ` ` ` } } } } } } } } } } } } } ` ` ` T T T t u t u u t t t t t t!- e" +
-    " T g ` ` ` ` ` `!!!!!! ` `!\"!\"!\"!/!/!\"!\"!\"!\"!0!\"!\"!\"!\"!' ` ` ` ` q q!:!: x x x!1!!!!!!!!!!!!!! ` u |" +
-    " e g ` ` ` ` z z z ` ` ` ` `!<!<!<!<!<!<!< ` `!< ` `!<!<!<!<!<!<!<!< `!<!< ` y u u u u u ` u u ` ` t" +
-    " t!-\"q\"r u\"r u e x x x `!>!> ` ` ` ` ` ` T u u u t t t t ` ` t t u u u u | T } T u ` ` ` T t t t t t" +
-    " t t t t t T T T T T T T T | e t t t t u ~ t t t t } g x x x x } g e T t t t t t t u u t t t T T T T" +
-    " T T T T ~ ~ ~ ~ ~ ~ t t t t t t | e x x x T } } } x x ` ` ` ` ` } } ` ` ` ` ` ` T T T T T T T u t t" +
-    " t t t t t ` t t t t t t u | T x x x x x ` ` } k T T T T T T ` ` t t t t t t ` u t t t t t t t u t t" +
-    " u t t ` T t t t t t t ` ` ` t ` t t ` t t t e t e e ~ t T T u u u u u ` t t ` u u t u e!A!A\"; t t u" +
-    " u x t t\"r u!<!<!<!<!<!<!<!< u u t t t t t ` ` ` u u t!-\"q x x!?!?!?!?!?!?!?!?!?!?!?\"p\"p ` ` ` ` ` `" +
-    " z z z z z d d d d d d d d o o o o d d d d d d d ` ` ` ` ` ` ` x!6!6!6!6!6!6!6 ` x x x x x ` ` ` T g" +
-    " g ` ` ` ` `\"s\"s\"s\"t\"t\"t T T T T\"t T T T\"s\"t\"s\"t T T T T T T T\"s\"t\"t T T T T T T T T T T T\"s!9!9!9!9" +
-    "!9!9!9\"u\"v!9!9!9\"u\"v\"u\"v | T T T T T T | | | | | | | | | | | | | | | ` ` T T T T T T\"s\"t q q ` ` ` `" +
-    " x x e e e e e x ` ` e e e e e e e x x x g g d d d d W W W W x d ` ` q q ` z z z z z z z ` T T T T T" +
-    " z z z z z z z x x g g ` ` ` ` ` T T T ` ` ` ` t T u u u u u u u ` ` ` ` ` ` ` t t t t W W W W W\"*\"*" +
-    "\"7\"*\"w ` ` `\"x\"x ` ` ` ` ` `\"y\"y\"y\"y\"y\"y\"y\"y\"y\"y\"y\"y\"y\"y ` `\"+ ` ` ` ` ` ` `\"z\"z\"z\"z `\"z\"z\"z\"z\"z\"z\"z" +
-    " `\"z\"z `\"+\"+\"+ ` ` ` ` ` ` `\"5 ` ` ` ` `\"5\"5\"5 ` `\"5 ` ` ` ` ` `\"5\"5\"5\"5\"+\"+\"+\"+ ` ` ` ` T T ` ` d |" +
-    " j x p p p p ` ` ` ` | | | | | | | ` d d d d ` ` ` ` d d d d d d ` ` ` d d d d d d d d d d d d\"{!- e" +
-    " e e d d d!-\"{\"{\"{\"{\"{ p p p p p p p p e e e e e e e e d d e e e e e e e d d d d d d e e e e d d d d" +
-    " e e e d ` ` P P M M M M M M M M M M P P P P P P P P P P M M M M M M P ` P P ` ` P ` ` P P ` ` P P P" +
-    " P ` P P M M ` M ` M M M M M M M ` M M M M M M M P P ` P P P P P P ` P P P P P P P ` M M P P ` P P P" +
-    " P ` P P P P P ` P ` ` ` P P P P P P P ` M M M M M M P c M M M M M M M M M c M M M M M M P P P P P P" +
-    " P P P c M M M M M M M M M c M M P P P P P c M M M M M M M M M c M M M M M M P P P P P P P P P c M c" +
-    " M M M M M M M M P M ` ` q q | | | | | | | d d d d | | | | | | | | | | d d d d d d d d | d d d d d d" +
-    " | d d x x x x g ` ` ` ` ` ` ` | | | | | ` | | | | | | | M M T M M M M M ` ` ` ` ` M M M j j j j j j" +
-    " j ` j ` ` j j j j j j j ` j j ` j j V V V V V V ` ` ` ` ` ` ` ` ` j e e e e e e e W W W W W W W ` `" +
-    " q q ` ` ` ` T d T T T T T T e ` T T T T e e e e q q ` ` ` ` ` i T T T W e e e e T T T T ` T T ` T T" +
-    " T T T ` ` z e e e e e e e ` M M M M e e e j e e e W ` ` ` ` q q ` ` ` `\"#\"# z z z z!  z z z o z z z" +
-    " z ` ` ` z z z z z z d z z z z z z z ` ` ` T T ` T ` ` T T T T ` T T T T ` T ` T ` ` ` ` ` ` T ` ` `" +
-    " ` T ` T ` T ` T T T ` T ` T ` T ` T ` T T T ` T T T c c ` ` ` ` ` `!r!r!r!r!n!r!r!r!r!r!r!r!r!r!r!r" +
-    "!r!r!r!r\"|\"|\"|\"|\"|\"|\"|\"|\"|\"|\"|\"|!r!r!r!r!r!r!r\"|\"|!r!r!r!r!r!r!r!r!r!r!r!r!r!r!n!r!r!r!r!r!r\"|\"| K K" +
-    " K!g!g!r!r!r!`!`!`!`!`!` d D!s!s!`!`!`!`!`!`!s!s d d D!r!r!r!t!t!s!s!s!s!s!s!s!s!s!s!s!s!t!t!s!s!`!`" +
-    "!`!`!}!`!`!}!}!}!}!}!}!}!}!}!}!`!`!`!`!`!`!`!`!`!`!r\"|\"|\"|\"|\"|\"|\"|\"|\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"&!n!n\"|\"|\"|" +
-    "\"|\"|\"&\"&!n\"&\"&\"&\"&\"&\"&\"&!n!n!n!n!n!n!n!n!n\"&\"|\"|\"|\"|\"&\"|\"|\"|\"|\"|\"|\"|!n!n\"|\"|\"|\"|\"|\"|!n!n!n!n!n!n\"|\"|" +
-    "!n!n!n!n!n!n!n!n!n!r!r!r!r!r!r!r!r!r!r!r!r!n!n!n!n!n!n!n!n!n!r!n!n!n!n!n!n!r!n!n!n!n!n!n!n!|!n!n!n!n" +
-    "!n!n!r!r!r!r!r!r!r!r D D!r!r!n!n!n!n!n!q!q!n!n!n!n!n!q!n!n!n!n!n!|!|!|!n!n!|!n!n!|!z!z!r!r!n!n!r!r!r" +
-    "!n!r!r!r!n!n!n\"~\"~\"~\"~\"~!n!n!n!n!n!n!n!r!n!r!|!|!n!n!|!|!|!|!|!|!|!|!|!|!|!n!n!n!n!n!n!n!n!n!n!n!n!n" +
-    "!|!|!|!n!n!n!|!n!n!n!n!|!|!|!n!|!|!|!n!n!n!n!n!n!n!|!n!|!n!n!n!n!n!n!q!n!q!n!q!n!n!n!n!n!|!n!n!n!n!q" +
-    "!n!q!q!n!n!n!n!n!n!n!n!n!n!r!r!n!q!q!q!q!q!q!q!n!n!n!n!n!n!n!n!q!q!q!q!q!q!n!n!n!n!n!q!q!q!q!q!q!q!q" +
-    "!q!q!q!q d d d d d d d d D D D D!r!n!n!n!n!r!r!r!r!r!z!z!r!r!r!r!|!r!r!r!r!r!z!r!r!r!r!|!|!r!r!r!r!r" +
-    " D D D D D D D D!r!r!r!r D D!r!n!n!n!n!n!n!n!n!n!n!|!|!|!n!n!n!|!|!|!|!| d d d d d d!~!~!~# # #  d d" +
-    " d d!n!n!n!|!n!n!n!n!n!n!n!n!|!|!|!n!|!n!n!n!n!n!r!r!r!r!r!r!|!r!r!r!n!n!n!r!r!n!n!n\"|\"|\"|\"|!n!n!n!n" +
-    "!r!r!r!n!n\"|\"|\"|!r!r!r!r!n!n!n!n!n!n!n!n!n\"|\"|\"| d d d d!r!r!r\"|\"|\"|\"|!r!r!r!r!r d d d d d!r!r!r!r!r" +
-    "\"|\"|\"|\"|\"|\"|!n!n!n!n\"|\"|\"|\"|!n\"|\"|\"|\"|\"|\"|\"| d d d d\"|\"|\"|\"| d d\"|\"|\"|\"|\"|\"| d d d d d d\"|\"| d d d d" +
-    "!|!n!n!|!n!n!n!n!n!n!|!n!|!|!n!@!|!|!|!n!n!n!n!n!n!n!@!n!n!n!n!n!n!|!|!n!|!|!n!|!n!n!n!n!n!|!|!|!|!|" +
-    "!|!|!|!|!|!|!|!|!n!n D D D D\"|\"|\"|\"|!n!n!n!n!n!n\"|!n!n!n!n!|!|!|\"|\"|\"|\"|\"|\"|\"|\"|!n!n!|\"|\"|\"|\"|\"|\"|\"|" +
-    " d d d ` d d d d\"|\"|\"|\"|\"|\"| ` `\"+\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@\"@ ` `\"+\"+\"+\"@\"@\"@\"@\"@!\\ p!\\!\\!\\!\\!\\!\\!F!F" +
-    "!F!F!F!F!F!F\"?\"?\"?\"?\"?\"? ` `"
+// 1173 blocks of 8 records (18768 bytes)
+const STAGE3: str = "                   ! \" # # $     % & ' ( ) * ( + , - ( . / 0 1 2 3 3 3 3 3 3 3 3 3 3 4 / 5 5 5 & ( 6" +
+    " 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 , 7 - 8 9 8 : : : : : : : : : : : : : : : : : : , ; < 5          " +
+    "   =     > ? @ ) A ) B C D E F G 5 H I 8 J K L L M N C O D L F P L L L ? Q Q Q Q Q Q R Q Q Q Q Q Q Q" +
+    " Q Q R Q Q Q Q Q Q S R Q Q Q Q Q R T T T N N N N T N T T T N T T N N T N T T N N N S T T T N T N T N" +
+    " Q T Q N Q N Q N Q N Q N Q N Q N Q T Q T Q N Q N Q N Q T Q N Q N Q N Q N Q N R T Q T R T Q N Q N T Q" +
+    " N Q N Q N R T R T Q T Q N Q T T R T Q T Q N Q N R T Q N Q N Q Q N Q N Q N N N Q Q N Q N Q Q N Q Q Q" +
+    " N N Q Q Q Q N Q Q N Q Q Q N N N Q Q N Q Q N Q N Q N Q Q N Q N N Q N Q Q N Q Q Q N Q N Q Q N N U Q N" +
+    " N N U U U U Q V N Q V N Q V N Q T Q T Q T Q T Q T Q T Q T Q T N Q N N Q V N Q N Q Q Q N Q N N N N N" +
+    " N N Q Q N Q Q N N Q N Q Q Q Q N N T N N N N N N N N N N N N N N N N N N U N N N W W W W W W W W W X" +
+    " X X X X X X W W Y Y Z Y X [ \\ [ [ [ \\ [ X X [ X Y Y Y Y Y Y D D D D ] D Y ^ W W W W W Y Y Y Y Y Y Y" +
+    " X Y X Y Y Y Y Y Y Y Y Y _ _ _ _ _ _ _ _ _ _ _ _ _ ` _ _ _ _ _ _ _ _ _ a _ _ _ _ b b b b b b b _ _ _" +
+    " _ _ Q N Q N X ] Q N c c W N N N d Q c c c c ] ] Q e Q Q Q c Q c Q Q N R R R R R R R R R R R R R R R" +
+    " R R c R R R R R R R Q Q N N N N N T T T T T T T T T T T T T T T T T N T T T T T T T N N N N N Q N N" +
+    " Q Q Q N N N N N N N Q N f Q N Q Q N N Q Q Q Q R Q Q Q Q Q Q Q N g h h h h h i i Q N Q N Q N Q Q N Q" +
+    " N Q N Q N Q N Q N Q N N c Q Q Q Q Q Q Q Q Q Q Q Q Q Q c c X j j j k j e N d l c c g g m c h h h h h" +
+    " h h h h h h h h h h n n n n n n n n n n n n n n o n k n n k n n p n c c c c c c c c q q q q q q q q" +
+    " q q q c c c c q q q q j e c c c r r r r r r f f f s s t d d g g n n n p u p p p U U U U U U U U X U" +
+    " U U U U U U U U U n n n n n h n n n n n n n v v v v v v v v v v s w x k U U n U U U U U U U U U U U" +
+    " p U n n n n n n n r g h h n n n n X X n n g h h h n U U v v U U U g g U k k k k k k k k k k k k k k" +
+    " c y U n U U U U U U h h h c c U U U U U U U U U z z z z z z z z z z z U c c c c c c v v U U U U U U" +
+    " U U U h h h h h h h h h X X g k d p X c c h m m U U U U U U n n h h X n n n n n n n n n X n n n X n" +
+    " n n n h c c k k k k k k k c U h h h c c k c U U U c c c c c ] U U U U U U c r r c c c c c c U X h h" +
+    " h h h h h h h h n n n n h h r n n n n n n n h h h h h h z z z { U U U U U U U U U | | | | | | | | |" +
+    " | | | | z { h U { { { z z z z z z z z { { { { } { { U h h h h z z z U U z z ~ ~ v v k X U U U U U U" +
+    " U z { { c U U U U U U U U c c U U c c U U | | | | c | | | | | | | c | c c c | | | | c c h U!  { { z" +
+    " z z z c c { { c c { { } U c c c c c c c c!  c c c c | | c | U U z z c c v v | | t t!!!!!!!!!!!\" g m" +
+    " U k h c c z z { c U U U U U U c c c c U U c c U U U U U U c U U U U U U U c U U c U U c U U c c h c" +
+    " { { { z z c c c c z z c c z z!# c c c z c c c c c c c U U U U c U c c c c c c c v v z z U U U z k c" +
+    " U U U U U U c U U U c U U | | | | c | | c | | | | | c c h U { { { z z z z z c z z { c { { } c c U c" +
+    " c c c c c c k m c c c c c c c | z z z!#!#!# c z { { c U U U | | c c h U!  z { c c { { } c c c c c c" +
+    " c!# z!  g |!!!!!!!!!!!! c c z U c U U U U U U c c c U U U c U U U U c c c U U c U c U U c c c U U c" +
+    " c c U U c c c c!  { z { { c c c { { { c { { {!# c c U c c c c c c! !!!!!! g g g g g g m g c c c c c" +
+    " z { { { z U U U U U U U U c U U U c U U U | | | | | c c h U z z z { { { { c z z z c z z z } c c c c" +
+    " c c c n n c | | | c c U c c c c c c c c c!$!!!!!!!!!!!!!! g U z { {!$ U U U U U U U c U U U U U c c" +
+    " h U { z { {!  { { c z { { c { { z!# c c c c c c c! !  c c c c c c U U c c U U { c c c c z z { { U U" +
+    " U U | | | h h U!  { { z z z z c { { { c { { { }!% g c c c c U U U! !!!!!!!!!!!!!! U!!!!!!!!!!!!!!!!" +
+    "!!!& U U U U U U U U U U U U U c c c U U U U U U U U c U U U U U U U U U c U c c c c!# c c c c!  { {" +
+    " z z z c z c { { { { { { {!  c c { { k c c c c!'!'!'!'!'!'!'!'!'!'!'!'!'!'!'!'!(!'!)!(!(!(!(!*!*!* c" +
+    " c c c m!'!'!'!'!'!'!+!,!-!-!-!-!,!(!, k v v ~ ~ c c c c c!'!' c!' c!'!'!'!'!' c!'!'!'!'!'!'!'!' c!'" +
+    " c!'!*!*!-!(!(!' c c!'!'!'!'!' c!+ c!-!-!-!-!,!(!, c v v c c!'!'!'!' U!.!.!.!$ k!$!$!/!$!$ ~!/ p p p" +
+    " p p!/ g p g g g h h g g g g g g v v!!!!!!!!!!!!!!!!!!!!!0 h g h g h!1!2!1!2!3!3 c U U U U U U U U U" +
+    " U U U c c c c n n z n z z z z z n n n n z!4 n z n n h ~ h h U U U U U z z z c z z z z z z z z z z z" +
+    " z c!0!0 g g g g g g h g g g g g g c g g!$!$ ~!$ k g g g g!/!/ c c c c c!'!'!'!5!5!(!(!(!(!6!(!(!(!(" +
+    "!(!-!5!-!-!6!6!(!(!' v v ~ ~ k k k k!'!'!'!'!'!'!6!6!(!(!'!'!'!'!(!(!(!'!5!5!5!'!'!5!5!5!5!5!5!5!'!'" +
+    "!'!(!(!(!(!'!'!'!'!'!(!5!6!(!(!5!5!5!5!5!5!*!'!5 v v!5!5!5!(!7!7 Q Q Q Q Q Q c Q c c c c c Q c c N N" +
+    " N k W N N N!8!8!8!8!8!8!8!8!8!8!8!8!8!8!8!9!:!;!;!;!;!;!;!;!;!;!;!;!;!;!;!;!<!<!<!<!<!<!<!< U U U c" +
+    " c h h h k ~ k k k k k k k!!!!!!!!!!!!!!!!!!!!!!!! c c c g g g g g g g g g g c c c c c c Q Q Q Q Q Q" +
+    " c c N N N N N N c c o U U U U U U U U U U U U g k U!= U U U U U U U U U U!1!2 c c c U U U ~ ~ ~!>!>" +
+    "!> U U U U U U U U U z z h!3 c c c c c c c c c U U U z z!3 ~ ~ c U U z z c c c c U c z z c c c c!'!'" +
+    "!'!'!?!?!6!(!(!(!(!(!(!(!6!6!6!6!6!6!6!6!(!6!6!,!,!,!,!,!,!,!,!,!-!, ~ ~!@!+ ~ k ~ m!'!- c c v v c c" +
+    " c c c c!!!! c c c c c c k k p p ~ ~!A k p p k!B!B!B!C!B U U U X U U U U U U U U U z z U U n U c c c" +
+    " c c U U U U U U c c z z z { { { { z z { { { c c c c { { z { { { { { { h h h c c c c g c c c p p v v" +
+    "!'!'!'!'!'!' c c!'!'!'!'!' c c c!'!'!'!' c c c c!'!' c c c c c c v v!D c c c!7!7 U U U U U U U n n {" +
+    " { z c c k k!'!'!'!'!'!6!(!6!(!(!(!(!(!(!( c!-!5!(!5!5!(!(!(!(!(!(!(!(!6!6!6!6!6!6!(!(!-!-!-!-!-!-!-" +
+    "!- c c h!E!E!E!E!E!E!E!+!E!E!E!E!E!E c c h h h h h h i n n h h h h h h h h h h h n n n c z z z z {!F" +
+    "!F!F!F!F!F!F!F!F!F!F!F!F!F!F h!  z z z z z { z { { { { { z {!G!F!F!F!F!F!F!F!F c c c!H!H!H!H!H!H!H!H" +
+    "!H!H ~ ~!I ~ ~ ~ ~!J!J!J!J!J!J!J!J!J!J h h h h h h h h h!J!J!J!J!J!J!J!J!J ~ ~ c z z { U U U U U U {" +
+    " z z z z { { z z!3 h z z U U!K!K!K!K!K!K!K!K!K!K!K!K!K!K h { z z { { { z { z z z!L!L c c c c c c c c" +
+    " k k k k U U U U { { { { { { { { z z z z z z z z { { z h c c c ~ ~ ~ ~ ~ v v c c c U U U X X X X X X" +
+    " ~ ~ N c c c c c c c Q Q Q c c Q Q Q h h h k h h h h h!3 h h h h h h h U U U U h U U U U U U h U U!3" +
+    " h h U c c c c c N N N N W W W W W W W N N N N N W N N N N N N N N N N W W W W W h h h h h!M h h h h" +
+    " h h h h h n n n n n n h h h h h h h!M h h h Q N Q N Q N N N N N N N N N Q N c Q c Q c Q c Q V V V V" +
+    " V V V V N N N N N c N N Q Q Q Q V ] N ] ] ] N N N c N N Q Q Q Q V ] ] ] N N N N c c N N Q Q Q Q c ]" +
+    " ] ] Q Q Q Q Q ] ] ] c c N N N c N N Q Q Q Q V!N ] c!=!=!=!=!=!=!= >!=!=!=!O!P!Q u u!R!S o!R!T!U C k" +
+    "!V!W!1 G!X!Y!1 G C C!Z k![!\\!\\!]!^!_ u u u u u!`!a s!a!a s!a s s k G P C!b!@!Z!c!c k k k!d!1!2!@!@!b" +
+    " k k k k k k k k f k!c k ~ s ~ ~ ~ ~ k ~ ~!=!e!f!f!f!f!g u u u u u u u u u u!! W c c L!!!!!!!!!! f f" +
+    " f!1!2!h!! L L L L!!!!!!!!!! f f f!1!2 c W W W W W c c c m m m m m m m t m!i m m A m m m m m m m m m" +
+    " t m m m m t m m t m t!j!j!j!j!j!j!j!j!j!j!j!j!j!j!j h h h h h i i i i h i i i h h h h c c c c c c c" +
+    " g g Q J g!k g Q g J N Q Q Q N N Q Q Q!l g Q!m g f Q Q Q Q Q g g g!k!n g Q g R g Q g Q!o Q Q g N Q Q" +
+    " Q Q N U U U U!p g g N N Q Q f f f f f Q N N N N g f g g N g!!!!!!!q L!r!!!!!!!!!! L!q!q L!!!s!s!s!s" +
+    "!s!s!s!s!s!s!s!s!t!t!t!t!s!s!t!t!t!t!t!t!>!>!> Q N!>!>!>!> L g g c c c c S S S S!u!n!n!n!n!n f f g g" +
+    " g g f g g f g g f g g E E g g g f g!v!v g g g g g g g g g g g g f f g g S g S g g g g g g g g g g!v" +
+    " g g g g f f f f f f f f f f f f S f S S f f f S S f f S f f f S f S!w!w f S f f f f S f f S S S S f" +
+    " f S f S f S S S S S S f S f f f f f S S S S f f f f S S f f S f f f S f f f f f S f f f f f S S f f" +
+    " S S S S f f S S f f S S f f f f f S f f f S f f f f f f f f f f f f f S f f f f f f f!x!1!2!1!2 g g" +
+    " g g g g!k g g g g g g g!y!y g g g g f f g g g g g g E!z!{ g g g g g g g g g f g g g E g g g g g g g" +
+    " g g g f f f f f f f f f g g g g g g g g g g g E g!|!|!|!| E E E!y!}!}!y g g g g E E E g g g g g g g" +
+    " g g g g g c g g g c c c c c L L L L L L L L L L L L!k!k!k!k!k!k!k!k!k!k!k!k!k!k!k!k!k!k!~!~!~!~!~!~" +
+    "!~!~!~!~!~!~\" !~!~!~!~!~!~!~!r L L L L L L L L L L L L!q!k!k!k!k g g g g!k!k!k!k\"! g g g g g!k!k!k!k" +
+    " g g!k!k g!k!k!k!k!k!k!k E E g g g g g g!k!k g g!n S g g g g!k!k g g!n S g g g g!k!k!k g g!k g g!k!k" +
+    "!k!k g g g g g g g g g g g g g!k f f f\"\"\"\"\"#\"# f!}!}!}!} E!n!k E E!n E E E E!n!n E E E g!y!y\"$\"$!} E" +
+    "!}!}\"%\"&\"%!} E E E E E E E E E!}!}!} E E E E!n E!n E E E E E!|!|!|!|!|!|!|!|!|!|!|!| E E E E!n!n E!n" +
+    "!n!n E!n\"%!n!n E!n!n E!u E E E E E E E!y E E E E E E g g E E E!| E E E E E E E E E E!n!n E!| E E E E" +
+    " E E E E!|!| E E E E E E E E E!y!y\"%!}!}!}!}!y!y\"%\"%\"%!n!n!n!n\"%!|\"%\"%\"%!n\"%!y!n!n!n\"%\"%!n!n\"%!n!n\"%" +
+    "\"%\"% E!n E E E E!n!n!y!n!n!n!n!n!n\"%!y!y\"%!y!n\"%\"%\"'!y!n!n!y\"%\"%!}!}!}!}!}!| g g!}!}\"(\"(\"&\"& E E E E" +
+    " E g E g E g g g g g g E g g g E g g g g g g!| g g g g g g g g g g E E g g g g g g g g!v g g g g g g" +
+    " E g g E g g g g!| g!| g g g g!|!|!| g\") g g g\"*\"*\"*\"*\"*\"* g\"+\",!} E E E!1!2!1!2!1!2!1!2!1!2!1!2!1!2" +
+    " L L!r!r!r!r!r!r!r!r!r!r!r!r g!|!|!| g g g g g g g!| f f f f f!1!2 f f f f f f f , < , < , < , <!1!2" +
+    " f f f f\"\"\"\" f f f f f!1!2 , <!1!2!1!2!1!2!1!2!1!2 f f f f f f f!1!2!1!2 f f f f f f f f!1!2 f f g g" +
+    " g g g E E E g g g!|!| g g g f f f f f g g f f f f f f g g g!| g g g g\")!k!k g g g g c c g g g g g g" +
+    " g g c g Q N Q Q Q N N Q N Q N Q N Q Q Q Q N Q N N Q N N N N N N W W Q Q Q N Q N N g g g g g g Q N Q" +
+    " N h h h Q N c c c c c p ~ ~ ~!! p ~ N N N N N N c N c c c c c N c c c c c c c c c X ~ c c c c c c c" +
+    " c c c c c c c h\"-\"- G P G P\"-\"-\"- G P\"- G P ~ ~ ~ ~ ~ ~ ~ ~ k o\". ~\"/ k G P k k G P!1!2!1!2!1!2!1!2" +
+    " ~ ~ ~ ~ p X ~ ~ k ~ ~ k k k k k\"0\"0 ~ ~ ~ k o ~!1 ~ ~ ~ ~ ~ ~ ~ ~ k ~ k ~ ~ g g k p p!1!2!1!2!1!2!1" +
+    "!2 o c c\"1\"1\"1\"1\"1\"1\"1\"1\"1\"1 c\"1\"1\"1\"1\"1\"1\"1\"1\"1 c c c c\"1\"1\"1\"1\"1\"1 c c\"2\"3\"3\"4\"1\"5\"6\"7!z!{!z!{!z!{" +
+    "!z!{!z!{\"1\"1!z!{!z!{!z!{!z!{\"8!z!{!{\"1\"7\"7\"7\"7\"7\"7\"7\"7\"7\"9\"9\"9\"9\":\":\";\"<\"<\"<\"<\"=\"1\"1\"7\"7\"7\"5\">\"?\"1!J" +
+    " c\"@\"6\"@\"6\"@\"6\"@\"6\"@\"6\"6\"6\"6\"6\"6\"6\"6\"6\"6\"6\"6\"6\"6\"6\"6\"6\"@\"6\"6\"6\"6\"6\"6\"6\"@\"6\"@\"6\"@\"6\"6\"6\"6\"6\"6\"@\"6\"6\"6" +
+    "\"6\"6\"6\"@\"@ c c\"9\"9\"A\"A\"B\"B\"6\"C\"D\"E\"D\"E\"D\"E\"D\"E\"D\"E\"E\"E\"E\"E\"E\"E\"E\"E\"E\"E\"E\"E\"E\"E\"E\"E\"D\"E\"E\"E\"E\"E\"E\"E\"D" +
+    "\"E\"D\"E\"D\"E\"E\"E\"E\"E\"E\"D\"E\"E\"E\"E\"E\"E\"D\"D\"E\"E\"E\"E\"F\"G\"H\"H\"E c c c c c\"I\"I\"I\"I\"I\"I\"I\"I\"I\"I\"I c\"I\"I\"I\"I\"I" +
+    "\"I\"I\"I\"I\"I\"I\"J\"I\"I\"I\"I\"I\"I\"I\"I\"I\"I c\"1\"1\"K\"K\"K\"K\"1\"1 c c c c c c c\"1\"D\"D\"D\"D\"D\"D\"D\"D\"1\"1\"1\"1\"1\"1\"1 c" +
+    "\"K\"K\"K\"K\"K\"K\"K\"K\"K\"K\"1\"1\"1\"1\"1\"1\"1\"K\"K\"K\"K\"K\"K\"K\"1\"1\"1\"1\"1\"1\"1!y\"1!y\"1\"1\"1\"1\"1\"1\"L\"L\"L\"L\"L\"L\"L\"L\"L\"L" +
+    "\"L\"L\"L\"L\"L\"1\"I\"I\"I\"I\"I\"5\"I\"I\"I\"I\"I\"I\"I c c c U U U U X ~ p ~ v v U U c c c c Q N Q N Q N U h i i i k" +
+    " n n n n n n n n h h k X Q N Q N W W n n U U U U U U!>!>!>!>!>!>!>!>!>!> h h k ~ ~ ~ ~ ~ ] ] ] ] ] ]" +
+    " ] ] Y Y Y Y Y Y Y X X X X X X X X X Y Y Q N Q N Q N N N Q N Q N Q N N Q N Q N Q Q N X Y Y Q N Q N U" +
+    " Q N Q N N N Q N Q N Q Q Q Q Q N Q Q Q Q Q N Q N Q N Q N Q Q Q Q N Q N c c c c c Q N c N c N Q N Q N" +
+    " c c c c c c c c W W W Q N U W W N U U U U U U U z U U U!# U U U U z U U U U U U U { { z z { g g g g" +
+    " h c c c!!!!!!!!!!!! g g t g c c c c c c U U U U!$!$ p p { { U U U U U U { { { { { { { { { { { {!# z" +
+    " c c c c c c c c ~ ~ h h U U U U U U k k k U!$ U U z z z z h h h ~ ~ U U U U U U U z z z {!3 c c c c" +
+    " c c c c c c c k!8!8!8!8!8 c c c z z z {!F!F!F!F!F!F!F h { { z z z z { { z z { {!G!I!I!I!I!I!I ~ ~ ~" +
+    "!I!I!I!I c\"M!H!H c c c c!I!I!'!'!'!'!'!(!+!' v v!'!'!'!'!' c!K z z z z z z { { z z { { z z c\"N\"N\"N z" +
+    "\"N\"N\"N\"N\"N\"N\"N\"N z { c c!H!H c c!I ~ ~ ~!+!'!'!'!'!'!'!7!7!7!'!5!(!5!'!'!*!'!*!*!*!'!'!*!*!'!'!'!'!'" +
+    "!*!-!'!-!' c c c c c c c c!'!'!+!E!E U U U { z z { { ~ ~ U X X { h c c U U U U U U c N N N Y W W W W" +
+    " N W ] ] c c c c U U U { { z { { z { { ~!3 h c c\"O\"P\"P\"P\"P\"P\"P\"P\"P\"P\"P\"P\"P\"P\"P\"P\"P\"P\"P\"P\"O\"P\"P\"P\"P\"P" +
+    "\"P\"P c c c c!;!;!;!;!;!;!; c c c c!<!<!<!<!<!<!<!<!< c c c c\"Q\"Q\"Q\"Q\"Q\"Q\"Q\"Q\"R\"R\"R\"R\"R\"R\"R\"R\"6\"6\"6\"6" +
+    "\"6\"6\"S\"S\"6\"6\"S\"S\"S\"S\"S\"S\"S\"S\"S\"S\"S\"S\"S\"S N N N N N N N c c c c N N N N N c c c c c q n q q f q q q q" +
+    " q q q q q q q q q c q q q q q c q c q q c q q c q q U U ] ] ] ] ] ] ] ] ] c c c c c c c c U U U U U" +
+    " U U U U U U!2!1 c c c c c c c g U U U U t g g g\"T\"T\"T\"T\"T\"T\"T\"T\"U\"3\"3\"V\"U\"W\"W!z!{\"X c c c c c c\"4\"Y" +
+    "\"Y\"Z\"Z!z!{!z!{!z!{!z!{!z!{!z!{!z!{!z!{\"4\"4!z!{\"4\"4\"4\"4\"Z\"Z\"Z\"[\"4\"\\ c\"]\"^\"W\"W\"Y!z!{!z!{!z!{\"4\"4\"4\"_\"Y" +
+    "\"_\"_\"_ c\"4\"`\"a\"4 c c c c U U U U U c c!e c\"b\"c\"c\"d\"e\"c\"f\"g\"h\"c\"i\"j\"k\"l\"c\"m\"m\"m\"m\"m\"m\"m\"m\"m\"m\"n\"o\"i\"i" +
+    "\"i\"b\"c\"p\"p\"p\"p\"p\"p\"p\"p\"p\"p\"p\"p\"p\"p\"p\"p\"p\"p\"g\"c\"h\"q\"r\"q\"s\"s\"s\"s\"s\"s\"s\"s\"s\"s\"s\"s\"s\"s\"s\"s\"s\"s\"g\"i\"h\"i\"g" +
+    "\"h\"t\"u\"v\"t\"w\"x\"y\"y\"y\"y\"y\"y\"y\"y\"y\"z\"x\"x\"x\"x\"x\"x\"x\"x\"x\"x\"x\"x\"x\"x\"x\"x\"x\"x\"x\"x\"x\"{\"{\"|\"}\"}\"}\"}\"}\"}\"}\"}\"}" +
+    "\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"}\"} c c c\"}\"}\"}\"}\"}\"} c c\"}\"}\"} c c c\"~\"d\"i\"q# \"d\"d c#!#\"#\"#\"#\"#!#! c!g!g!g!g" +
+    "!g!g!g!g!g#######$!k c c U U U c U U c U ~ ~ ~ c c c c!!!!!!!!!! c c c g!>!>!>!>!>!!!!!!!! g g g g g" +
+    " g g g g!!!! g g g c g g g g g c c c g c c c c c c c g g g g g h c c h!!!!!!!!!!!!!!!!!!!!!! c c c c" +
+    " c c c c c U U U U!> U U U U U U U U!> c c c c c n n n c c c c c U U U U U U c ~ U U U U c c c c ~!>" +
+    "!>!>!>!> c c Q Q Q Q c c c c N N N N c c c c Q Q Q c Q Q Q Q Q Q Q c Q Q c N N N c N N N N N N N c N" +
+    " N c c c W X X W W W c W W c W W W W W W W W W c c c c c U c c c U c c U U U U U U U U g g!!!!!!!!!!" +
+    "!!!! c c c c c c c!! U U U c U U c c c c c!!!!!!!!!! U U U U U U!!!!!!!!!!!! c c c ~ U U c c c c c k" +
+    " c c c c!!!! U U c c!!!!!!!!!!!! U z z z c z z c c c c c z n z n h h h c c c c h!! c c c c c c c ~ ~" +
+    " ~ ~ ~ ~ ~ ~ k c c c c c c c U U U U U!!!! k U U U U U!!!!!! g U U U U U U U U U U U U h h c ~ ~ ~ ~" +
+    " ~ ~#% c c ~ ~ ~ ~ ~ ~ ~ U U c c c c c c c k k k k c c c c!!!!!!!!!!!!!! Q Q Q c c c c c N N N c c c" +
+    " c c U U U U n n n n!!!!!!!!!!!!!! c U U c n n o c c c c c c c h h h U U U U U U h h h!!!!!!!! k k k" +
+    " k k c c c c c c U U h h h h k k { z {#&#&!F!F!F z z z z z z#' ~ ~!I!I!I!I!I c c c c#(#(#(#(#(#(#(#(" +
+    "#(#(#(#(#(#(#(#(#(#(#(#(#)#)#)#)#)#)#)#)#)#) h!F!F z z!F c c c c c c c c c!M { { { z z z z { {!# h k" +
+    " k r ~ ~ ~ ~ z c c c c c c c c c c r c c n n n U U U U U z z z z { z z z z z z h h c v v ~ ~ ~ ~ U {" +
+    " { U U U U h k!$ U c U U U { { { z z z z z z z z z {!3 U!%!% U ~ ~ k ~!# h!#!# k { z v v U!$ U ~ ~ ~" +
+    " U U U U { { { z z z { { z!3 h z ~ ~ k ~ ~ k z U U z c c c c c c U c U U U U c U U ~ c c c c c c { {" +
+    " { z z z z z z h h c c c c c z z { { c!F!F!F!F!F!F!F!F c c!F!F c c!F!F!F!F!F!F c!F!F!F!F!F!F!F c!F!F" +
+    " c!F!F!F!F!F c h h\"N!  { z { { { { c c { { c c { {!G c c!K c c c c c c!  c c c c c\"N!K!K!F!F { { c c" +
+    " h h h h h h h c c c U U U U U { { { { {!# z z { h U U U U ~ ~ ~ ~ k v v ~ ~ c k h U!  { { z z z z z" +
+    " z { z { {!  { z z {!# h U U k U U U U U U U U!  { { z z z z c c { { { { z z {!# h!$ ~ ~ p p k k k ~" +
+    " ~ ~ ~ ~ ~ ~ U U U U z z c c z z z { { z {!# z ~ ~ k U c c c!$!$!$!$!$!$!$!$!$!$!$!$!$ c c c U U U z" +
+    " { z { { z z z z z z!3 h U k c c c c c c!'!'!' c c!(!(!(!5!5!(!(!(!(!6!(!(!(!(!- c c c c v v!D!D ~ ~" +
+    " ~!7!'!'!'!'!'!'!' c {!# h k c c c c!!!!!! c c c c c!F!F!F!F!F!F!F c c!F c c!F!F!F!F!F!F!F!F c!F!F c" +
+    "!  { { { { { c { { c c z z!3#*#+ {#+ { h ~ ~ ~ c!H!H c c c c c c U { { { z z z z c c z z { { { {!# U" +
+    "!$ U { c c c U z z z z z z z z z z U U U U U U U U!# h z z z z {!% z z z z!$ k ~ ~ ~ ~!$ k h U z z z" +
+    " z z z { { z z z U U U U U U U U!%!%!%!%!%!% z z z z z z!# h ~ ~ ~ U!$!$!$ ~ ~ c c c c c!$!$ c c c c" +
+    " c c U U U U U U U { z z z z z z z c z z z z z z {!# U ~ ~ ~ ~ ~ c c!$ p U U U U U U c c z z z z z z" +
+    " c { z z z z z z z { z z { z z c U z z z z z z c c c z c z z c z z z h z h h!% z U U { { { { { c z z" +
+    " c { { z { h!K!K\"N z z { { ~ z z#+ {!F!F!F!F!F!F!F!F { { z z z z z c c c { { z!3#* ~ ~!I!I!I!I!I!I!I" +
+    "!I!I!I!I#)#) c c c c c c!!!!!!!!!! g g g g g g g g t t t t g g g g g g g c c c c c c c ~!>!>!>!>!>!>" +
+    "!> c ~ ~ ~ ~ ~ c c c U k k c c c c c#,#,#,#-#-#- U U U U#- U U U#,#-#,#- U U U U U U U#,#-#- U U U U" +
+    " U U U U U U U#,#.#.#.#.#.#.#.#/#0#.#.#.#/#0#/#0!# U U U U U U!#!#!#!#!#!#!#!#!#!#!#!#!#!#!# c c U U" +
+    " U U U U#,#- v v c c c c ~ ~ h h h h h ~ c c h h h h h h h ~ ~ ~ k k g g g g X X X X ~ g c c v v c!!" +
+    "!!!!!!!!!!!! c U U U U U!!!!!!!!!!!!!! ~ ~ k k c c c c c U U U c c c c z U { { { { { { { c c c c c c" +
+    " c z z z z X X X X X\"5\"5\"F\"5#1 c c c#2#2 c c c c c c#3#3#3#3#3#3#3#3#3#3#3#3#3#3 c c\"6 c c c c c c c" +
+    "#4#4#4#4 c#4#4#4#4#4#4#4 c#4#4 c\"E\"6\"6\"6\"6\"6\"6\"6\"E\"E\"E c c c c c c c\"@ c c c c c\"@\"@\"@ c c\"D c c c c" +
+    " c c\"D\"D\"D\"D\"6\"6\"6\"6 c c c c U U c c g!# n ~ u u u u c c c c!#!#!#!#!#!#!# c g g g g c c c c g g g g" +
+    " g g c c c g g g g g g g g g g g g#5!3 h h h g g g!3#5#5#5#5#5 u u u u u u u u h h h h h h h h g g h" +
+    " h h h h h h g g g g g g h h h h g g g g h h h g c c Q Q N N N N N N N N N N Q Q Q Q Q Q Q Q Q Q N N" +
+    " N N N N Q c Q Q c c Q c c Q Q c c Q Q Q Q c Q Q N N c N c N N N N N N N c N N N N N N N Q Q c Q Q Q" +
+    " Q Q Q c Q Q Q Q Q Q Q c N N Q Q c Q Q Q Q c Q Q Q Q Q c Q c c c Q Q Q Q Q Q Q c N N N N N N Q f N N" +
+    " N N N N N N N f N N N N N N Q Q Q Q Q Q Q Q Q f N N N N N N N N N f N N Q Q Q Q Q f N N N N N N N N" +
+    " N f N N N N N N Q Q Q Q Q Q Q Q Q f N f N N N N N N N N Q N c c v v!#!#!#!#!#!#!# g g g g!#!#!#!#!#" +
+    "!#!#!#!#!# g g g g g g g g!# g g g g g g!# g g ~ ~ ~ ~ k c c c c c c c!#!#!#!#!# c!#!#!#!#!#!#!# N N" +
+    " U N N N N N c c c c c N N N n n n n n n n c n c c n n n n n n n c n n c n n W W W W W W c c c c c c" +
+    " c c c n h h h h h h h X X X X X X X c c v v c c c c U g U U U U U U h c U U U U h h h h v v c c c c" +
+    " c m U U U X h h h h U U U U c U U c U U U U U c c!! h h h h h h h c N N N N h h h n h h h X c c c c" +
+    " v v c c c c\".\".!!!!!!!!!&!!!!!! t!!!!!!!! c c c!!!!!!!!!!!! g!!!!!!!!!!!!!! c c c U U c U c c U U U" +
+    " U c U U U U c U c U c c c c c c U c c c c U c U c U c U U U c U c U c U c U c U U U c U U U f f c c" +
+    " c c c c!}!}!}!}!y!}!}!}!}!}!}!}!}!}!}!}!}!}!}!}#6#6#6#6#6#6#6#6#6#6#6#6!}!}!}!}!}!}!}#6#6!}!}!}!}!}" +
+    "!}!}!}!}!}!}!}!}!}!y!}!}!}!}!}!}#6#6 L L L!r!r!}!}!}!k!k!k!k!k!k g E!~!~!k!k!k!k!k!k!~!~ g g E!}!}!}" +
+    "\" \" !~!~!~!~!~!~!~!~!~!~!~!~\" \" !~!~!k!k!k!k\")!k!k\")\")\")\")\")\")\")\")\")\")!k!k!k!k!k!k!k!k!k!k!}#6#6#6#6" +
+    "#6#6#6#6#7#7#7#7#7#7#7#7#7#7\"1!y!y#6#6#6#6#6\"1\"1!y\"1\"1\"1\"1\"1\"1\"1!y!y!y!y!y!y!y!y!y\"1#6#6#6#6\"1#6#6#6" +
+    "#6#6#6#6!y!y#6#6#6#6#6#6!y!y!y!y!y!y#6#6!y!y!y!y!y!y!y!y!y!}!}!}!}!}!}!}!}!}!}!}!}!y!y!y!y!y!y!y!y!y" +
+    "!}!y!y!y!y!y!y!}!y!y!y!y!y!y!y\"(!y!y!y!y!y!y!}!}!}!}!}!}!}!} E E!}!}!y!y!y!y!y!|!|!y!y!y!y!y!|!y!y!y" +
+    "!y!y\"(\"(\"(!y!y\"(!y!y\"(\"&\"&!}!}!y!y!}!}!}!y!}!}!}!y!y!y#8#8#8#8#8!y!y!y!y!y!y!y!}!y!}\"(\"(!y!y\"(\"(\"(\"(" +
+    "\"(\"(\"(\"(\"(\"(\"(!y!y!y!y!y!y!y!y!y!y!y!y!y\"(\"(\"(!y!y!y\"(!y!y!y!y\"(\"(\"(!y\"(\"(\"(!y!y!y!y!y!y!y\"(!y\"(!y!y" +
+    "!y!y!y!y!|!y!|!y!|!y!y!y!y!y\"(!y!y!y!y!|!y!|!|!y!y!y!y!y!y!y!y!y!y!}!}!y!|!|!|!|!|!|!|!y!y!y!y!y!y!y" +
+    "!y!|!|!|!|!|!|!y!y!y!y!y!|!|!|!|!|!|!|!|!|!|!|!| g g g g g g g g E E E E!}!y!y!y!y!}!}!}!}!}\"&\"&!}!}" +
+    "!}!}\"(!}!}!}!}!}\"&!}!}!}!}\"(\"(!}!}!}!}!} E E E E E E E E!}!}!}!} E E!}!y!y!y!y!y!y!y!y!y!y\"(\"(\"(!y!y" +
+    "!y\"(\"(\"(\"(\"( g g g g g g\"*\"*\"*#9#9#9 g g g g!y!y!y\"(!y!y!y!y!y!y!y!y\"(\"(\"(!y\"(!y!y!y!y!y!}!}!}!}!}!}" +
+    "\"(!}!}!}!y!y!y!}!}!y!y!y#6#6#6#6!y!y!y!y!}!}!}!y!y#6#6#6!}!}!}!}!y!y!y!y!y!y!y!y!y#6#6#6 g g g g!}!}" +
+    "!}#6#6#6#6!}!}!}!}!} g g g g g!}!}!}!}!}#6#6#6#6#6#6!y!y!y!y#6#6#6#6!y#6#6#6#6#6#6#6 g g g g#6#6#6#6" +
+    " g g#6#6#6#6#6#6 g g g g g g#6#6 g g g g\"(!y!y\"(!y!y!y!y!y!y\"(!y\"(\"(!y!J\"(\"(\"(!y!y!y!y!y!y!y!J!y!y!y" +
+    "!y!y!y\"(\"(!y\"(\"(!y\"(!y!y!y!y!y\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(\"(!y!y E E E E#6#6#6#6!y!y!y!y!y!y#6!y!y!y!y\"(" +
+    "\"(\"(#6#6#6#6#6#6#6#6!y!y\"(#6#6#6#6#6#6#6 g g g c g g g g#6#6#6#6#6#6 c c\"6\"S\"S\"S\"S\"S\"S\"S\"S\"S\"S\"S\"S\"S" +
+    " c c\"6\"6\"6\"S\"S\"S\"S\"S!g u!g!g!g!g!g!g!P!P!P!P!P!P!P!P\"R\"R\"R\"R\"R\"R c c"
 
-// 286 records of 5 digits (1430 bytes)
-const RECORDS: str = "9,-  9,' $9(> $9,) $9$/ $6 I%$1 2% 1 E% 1 #% 3 D% 1 C% 1 E%0- B% . .% 2 D% 1 :% , 7% 1 :%01 J% ( A% " +
-    "2 #%   #%*1 D% 4 #%0+ #% ! #%*2 '% . ,% 9,? $6 3 $1 B! 3 C% 3 D! 5 #% 1 !! 4 !!05 # !$ !!*/ E  :,'!0" +
-    "5 #!!5 C! 2 D! * !! 4 (!0! # *1 !!00 E    # *  #!*2 !! ! #!*$ # \"\" # *# # :# # 24 # 04 #!0# !!2# ( 2" +
-    "%2-!0%2-!:%03!0%23!0=    1 :  1 # 02 #  5 #  %2- 0'0- 01 #  , '  3 D  %2- 21 2  $ 6 \":<A 01 C  3 C  " +
-    ":,- 0( A  1 A  :<# 0%0- 2&@- \"$!# \"%3- 01 '  &0- \"* #  * C  %0- 01 (  $<# \"5 C  $ G \"%0G 2$@G \"%2G 2" +
-    "# G 2%0G 0%2G 05 (  1 3  5 '  - B  . ,  &@-  &@' \"& G \"&@G \"5 G  $D;#\"$H= \"$L< \"6 ' $) # \"1 @  , (  " +
-    ":,3 0* G  1 G  $ \" \"&@L  ( 8  1 8  5 8  $ % \"&@K  %23 04 ( 0:,N 0:0- 0:6O 0, '! , 3  , &! , !! / E!0" +
-    "0 E!0/ E! 0 E! 1 #! 1 9!01 9! 1 '!07,) $8,) $1 C! 1 @ !+ #  2 :  :,M 0:,# 0=,   # !!:3 D\" = D  5 !! " +
-    "! !!*5 D! 5 !!!  !!*! # +* #! * !  ) !!*) # *2 !!!5 #! 2 D  2 9  5 8#!- B# . ,# 5 ##!5 8 !5 !!*5 !!+" +
-    "5 !  2 # !2 ##!5 ! !5 8!!5 0 !5 0!!5 0#!5 !#!5 E  5 2  5 2 !1 E  1 B  , #  , &  5 8# 6 '$$1 ,# 1 8# " +
-    "# @#2$ 8#\") 8#\", @# %2-#0&2-# , 8#!# 8#2# -#2$ @#\"1 8#!$ +#\"4 @#01 @# # +#2* 8# # ' 2$ ' \"$P4#\"$T5#\"" +
-    "; H  <  ! = 8# %0-!01 :# 1 :#01 2# 1 9# , 8# + 8# 1 ,#01 @#02 8# 3 D# 1 C# 1 2$ 1 8$ 3 D$ 1 C$ 1 8$0" +
-    "- B$ . ,$ 2 8$ 1 ,$ , 8$ 1 ,$0( 8$ 1 @$01 @$   8$*4 8$0+ 8$ ! 8$*1 ,\" - B\" . ,\" 1 @\" $ 8\"\"$ +\"\"# +\"2" +
-    "#0@\"23 C$ 5 8$ 5 #\" 2 #\" 5 *  1 9  $ $ \"%0L 0* 8  ( %  %2L 0$<$ \"$ B \"$ , \":,B 0:,, 0%03#0&@-#\"$ ##\"" +
-    "# ##2&2-  = 8 !58F  401#05 @  "
+// 311 records of 6 digits (1866 bytes)
+const RECORDS: str = "9,-   9,' $ 9(> $\"9,) $#9$/ $!6 I%$21 2%  1 E% ,1 #%  3 D%  1 C%  1 E%0+- B%  . .%  2 D%  1 :% /, 7%" +
+    "  1 :%0-1 J%  ( A% 01 :%0.2 #%    #%**1 D%  4 #%0 + #% 1! #%**2 '%  . ,%  9,? $#6 3 $ 1 B!  3 C%  3 " +
+    "D!  5 #%  1 !!  4 !!0 5 # ! $ !!**/ E   :,'!P&5 #!! 5 C!  2 D!  * !!  4 (!0 ! # **1 !!0.0 E     # **" +
+    "  #!**2 !!  ! #!**$ # \"*\" # **# # :*# # 2*4 # 0*4 #!0*# !!2*# ( 2*4 # 0 4 (!0*%2-!0$%2-!:$%03!P$%23!" +
+    "0$=     1 :  /1 # 0.2 #   5 #   %2- 0$'0- 0$1 #  *1 #   , '  *3 D   %2- 2$, '   1 2   $ 6 \"):<A 001 " +
+    "C   3 C   :,- P&( A  01 A  01 A  /:<# 0*%0- 2$&@- \"$$!# \"*%3- 0$1 '   &0- \"$* #   * C   %0- 0$1 (   " +
+    "$<# \"*5 C   $ G \" %0G 2$$@G \" %2G 2$# G 2 %0G 0$%2G 0$5 (   1 3   5 '   - B   . ,   &@-  $&@' \"$& G " +
+    "\"$&@G \"$5 G   $D;#\"*$D;#B*$H= B*$H= \"*$L< \"*6 ' $2) # \"*%0G P$1 @   , (   %0- P$:,3 P&* G   1 G   $ " +
+    "\" \"*&@L  $( 8  01 8   5 8   $ % \"*&@K  $%23 0$4 ( 0 :,N P :0- P$:6O P%, '!  , 3   , &!  , !!  / E!0-" +
+    "0 E!0-/ E!  0 E!  1 #!  1 9!0-1 9!  1 '!0.7,) $#8,) $#6 3 $11 C!  1 @ ! + #  12 :  /:,M P&:,# P&=,  " +
+    "@ # !!:*3 D\"  = D   5 !!  ! !!**5 D!  5 !!!   !!**! # +** #!  * !   ) !!**) # **2 !!! 5 #!  2 D   2 " +
+    "9   5 8#! - B#  . ,#  5 ##! 5 8 ! 5 !!**5 !!+*5 !   2 # ! 2 ##! 5 ! ! 5 8!! 5 0 ! 5 0!! 5 0#! 5 !#! " +
+    "5 E   5 2   5 2 ! 1 E   1 B   , #   , &   5 8#  6 '$$21 ,#  1 8#  # @#2*$ 8#\" ) 8#\" , @#  %2-#0$&2-#" +
+    " $, 8#! # 8#2(# -#2($ @#\"*1 8#! $ +#\" 4 @#0(# @#2 , @# ($ +#\"($ 8#\"(1 @#  # +#2(# @#2($ 8#\"*$ 8#B** " +
+    "8#  5 8# (# ' 2*$ ' \"*$P4#\"*$T5#\"*; H   <  !  = 8#  %0-!P$1 :# /1 :#0.1 2#  1 9#  , 8#  + 8# 11 ,# /" +
+    "1 ,#0-1 @# /1 @#0.2 8#  3 D#  1 C#  1 2$  1 8$  3 D$  1 C$  1 8$0-- B$  . ,$  2 8$  1 ,$ /, 8$  1 ,$" +
+    "0-( 8$ 01 @$0.1 @$ /  8$**4 8$0 + 8$ 1! 8$**1 ,\"  - B\"  . ,\"  1 @\"  $ 8\"\"($ +\"\"(# +\"2(#0@\"2$$ 8\"B*$ " +
+    "8\"\"*3 C$  5 8$  5 #\"  2 #\"  :,- 0&5 *   1 9   $ $ \"*%0L 0$* 8   ( %  0%2L 0$$<$ \"*$ B \"*$ , \"*:,3 0&" +
+    ":,B 0&:,, 0&%03#0$&@-#\"$$ ##\" # ##2(&2-  $= 8 ! 58F  '401#0$5 @   "
 
 // 200 runs of simple upper case mappings (1600 bytes)
 const UPPER: str = " !\" ROO/ !v  OW> \"B LOO/ \"Z ,OO/ \"a  OPi \"c OOON #4  OM% #6 %OON #= /OON #N MOON #} %OON $#  OL@ $$ " +

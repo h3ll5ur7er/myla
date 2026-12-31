@@ -33,7 +33,7 @@ from .access import AccessHub, AccessPort, no_hub, bridges_off
 from .mirror import with_mirror
 import .atspi as atspi
 import .uia as uia
-from .titlebar import TitleBar, BarPlan, system_bar, bar_plan, framed_body
+from .titlebar import TitleBar, BarPlan, system_bar, bar_plan, framed_body, roomy
 import .ibus as ibus
 from .lang import Lang, Label, Labelled, lang_of
 from .view import env_inside
@@ -540,8 +540,8 @@ pub struct Runtime<S, M, D> {
     // the title bar the library puts above the body, in a window without
     // the system's frame (`ui.frame`, ui/titlebar.my)
     priv bar: Option<() -> View>,
-    // the theme the root view sets, which the window's ground follows
-    // (MYLA-1244), as the last rebuild found it
+    // the theme the root view sets, which the window's ground follows,
+    // as the last rebuild found it
     ground: Theme,
     // the model asked for the window to be closed (`cx.close_window`)
     priv closing: bool,
@@ -1176,7 +1176,7 @@ pub async fun run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first:
     rt.speak(o)
     rt.reduce_motion(motion_reduced(o.motion, win))
     // every post wakes the window's wait (MYLA-1190)
-    var w = win
+    var w = roomy(win, o.bar)
     rt.cx.waker = Some(w.waker())
     rt.tint = !o.system_frame
     rt.frame_of(w, o.bar)
@@ -1233,10 +1233,10 @@ async fun ui_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Window, g:
             let started = await g.spawn(bridge_task(uia.uia_bridge(w.id()), port))
         }
     }
-    if ibus.ON_LINUX && ibus.ibus_wanted(w.shown_by()) {
-        // Linux's input methods (MYLA-1873); a Wayland compositor speaks to
-        // them itself
-        let (method, client) = ibus.ibus_method(w.waker())
+    if ibus.ON_LINUX && ibus.ibus_wanted(w) {
+        // Linux's input methods (MYLA-1873); most Wayland compositors speak
+        // to them themselves
+        let (method, client) = ibus.ibus_method(w.waker(), w.shown_by() == "wayland")
         w.set_input_method(method)
         let started = await g.spawn(client)
     }
@@ -1446,7 +1446,7 @@ pub async fun run_titled<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, fi
     rt.reduce_motion(motion_reduced(o.motion, win))
     rt.said_title = None
     rt.title = Some(title)
-    var w = win
+    var w = roomy(win, o.bar)
     w.set_title(title(rt.model))
     rt.cx.waker = Some(w.waker())
     rt.tint = !o.system_frame

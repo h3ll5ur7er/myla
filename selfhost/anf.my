@@ -13,7 +13,7 @@
 // take fresh ids from `next` and the types of the nodes they stand for.
 
 from .ast import Expr, ExprKind, Stmt, StmtKind, Block, ElseTail, ExprOrBlock, MatchArm, FieldInit, MapEntry, dump_stmt
-from .checker import Type, is_slice_expr
+from .checker import Type, is_slice_expr, is_unit
 from .tokens import no_span
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
 
@@ -322,7 +322,7 @@ impl Norm {
                     return
                 }
                 match init.kind {
-                    ExprKind.Await(x) => {
+                    ExprKind.Await(x) if !self.gives_unit(init) => {
                         let op = self.await_operand(x)
                         self.out.push(self.with_stmt(s, StmtKind.VarDecl(kind, name, ty, with_kind(init, ExprKind.Await(op)))))
                     },
@@ -462,6 +462,13 @@ impl Norm {
         return match e.kind {
             ExprKind.Await(x) => {
                 let op = self.await_operand(x)
+                if self.gives_unit(e) {
+                    // the call as a statement, then `()`: a temporary would
+                    // be bound to nothing (MYLA-2545)
+                    let ran = self.fresh(e, ExprKind.Await(op))
+                    self.out.push(Stmt { id: self.id(), line: e.line, col: e.col, sp: e.sp, kind: StmtKind.VarDecl("let", self.temp_name(), None, ran) })
+                    return with_kind(e, ExprKind.TupleLit([]))
+                }
                 self.bind(with_kind(e, ExprKind.Await(op)), "let")
             },
             ExprKind.Unary(op, x) => with_kind(e, ExprKind.Unary(op, self.expr(x))),
@@ -531,6 +538,12 @@ impl Norm {
     #test(new_norm(0), None)[None]
     fun opt_hoist(var self, e: Option<Expr>) -> Option<Expr> {
         return match e { Some(x) => Some(self.hoist(x)), None => None }
+    }
+
+    // Whether the `await` `e` is one of a call without a result, used as the
+    // value `()` (D140): the checker gives it that type, and nothing else does.
+    fun gives_unit(self, e: Expr) -> bool {
+        return match self.resolved.get(e.id) { Some(t) => is_unit(t), None => false }
     }
 
     // What `await` waits for: a name, or a call whose parts are ready.

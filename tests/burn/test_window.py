@@ -410,6 +410,28 @@ the window is closed
 """
 
 
+# data/window_misfits.my, on every system (MYLA-2120): run here headless and
+# under Xvfb, by test_window_wayland.py, test_window_windows.py and
+# test_window_page.py there.
+MISFITS = os.path.join(os.path.dirname(__file__), "data", "window_misfits.my")
+MISFITS_OUT = """window 40x30
+whole: shown
+nothing: mismatch: a 40x30 rgba picture needs 4800 samples, got 0
+a sample short: mismatch: a 40x30 rgba picture needs 4800 samples, got 4799
+short, a part it has: mismatch: a 40x30 rgba picture needs 4800 samples, got 2400
+a sample long: mismatch: a 40x30 rgba picture needs 4800 samples, got 4801
+rgb, short: mismatch: a 40x30 rgb picture needs 3600 samples, got 3597
+rgb, long: mismatch: a 40x30 rgb picture needs 3600 samples, got 4800
+part -5,-5 2147483647x2147483647: shown
+part 39,29 2147483647x2147483647: shown
+part -2147483648,0 2147483647x2147483647: shown
+part 2147483647,2147483647 2147483647x2147483647: shown
+part 0,0 -1x-1: shown
+part 5,5 -2147483648x3: shown
+shows the whole one: true
+"""
+
+
 def run_both(source: str, env: dict[str, str]) -> tuple[str, str, int]:
     with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env):
         path = write_program(tmp, source)
@@ -452,6 +474,10 @@ class Headless(unittest.TestCase):
                 fh.write("key a down\nwiggle 3\n")
             out = run_both(OPENED, {"MYLA_WINDOW": "headless", "MYLA_WINDOW_EVENTS": events})
         self.assertEqual(out, (f"no display: {events}:2: unknown event 'wiggle'\n", "", 0))
+
+    def test_a_picture_whose_list_is_of_another_length(self):
+        with open(MISFITS, encoding="utf-8") as fh:
+            self.assertEqual(run_both(fh.read(), {"MYLA_WINDOW": "headless"}), (MISFITS_OUT, "", 0))
 
     @unittest.skipIf(BUILD_TARGET in ("wasm32-wasi", "x86_64-windows"), "Linux's X11: DISPLAY means nothing to Windows' or wasm32's programs")
     def test_no_display_is_an_error_not_a_hang(self):
@@ -1095,6 +1121,14 @@ class X11(unittest.TestCase):
         env = dict(os.environ, DISPLAY=f":{self.display}", XAUTHORITY="/nonexistent")
         env.pop("MYLA_WINDOW", None)
         return env
+
+    def test_a_picture_whose_list_is_of_another_length(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = os.path.join(tmp, "misfits")
+            native_build(Program(MISFITS), binary)
+            argv, exe = run_argv(binary, "misfits")
+            r = subprocess.run(argv, executable=exe, env=self.x_env(), capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.stdout, r.stderr, r.returncode), (MISFITS_OUT, "", 0))
 
     def test_the_clipboard_between_two_windows_of_one_program(self):
         with tempfile.TemporaryDirectory() as tmp:

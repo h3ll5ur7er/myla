@@ -93,7 +93,7 @@ From [[Language/Types]].
 **The unit type**
 
 - `()` is a type with one value, also written `()` (D138, [[MYLA-278]]): what a function gives back when it succeeds or fails with nothing to give.
-- A function without a result type returns `()` (D140): `fun f()` and `fun f() -> ()` are the same, `return` and `return ()` too, and a call of it is the value `()` (`let u = log("hi")`, `Ok(log("hi"))`). Its type is written `(str) -> ()`.
+- A function without a result type returns `()` (D140): `fun f()` and `fun f() -> ()` are the same, `return` and `return ()` too, and a call of it is the value `()` (`let u = log("hi")`, `Ok(log("hi"))`), an awaited one too (`return await f()`, [[MYLA-2545]]). Its type is written `(str) -> ()`.
 
 **Lists and maps**
 

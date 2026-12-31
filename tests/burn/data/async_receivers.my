@@ -108,6 +108,7 @@ impl Desk {
 
 actor Office { log: Log, logs: [Log] }
 
+#allow(reentrancy)
 impl Office {
     async fun note(var self, s: str) -> int {
         let a = await self.log.slow(s)

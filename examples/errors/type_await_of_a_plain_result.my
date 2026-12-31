@@ -1,0 +1,5 @@
+//~ type error: 'await' needs a call that may suspend
+// No help here: `half` isn't async, so parentheses wouldn't make it so.
+fun half(n: int) -> Result<int, str> { return Ok(n / 2) }
+async fun twice() -> Result<int, str> { return Ok(await half(4)?) }
+fun main() {}

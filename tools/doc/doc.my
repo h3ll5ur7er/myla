@@ -15,6 +15,7 @@ from ...selfhost.lexer import lex
 from ...selfhost.ast import Decl, DeclKind, TypeExpr, TypeKind
 from ..lsp.symbols import Symbol, SymKind, outline_parsed, type_str, kind_eq, is_priv_detail, is_view_detail, view_role_of
 from ..lsp.text import lines_of
+from ..lsp.comments import comment_text, doc_above
 
 // One documented declaration: `kind` is function, struct, enum, trait,
 // impl, constant or type; a member's method, field or variant. `line`
@@ -45,20 +46,6 @@ pub struct Module {
     items: [Item],
 }
 
-// The text of a comment line without its `//` and the one space after it;
-// None for a line that isn't a comment.
-#test("  // a b")[Some("a b")]
-#test("//")[Some("")]
-#test("//  indented")[Some(" indented")]
-#test("let x = 1")[None]
-pub fun comment_text(line: str) -> Option<str> {
-    let t = line.trim()
-    if !t.starts_with("//") { return None }
-    let rest = t[2:]
-    if rest.starts_with(" ") { return Some(rest[1:]) }
-    return Some(rest)
-}
-
 // The module's header: the comment lines it starts with, up to the first
 // line that isn't one.
 #test(["// std.x: things.", "//", "// More.", "", "import std.y"])["std.x: things.\n\nMore."]
@@ -72,46 +59,6 @@ pub fun module_doc(lines: [str]) -> str {
         }
     }
     return out.join("\n")
-}
-
-// The documentation above the declaration on the 0-based line `at`: the
-// comment right above it (above its attributes), and its `#test` cases in
-// their order. A blank line ends the comment.
-#test(["// Adds.", "// Twice.", "#test(1)[2]", "#test(2)[4]", "fun f(x: int) -> int {"], 4)[("Adds.\nTwice.", ["#test(1)[2]", "#test(2)[4]"])]
-#test(["// Not this one.", "", "fun f() {"], 2)[("", [])]
-#test(["    // A method.", "    #inline", "    fun m(self) {"], 2)[("A method.", [])]
-#test(["fun f() {"], 0)[("", [])]
-#test(["// Reads.", "#test(f(\"ab\" +", "    \"cd\"), 1)[2]", "#test(x)[y]", "pub fun r() {"], 4)[("Reads.", ["#test(f(\"ab\" +\n    \"cd\"), 1)[2]", "#test(x)[y]"])]
-#test(["let x = 1", "fun f() {"], 1)[("", [])]
-pub fun doc_above(lines: [str], at: int) -> (str, [str]) {
-    var tests: [str] = []
-    // the attributes, each from its `#` line to the line before the next
-    // one (an attribute may span lines: a long `#test`)
-    var pending: [str] = []
-    var i = at - 1
-    while i >= 0 && lines[i].trim() != "" && comment_text(lines[i]).is_none() {
-        let t = lines[i].trim()
-        pending.insert(0, lines[i])
-        if t.starts_with("#") {
-            if t.starts_with("#test") {
-                var text = pending.join("\n")
-                tests.insert(0, text.trim())
-            }
-            pending = []
-        }
-        i -= 1
-    }
-    // lines above the declaration that aren't attributes: no documentation
-    if pending.len() > 0 { return ("", []) }
-    var doc: [str] = []
-    while i >= 0 {
-        match comment_text(lines[i]) {
-            Some(t) => doc.insert(0, t),
-            None => { break },
-        }
-        i -= 1
-    }
-    return (doc.join("\n"), tests)
 }
 
 // A signature as the reference shows it: without `pub`.

@@ -10,6 +10,7 @@
 //   tutorial/<slug>.json a lesson of the tutorial, in the order of docs/Tutorial.md
 //   reference/<m>.json   a module: its wiki page (if any) and its API
 //   learn.json           the course (scripts/lib/learn.mjs)
+//   pictures/<path>      the pictures of the docs' and the tutorial's pages
 
 import fs from "node:fs";
 import path from "node:path";
@@ -171,6 +172,19 @@ function apiItem(item, pages, ids, source, linesOf) {
   };
 }
 
+// Where the site has a picture named in the page `file` (relative to it):
+// copied from the wiki to <outDir>/pictures/. The address is relative to the
+// site's base, which GitHub Pages' is not `/`.
+export function picturesOf(file, outDir) {
+  return (href) => {
+    const rel = path.posix.join(path.posix.dirname(file), href);
+    const to = path.join(outDir, "pictures", rel);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(path.join(DOCS, rel), to);
+    return `content/pictures/${rel}`;
+  };
+}
+
 export function buildContent(apiPath, outDir) {
   const api = bySlug(JSON.parse(fs.readFileSync(apiPath, "utf8")));
   // the modules with a page: a link to another module's wiki page goes to GitHub
@@ -193,7 +207,7 @@ export function buildContent(apiPath, outDir) {
   // a wiki page and the pages it lists, each linked to the one before and after it
   const series = (section, kind, index, names) => {
     const docPages = [{ file: `${index}.md`, slug: "" }, ...names.map((n) => ({ file: `${index}/${n}.md`, slug: n.toLowerCase() }))];
-    const converted = docPages.map((p) => ({ ...p, page: convertPage(read(p.file), { ...pages, subpages: "" }) }));
+    const converted = docPages.map((p) => ({ ...p, page: convertPage(read(p.file), { ...pages, subpages: "", picture: picturesOf(p.file, outDir) }) }));
     converted.forEach((p, i) => {
       const prev = converted[i - 1];
       const next = converted[i + 1];

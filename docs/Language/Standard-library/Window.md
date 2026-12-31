@@ -43,7 +43,7 @@ It works in a circle: something happens, `next_event` tells you, you ask for a *
 | `open(title: str, width: int, height: int, framed: bool = true) -> Result<Window, WindowError>` | opens a window; with `framed: false` [without the system's title bar](#without-the-systems-title-bar) |
 | `next_event() -> Option<Event>` (async) | waits for the next [event](#events); `None` once the window is closed. Other tasks go on |
 | `request_frame()` | asks for one `Frame` event, at most 60 a second. Ask again for the next one |
-| `present(img: Image8, damage: [Rect]) -> Result<(), WindowError>` | shows a picture, which must have the size of the window. `damage` are the parts that changed; `[]` means everything |
+| `present(img: Image8, damage: [Rect]) -> Result<(), WindowError>` | shows a picture, which must have the size of the window and as many samples as that takes, else `Mismatch`. `damage` are the parts that changed; `[]` means everything |
 | `size() -> (int, int)`, `scale() -> float` | its size in pixels; how many pixels a point has, 2.0 on many sharp screens |
 | `title() -> str`, `set_title(title: str)` | the text at its top |
 | `close()` | closes it |
@@ -239,6 +239,7 @@ async fun main() {
 | `request(r: WindowRequest)` | asks. The answer comes later, as a `State` or `Resize` event |
 | `state() -> WindowState` | how the window stands: `maximized`; `framed`, when the system draws a frame after all; `can_minimize` and `can_maximize`, whether that works here |
 | `lacks_frame() -> bool` | you asked for the system's title bar, and it has none |
+| `make_room(width: int, height: int)` | makes such a window larger by so many points, before its first picture, so that your title bar takes nothing from the size you asked for. The size comes as a `Resize`. Other windows stay as they are |
 | `set_parts(parts: [(WindowPart, Rect)])`, `parts()` | tells Windows where your title bar is: rectangles in pixels that are `Caption`, `MaximizeButton` or `Content`, the last one winning. Windows then moves the window itself, and offers its layouts over the maximise button. Other systems ignore it |
 | `requested() -> [WindowRequest]` | what a headless window was asked |
 
@@ -306,7 +307,7 @@ A `WindowError` can be printed; `message()` says it in words.
 ## On each system
 
 - **Linux**: the window opens on the Wayland desktop that `WAYLAND_DISPLAY` names, else on the X11 display that `DISPLAY` names. `MYLA_WINDOW=x11` or `MYLA_WINDOW=wayland` chooses one; `shown_by()` tells which it is. Whether the title bar takes your colours depends on the desktop. A few old window managers keep their title bar when you ask for none; `state().framed` says so.
-- **On Wayland**: the window appears with its first picture. `width` and `height` are points: on a screen of scale 2 the first `Resize` is twice as large. GNOME draws no title bar around any window, so yours can't be moved or closed with the mouse unless you draw one; `lacks_frame()` tells you. (The UI library does it for you.) Nobody learns where a window is on the screen: `origin()` is `None`.
+- **On Wayland**: the window appears with its first picture. `width` and `height` are points: on a screen of scale 2 the first `Resize` is twice as large. GNOME draws no title bar around any window, so yours can't be moved or closed with the mouse unless you draw one; `lacks_frame()` tells you. (The UI library does it for you.) Nobody learns where a window is on the screen: `origin()` is `None`. On a touch screen the first finger is the left button; further fingers do nothing.
 - **Windows**: on Windows 11 the title bar takes your colours, on Windows 10 only light or dark. Start the program with `myla run`, not `myla interp`.
 - **A web page**: a program built for `wasm32-wasi` draws into the page. The page loads `tools/wasm/window_host.mjs` and calls `runWindowProgram`; `canRunWindows()` tells whether the browser can do it. There is one window for each program, `framed: false` changes nothing, the clipboard needs the browser's permission, and a long computation without `await` freezes the page.
 

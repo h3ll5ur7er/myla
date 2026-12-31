@@ -704,7 +704,7 @@ pub fun fail_line(name: str, detail: str) -> str {
 #test(Case { name: "t", kind: 0, message: "", code: 0 }, "", "\u{1}myla-1\u{1}F:0;", 1, "\u{1}myla-1\u{1}")[(Some(""), [])]   // an empty `Err`
 #test(Case { name: "t", kind: 0, message: "", code: 0 }, "", "\u{1}myla-1\u{1}E:4;boom", 1, "\u{1}myla-1\u{1}")[(Some("runtime error: boom"), [])]
 #test(Case { name: "t", kind: 1, message: "boom", code: 0 }, "", "\u{1}myla-1\u{1}E:4;boom", 1, "\u{1}myla-1\u{1}")[(None, [])]
-#test(Case { name: "t", kind: 1, message: "boom", code: 0 }, "", "\u{1}myla-1\u{1}E:2;bo", 1, "\u{1}myla-1\u{1}")[(Some("expected runtime error 'boom', got runtime error 'bo'"), [])]   // exactly (D183)
+#test(Case { name: "t", kind: 1, message: "boom", code: 0 }, "", "\u{1}myla-1\u{1}E:2;bo", 1, "\u{1}myla-1\u{1}")[(Some("expected runtime error 'boom', got runtime error 'bo'"), [])]   // exactly
 #test(Case { name: "t", kind: 1, message: "", code: 0 }, "", "\u{1}myla-1\u{1}E:1;x", 1, "\u{1}myla-1\u{1}")[(Some("expected runtime error '', got runtime error 'x'"), [])]
 #test(Case { name: "t", kind: 1, message: "a\nruntime error: b", code: 0 }, "", "\u{1}myla-1\u{1}E:18;a\nruntime error: b", 1, "\u{1}myla-1\u{1}")[(None, [])]   // a message of many lines, whole (C5)
 #test(Case { name: "t", kind: 1, message: "b", code: 0 }, "", "\u{1}myla-1\u{1}E:18;a\nruntime error: b", 1, "\u{1}myla-1\u{1}")[(Some("expected runtime error 'b', got runtime error 'a\nruntime error: b'"), [])]

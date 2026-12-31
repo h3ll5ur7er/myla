@@ -771,7 +771,7 @@ impl<R: Read + Pollable> Buffered<R> {
     }
 }
 
-// --- In a task: waiting for input without blocking the worker (D124) ---
+// Reading in a task: waiting for input without blocking the other tasks.
 // Each async version reads as its blocking twin does, by the stream's
 // `read_async`: the task is suspended while it waits, the other tasks
 // running; outside a task it blocks as the twin does. A task asked to stop

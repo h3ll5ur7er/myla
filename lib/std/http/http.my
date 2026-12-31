@@ -4,7 +4,7 @@
 //   (their names compared without case, kept in order, repeats allowed), a
 //   body and the trailers of a chunked one. A body is a `str` of bytes,
 //   any bytes; `text()` gives it as UTF-8, `bytes()` as `[uint8]`.
-// - The client: `fetch(url)` (a GET: the prelude's `get` takes that name),
+// - The client: `get(url)`, which `fetch(url)` is too,
 //   `post(url, body)`, `send(request(method,
 //   url).with_header(…).with_body(…).with_timeout(ms))`, and a `Client`
 //   that keeps its connection open between requests (keep-alive). Every one

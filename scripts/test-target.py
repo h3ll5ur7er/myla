@@ -106,11 +106,13 @@ def stop_tree(proc: subprocess.Popen) -> None:
 
 class TimedResult(unittest.TextTestResult):
     """Keeps each test's seconds. What passes between two tests (a class's or
-    module's set-up) is the next test's, under the name `(set-up before) …`."""
+    module's set-up) is the next test's, under the name `(set-up before) …`.
+    And which tests started, for the record of what ran."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.times: list[tuple[str, float]] = []
+        self.started: list[str] = []
         self._mark = time.monotonic()
 
     def _lap(self, name: str) -> None:
@@ -120,6 +122,7 @@ class TimedResult(unittest.TextTestResult):
 
     def startTest(self, test):
         self._lap("(set-up before) " + test.id())
+        self.started.append(test.id())
         super().startTest(test)
 
     def stopTest(self, test):
@@ -127,16 +130,40 @@ class TimedResult(unittest.TextTestResult):
         self._lap(test.id())
 
 
+def _tests(suite: unittest.TestSuite) -> list[str]:
+    return [i for t in suite for i in (_tests(t) if isinstance(t, unittest.TestSuite) else [t.id()])]
+
+
+def what_ran(every: list[str], started: list[str], skipped: list[tuple[str, str]]) -> dict:
+    """Of the tests `every`, by the ids and reasons unittest gives: `ran`,
+    those that started and weren't skipped; `skipped`, the others, each with
+    its reason; and `parts`, those that ran and skipped a part (a `subTest`),
+    each with how many and the first's reason."""
+    whole = {i: why for i, why in skipped if i in every}
+    for i, why in skipped:
+        if i.startswith("setUpClass ("):    # (none of its tests starts)
+            whole |= {t: why for t in every if t.startswith(i[len("setUpClass ("):-1] + ".")}
+    parts: dict[str, list] = {}
+    for i, why in skipped:
+        t = i.partition(" ")[0]
+        if t != i and t in started:
+            parts.setdefault(t, [0, why])[0] += 1
+    ran = [t for t in every if t in started and t not in whole]
+    return {"ran": ran, "skipped": {t: whole.get(t, "it never started") for t in every if t not in ran}, "parts": parts}
+
+
 def run_one(module: str, report_to: str | None = None) -> int:
     """Run one suite in this process (the target is in MYLA_TEST_TARGET);
     `report_to`: a file for its tests' seconds and its processor time."""
     suite = _excused(unittest.defaultTestLoader.loadTestsFromName(module))
     # each test named as it starts: a suite stopped at its limit says which
+    every = _tests(suite)    # (a suite that ran has let go of its tests)
     result = unittest.TextTestRunner(verbosity=2, resultclass=TimedResult).run(suite)
     if report_to:
         t = os.times()    # (Windows has no time of the children: this process's alone)
         with open(report_to, "w", encoding="utf-8") as fh:
-            json.dump({"cpu": t.user + t.system + t.children_user + t.children_system, "tests": result.times}, fh)
+            json.dump({"cpu": t.user + t.system + t.children_user + t.children_system, "tests": result.times,
+                       **what_ran(every, result.started, [(t.id(), why) for t, why in result.skipped])}, fh)
     return 0 if result.wasSuccessful() else 1
 
 
@@ -209,6 +236,8 @@ def main() -> int:
     ap.add_argument("--shorter", type=int, metavar="SECONDS",
                     help="only the suites that take less than this on CI's machine of this kind (scripts/test.sh fast)")
     ap.add_argument("--slowest", type=int, default=40, help="how many of the slowest tests to list (default 40)")
+    ap.add_argument("--record", metavar="FILE",
+                    help="write there which tests ran and which were skipped, for scripts/ci_ran.py (MYLA-2558)")
     ap.add_argument("--one", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--report-to", help=argparse.SUPPRESS)
     args = ap.parse_args()
@@ -243,6 +272,7 @@ def main() -> int:
 
     reports = tempfile.TemporaryDirectory(prefix="myla-test-times-")
     tests: list[tuple[str, float]] = []      # every suite's tests and their seconds
+    record = {"machine": _native.HOST_TARGET if args.target == "host" else args.target, "ran": [], "skipped": {}, "parts": {}}
 
     def run(module: str) -> tuple[str, int, float, float | None, str]:
         start = time.monotonic()
@@ -271,6 +301,9 @@ def main() -> int:
                     times = json.load(fh)
                 cpu = times["cpu"]
                 tests.extend(times["tests"])
+                record["ran"] += times["ran"]
+                record["skipped"] |= times["skipped"]
+                record["parts"] |= times["parts"]
             return module, code, secs, cpu, log.read() + note
 
     failed = []
@@ -301,6 +334,10 @@ def main() -> int:
         report(run(m))
     for module, log in failed:
         print(f"\n===== {module} =====\n{log}")
+    if args.record:
+        os.makedirs(os.path.dirname(os.path.abspath(args.record)), exist_ok=True)
+        with open(args.record, "w", encoding="utf-8") as fh:
+            json.dump(record, fh, indent=1, sort_keys=True)
     if args.slowest:
         print(f"\nThe slowest {args.slowest} tests, in seconds as they ran beside the others:")
         for name, secs in sorted(tests, key=lambda t: -t[1])[:args.slowest]:

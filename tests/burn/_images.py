@@ -76,8 +76,7 @@ four big endian (the float's bits) at 32. With an output path the frames are
 also written there as PAM images. `bad` is a decoder bug the driver caught
 (samples that don't fill the image). `--max-pixels N` passes `max_pixels`.
 
-Then `test_images.py`'s `CODECS` table names the driver, and its tests run it
-(skipped while `lib/std/image/<module>.my` or the driver doesn't exist):
+Then `test_images.py`'s `CODECS` table names the driver, and its tests run it:
 
 - `check_corpus`: every manifest entry of the format, natively, its pixels
   compared exactly (or within the codec's tolerance: max abs difference,
