@@ -11090,6 +11090,7 @@ impl Checker {
                             self.broken_impls["Eq\t" + decl_kind_name(decl)] = true
                             self.broken_impls["Hash\t" + decl_kind_name(decl)] = true
                             self.broken_impls["Ord\t" + decl_kind_name(decl)] = true
+                            self.lost_methods["cmp"] = true
                             self.mark_json_broken(decl_kind_name(decl))
                         }
                     },
@@ -11304,6 +11305,7 @@ impl Checker {
             }
             if failed {
                 self.broken_impls["Ord\t" + name] = true
+                self.lost_methods["cmp"] = true
                 continue
             }
             self.add_derived_impl(derived_ord_src(name, self.type_params_of(name), self.derived_parts(name), types), "Ord", decl)
@@ -11453,6 +11455,7 @@ impl Checker {
     // (MYLA-110), and its methods' bodies aren't checked.
     fun skip_derived(var self, dv: DerivedImpl) {
         self.broken_impls[dv.trait_name + "\t" + dv.name] = true
+        if dv.derive == "Ord" { self.lost_methods["cmp"] = true }
         if dv.impl_id < 0 { return }
         var i = 0
         while i < self.method_decl_ids.len() {
@@ -14045,6 +14048,8 @@ fun derived_error_at(src: str) -> (int32, int32, str, bool) {
 #test("#derive(Eq, Ord)\nstruct P { x: int }\nimpl Ord for P { fun cmp(self, other: P) -> int { return 0 } }")[["type 'P' both derives Ord and has an explicit 'impl Ord for P'"]]
 #test("#derive(Eq, Ord)\nstruct W<T> { v: T }\nstruct N { x: int }\nfun f(a: W<N>) -> bool { return a < a }")[["operator '<' is not defined for 'W<N>': 'N' isn't Ord (it needs 'impl Ord for N' or '#derive(Eq, Ord)')"]]
 #test("#derive(Eq, Ord)\nstruct P { m: [str: int] }\nfun f(a: P) -> bool { return a < a }")[["cannot derive Eq for struct 'P': field 'm' has type '[str: int32]', which is not Eq"]] // and nothing of Ord
+#test("#derive(Eq, Ord)\nstruct Q { on: bool }\n#derive(Eq, Ord)\nstruct P { q: Q }\nfun f(a: P) -> bool { return a < a && a.q.cmp(a.q) < 1 }")[["cannot derive Ord for struct 'Q': field 'on' has type 'bool', which isn't Ord"]] // nor of what holds one
+#test("#derive(Eq, Ord)\nstruct Q<T> { m: [T] }\n#derive(Eq, Ord)\nstruct P<T> { q: Q<T> }")[["cannot derive Ord for struct 'Q': field 'm' has type '[T]', which isn't Ord"]]
 #test("#derive(Eq)\nstruct P { x: int }\nfun f(a: P) -> bool { return a < a }")[["operator '<' is not defined for 'P': it needs 'impl Ord for P' (or '#derive(Eq, Ord)')"]]
 #test("#derive(Hash)\nstruct P { x: int }")[["cannot derive Hash for 'P': it isn't Eq; derive both, '#derive(Eq, Hash)', or write 'impl Eq for P'"]]
 // a string's characters in a `for`, strings ordered and `Ord`, a char's
