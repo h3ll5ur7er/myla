@@ -191,6 +191,46 @@ pub fun row_heights(n: int, guess: float, k: float, width: float, env: uint64) -
                         reveal: "", reveal_at: -1, target: "", shift: 0.0 }
 }
 
+// How far from its old place a key is looked for before every key is.
+const NEAR: int = 64
+
+// How many rows further down the row `key` is than at `was`, now that `n`
+// rows with the keys `key_at` stand where `before` did: looked for where as
+// many rows more or less above it put it, then near its old place; None when
+// it is at neither (gone, or moved far).
+#test((i: int) => f"{i}", 1000, 700, 10, "310")[Some(300)]
+#test((i: int) => f"{i}", 1000, 1000, 10, "7")[Some(-3)]
+#test((i: int) => f"{i}", 1000, 999, 10, "10")[Some(0)]
+#test((i: int) => f"{i}", 1000, 1000, 10, "75")[None]
+#test((i: int) => f"{i}", 5, 1000, 990, "3")[None]
+pub fun moved_by(key_at: (int) -> str, n: int, before: int, was: int, key: str) -> Option<int> {
+    let grown = was + n - before
+    if grown >= 0 && grown < n && key_at(grown) == key {
+        return Some(n - before)
+    }
+    for d in 0..NEAR + 1 {
+        for i in [was + d, was - d] {
+            if i >= 0 && i < n && key_at(i) == key {
+                return Some(i - was)
+            }
+        }
+    }
+    return None
+}
+
+impl RowIndex {
+    // The index of `n` rows whose heights are these, `d` rows further down
+    // (up when negative); a row that comes in isn't measured.
+    priv fun moved(self, n: int, d: int) -> RowIndex {
+        let old = self.at
+        var at = list_m.filled(n, -1.0)
+        for i in d.max(0)..n.min(self.n + d) {
+            at[i] = old[i - d]
+        }
+        return index_from(at, self.guess, 1.0 / self.px)
+    }
+}
+
 impl RowHeights {
     // The key of row `i` if it was built at the last layout, else "".
     priv fun key_seen(self, i: int) -> str {
@@ -246,6 +286,18 @@ fun the_index_agrees_with_the_naive_sums_under_random_updates() {
         assert(y.top(j) == x.top(j))
     }
     assert(y.sum == x.sum && y.cnt == x.cnt)
+}
+
+#test
+fun an_index_moved_keeps_each_height_with_its_row() {
+    let x = index_from([10.0, -1.0, 30.0, 40.0], 5.0, 1.0)
+    // two rows in above, one of the old ones gone at the end
+    assert(x.moved(5, 2).at == [-1.0, -1.0, 10.0, -1.0, 30.0])
+    // the first gone, one more at the end
+    let up = x.moved(4, -1)
+    assert(up.at == [-1.0, 30.0, 40.0, -1.0])
+    assert(up.top(3) == 105.0) // 35 for the one not measured
+    assert(x.moved(0, -4).n == 0)
 }
 
 #test

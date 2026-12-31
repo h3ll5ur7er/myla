@@ -28,7 +28,7 @@ from .layout import Engine, Node, Op, Outline, Handler, layout_of
 from .element import Matcher, flatten
 from .events import Interaction, hit, find
 from .scroll import ScrollAxes, ScrollState, ScrollWorld, ScrollInfo, Placed, fresh_state, clamped, revealed
-from .heights import RowHeights, RowIndex, row_heights, index_from, snapped_up
+from .heights import RowHeights, RowIndex, moved_by, row_heights, index_from, snapped_up
 from .dnd import Reorder, drag_row, insertion_index
 from .containers import TreeSpec
 from .lang import Labelled
@@ -925,7 +925,27 @@ impl Engine {
                 }
             }
         }
-        if moved || (n != hs.index.n && !overlap) {
+        // rows came or went above the view alone: the ones in it are the same,
+        // so many further down, and so is every height with them. A height
+        // above the change is then another row's until that one is built and
+        // measured (under the anchor, as any above it is); looking every key
+        // up instead takes 5 ms and more at 100,000 rows (MYLA-1446).
+        var down = 0
+        if moved && a_key.len() > 0 && hs.by_key.len() <= 2 * n + 64 {
+            if let Some(d) = moved_by(spec.key_at, n, hs.index.n, a0, a_key) {
+                down = d
+                for j in base..kids.len() {
+                    let was = hs.key_seen(spec.row_of(j) - d)
+                    if was.len() > 0 && was != kids[j].key {
+                        down = 0
+                    }
+                }
+            }
+        }
+        if down != 0 {
+            hs.index = hs.index.moved(n, down)
+            anchor = a0 + down
+        } else if moved || (n != hs.index.n && !overlap) {
             var at = list_m.filled(n, -1.0)
             var by_key: [str: float] = [:]
             for i in 0..n {
