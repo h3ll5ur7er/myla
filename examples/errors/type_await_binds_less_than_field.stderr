@@ -1,0 +1,6 @@
+type error: 'await' needs a call that may suspend (an async function, an actor's method) or the name of an 'async let'
+  --> examples/errors/type_await_binds_less_than_field.my:7:41
+  |
+7 | async fun first(b: Box) -> int { return await b.look().0[0] }
+  |                                         ^^^^^^^^^^^^^^^^^^^
+help: 'await' takes what follows the call too: write '(await b.look(…)).0[…]'

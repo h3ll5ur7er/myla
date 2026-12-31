@@ -1,0 +1,5 @@
+type error: 'await' needs a call that may suspend (an async function, an actor's method) or the name of an 'async let'
+  --> examples/errors/type_await_of_a_plain_result.my:4:51
+  |
+4 | async fun twice() -> Result<int, str> { return Ok(await half(4)?) }
+  |                                                   ^^^^^^^^^^^^^^

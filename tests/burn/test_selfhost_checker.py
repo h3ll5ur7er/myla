@@ -456,6 +456,9 @@ TRAIT_ACTOR_WARNINGS: dict[str, tuple[str, list[str]]] = {
 # Verdicts a later decision changed from the retired Python checker's
 # recording, pinned here.
 SUPERSEDED: dict[str, str] = {
+    # MYLA-2545: an awaited call without a result is `()`, as a plain one is (D140)
+    "async_let_void": ("err 5 5 5:5-5:19 type: return type mismatch: expected 'int32', found '()'\n"
+                       "note 2 18 2:18-2:21: the return type is declared here"),
     # D175: a const that overflows is an error, before the division by the zero it wrapped to
     "const_division_by_wrapped_zero": "err 2 20 2:18-2:23 type: const integer overflow",
     # D102: the unsuffixed 2.0 is a float64

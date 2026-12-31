@@ -421,6 +421,16 @@ fun is_call_expr(e: Expr) -> bool {
     return match e.kind { ExprKind.Call(c, args, _) => true, _ => false }
 }
 
+// Whether `e` has the value `()` when it has no other: a call (D140) or an
+// `await` of one (or of a child task), as `return await f()` (MYLA-2545).
+#test(expr_of("f(1)"))[true]
+#test(expr_of("await f(1)"))[true]
+#test(expr_of("await child"))[true]
+#test(expr_of("x"))[false]
+fun may_be_unit(e: Expr) -> bool {
+    return match e.kind { ExprKind.Await(_) => true, _ => is_call_expr(e) }
+}
+
 // A function's result written as `t`: none for `()`, the same thing (D140).
 #test(Type.TTuple([]))[None]
 #test(Type.TBool)[Some(Type.TBool)]
@@ -843,6 +853,39 @@ fun place_text(e: Expr) -> str {
         ExprKind.TupleIndex(t, i) => f"{place_text(t)}.{i}",
         _ => "x",
     }
+}
+
+// The call that `e` begins with, and what follows it, as a message writes it.
+#test(expr_of("f(1)?"))[(Some(expr_of("f(1)")), "?")]
+#test(expr_of("s.f(1)?.n[2].0"))[(Some(expr_of("s.f(1)")), "?.n[…].0")]
+#test(expr_of("f(1)"))[(Some(expr_of("f(1)")), "")]
+#test(expr_of("x.n?"))[(None, ".n?")]
+fun postfix_call(e: Expr) -> (Option<Expr>, str) {
+    var at = e
+    var after = ""
+    while true {
+        match at.kind {
+            ExprKind.Try(x) => {
+                after = "?" + after
+                at = x
+            },
+            ExprKind.GetField(x, f) => {
+                after = "." + f + after
+                at = x
+            },
+            ExprKind.TupleIndex(x, i) => {
+                after = f".{i}{after}"
+                at = x
+            },
+            ExprKind.Index(x, _) => {
+                after = "[…]" + after
+                at = x
+            },
+            ExprKind.Call(_, _, _) => { return (Some(at), after) },
+            _ => { return (None, after) },
+        }
+    }
+    unreachable()
 }
 
 // The variable a place expression (`a.b[i].c`) is a part of ("": none).
@@ -5421,7 +5464,7 @@ impl Checker {
             Some(t) => Ok(t),
             None => {
                 // a call of a function without a result: the value `()` (D140)
-                if !is_call_expr(e) { return Err(terr_at(e.line, e.col, e.sp, "expression does not produce a value")) }
+                if !may_be_unit(e) { return Err(terr_at(e.line, e.col, e.sp, "expression does not produce a value")) }
                 self.resolved[e.id] = Type.TTuple([])
                 Ok(Type.TTuple([]))
             },
@@ -7737,8 +7780,8 @@ impl Checker {
                         Some(x) => { t = x },
                         None => {
                             // a call of a function without a result is the value `()` (D140), as in `expect_value`
-                            let call = match node { Some(ex) => is_call_expr(ex), None => false }
-                            if !call { return Err(if_worded(terr_at(e.line, e.col, e.sp, "this match is used as a value, so every arm must produce one"), arms)) }
+                            let unit = match node { Some(ex) => may_be_unit(ex), None => false }
+                            if !unit { return Err(if_worded(terr_at(e.line, e.col, e.sp, "this match is used as a value, so every arm must produce one"), arms)) }
                             match node { Some(ex) => { self.resolved[ex.id] = Type.TTuple([]) }, None => {} }
                         },
                     }
@@ -9442,7 +9485,22 @@ impl Checker {
             },
             _ => {},
         }
-        return Err(terr_at(e.line, e.col, e.sp, "'await' needs a call that may suspend (an async function, an actor's method) or the name of an 'async let'"))
+        let why = terr_at(e.line, e.col, e.sp, "'await' needs a call that may suspend (an async function, an actor's method) or the name of an 'async let'")
+        // `await f()?`, `await f().name`: the `await` was meant for the call
+        // that what follows it belongs to (MYLA-1369)
+        let (call, after) = postfix_call(op)
+        if let Some(c) = call {
+            if after != "" {
+                self.awaited[c.id] = true
+                self.suspended = -1
+                self.infer_node(c, None)?
+                if self.suspended == c.id {
+                    let what = match c.kind { ExprKind.Call(f, _, _) => place_text(f), _ => "f" }
+                    return Err(with_notes(why, [Note { label: "help", msg: format("'await' takes what follows the call too: write '(await {}(…)){}'", what, after), line: 0, col: 0, sp: no_span() }]))
+                }
+            }
+        }
+        return Err(why)
     }
 
     // The call `e` just inferred (marked by `mark_call`) stands under `await`
