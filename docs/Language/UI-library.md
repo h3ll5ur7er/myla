@@ -482,6 +482,8 @@ view settings() {
 | `picker(label, b: Binding<T>, choices: [T], title: (T) -> str)` | one of several choices |
 | `progress(value: float, label = "")` | how much is done, 0.0 to 1.0 |
 | `progress_indeterminate(label = "")` | "busy", when nobody knows how long |
+| `disclosure(title, open: bool = false) { … }` | a title that shows and hides the views in its block |
+| `disclosure_view(label: View, open: Binding<bool>) { … }` | the same with any view as its label; your program says whether it is open |
 
 | Modifier | Does |
 | --- | --- |
@@ -491,6 +493,27 @@ view settings() {
 | `on_focus_change(f: (bool) -> Action)` | does `f(true)` when the focus comes into the view and `f(false)` when it leaves, for example to check what was typed |
 | `cursor(c: Cursor)` | the shape of the mouse pointer over it |
 | `tooltip(text)` | a hint that appears when the pointer rests on it |
+
+A disclosure remembers by itself whether it is open:
+
+```myla
+from ui import View, vstack, text, toggle, disclosure
+
+view advanced() {
+    state logs = false
+
+    body {
+        vstack(alignment: .Leading) {
+            text("Network")
+            disclosure("Advanced") {
+                toggle("Write a log", $logs)
+            }
+        }
+    }
+}
+```
+
+While it is closed the views inside don't exist, so they forget what they kept for themselves.
 
 A picker with many choices is better as a menu: `.picker_style(menu_picker)`. The menu opens over the picker, with the chosen entry where the picker shows it. To change how a control looks, see [Your own look](#your-own-look).
 
@@ -572,6 +595,38 @@ view people(all: [Person]) {
 | `scroll_to(id: str)` | brings the row with this key into sight |
 
 Tab goes from the controls of one row to those of the next, also to rows that aren't in sight yet. Pressing a row of several chosen ones and dragging it leaves all of them chosen, so your program can move them together.
+
+In a list whose rows can be chosen, typing chooses too: the next row whose first text starts with the letters, as in a file manager. Letters typed within a second belong together. Where a row's first text isn't its name, say the name with `.accessibility_label(name)`.
+
+### Lists in sections
+
+`sections` is a list whose rows come in groups, each under a header:
+
+```myla
+from ui import View, sections, section_header, text
+
+struct Mail { id: int, subject: str }
+struct Day { date: str, name: str, mails: [Mail] }
+
+view inbox(days: [Day]) {
+    state chosen = ""
+
+    body {
+        sections(days, (d) => d.date, (d) => d.mails, (m) => m.id, (d) => section_header(d.name)) { (m) =>
+            text(m.subject)
+        }
+        .selection($chosen)
+    }
+}
+```
+
+`sections(groups: [G], id: (G) -> H, items: (G) -> [T], key: (T) -> K, header: (G) -> View, row: (T) -> View) -> View` takes the groups, what names a group, its items, and then what `list` takes, with the header's view before the row's. `section_header(title)` is the usual header; any view will do.
+
+- A header can't be chosen, and the arrow keys and letters pass over it. A group without items shows its header.
+- The header of the group at the top stays there while its rows scroll by, until the next one takes its place. `.sticky_headers(false)` turns that off.
+- The modifiers of a list work. A header is as high as the rows; with `row_height(estimated:)` it has its own height.
+- `.scroll_to("section:" + id)` brings a group's header into sight.
+- `.reorderable_in_sections(on_move: (str, str, int) -> Action, kind: str = "row")` lets the user drag rows from group to group: `on_move(key, section, index)` gives the row, the group's id as text and the place in the group. (`index` of `reorderable` counts through all groups, so it can't tell the end of one from the start of the next.)
 
 ### Grids of many cells
 
@@ -879,8 +934,9 @@ view board(open: [str], close: (str) -> Action) {
 | `draggable(kind: str, text: str)` | the view can be dragged; `kind` says what sort of thing it is, `text` which one |
 | `drop_target(accepts: (DragPayload) -> bool, on_drop: (DragPayload, DropInfo) -> Action)` | the view takes what `accepts` agrees to |
 | `reorderable(on_move, kind: str = "row")` | on a [list](#lists): its rows can be moved |
+| `reorderable_in_sections(on_move, kind: str = "row")` | on a [list in sections](#lists-in-sections): its rows can be moved, also to another section |
 
-A `DragPayload` has `kind` and `text`. A `DropInfo` has `x` and `y`, where it was dropped, and `index`, the place among the rows of a list in the target (-1 without one). It works from the keyboard too: Space picks up, the arrows choose, Space drops, Escape cancels.
+A `DragPayload` has `kind` and `text`. A `DropInfo` has `x` and `y`, where it was dropped, and `index`, the place among the rows of a list in the target (-1 without one). If that list has sections, `section` is the id of the one it was dropped in and `index` the place there. It works from the keyboard too: Space picks up, the arrows choose, Space drops, Escape cancels.
 
 For a look of your own while dragging, use `drag_source(kind, text, look: (DragState) -> View)` and `drop_zone(accepts, on_drop, look: (DropState) -> View)`. A `DragState` has `dragging`, `lifted` (the picture under the pointer) and `focused`; a `DropState` `active`, `over`, `accepts`, `index` and `payload` (what is being dragged), so that a target can say why it doesn't take it. The usual looks are `dimmed_while_dragged(v, s)` and `ringed_while_over(v, s)`. `drag_payload(kind, text)` makes a payload.
 
@@ -999,6 +1055,7 @@ view choices() {
 | `picker_style(f)` | `PickerState`: `label`, `options`, `selected`, `choose` (an action for each) | `segmented_picker` (the default), `menu_picker` |
 | `progress_style(f)` | `ProgressState`: `label`, `fraction` (`None` when unknown), `phase` | `bar_progress` |
 | `link_style(f)` | `LinkState`: like a button's | `underlined_link` |
+| `disclosure_style(f)` | `DisclosureState`: like a button's and `open`; it draws the title, not the views under it | `standard_disclosure` |
 | `tab_style(f)` | `TabState`: `title`, `selected`, `hovered`, `pressed`, `focused` | `underlined_tab` |
 | `menu_item_style(f)` | `MenuItemState`: `label`, `shortcut` (its keys as text), `checked`, `checks` (whether entries here keep room for a check mark), `submenu`, `highlighted`, `enabled` | `standard_menu_item` |
 | `palette_row_style(f)` | the same, for a row of the command palette | `standard_menu_item` |
@@ -1011,7 +1068,7 @@ Parts to build styles from:
 | `focus_ring(v: View, focused: bool, radius: int)` | room for the ring that shows the focus, and the ring |
 | `faded(v: View, enabled: bool)` | the view, pale when it isn't enabled |
 | `track(fraction: float, filled: View, rest: View, thumb: View)` | the parts of a slider or a progress bar |
-| `mark(shape: MarkShape)` | a sign of lines: `Check`, `Minus`, `Plus`, `Cross`, `Square`, `Squares` |
+| `mark(shape: MarkShape)` | a sign of lines: `Check`, `Minus`, `Plus`, `Cross`, `Square`, `Squares`, `Right`, `Down` |
 
 Modifiers can be put into functions as well: `.through(f: (View) -> View)` applies one in a chain.
 
@@ -1378,7 +1435,7 @@ Leave `ui.atspi` and `ui.uia` on in every program other people use: people who d
 | `ui.theme` | `Color`, `Font`, `Theme`, `light`, `dark`, `theme_from_toml`, `theme_to_toml` |
 | `ui.view` | `View`, `Action`, `Env`, `ButtonState`, `Role`, `AccessState`, `AccessAction`, `Live`, `ValueRange`, `Announcement`, `Axis`, `ImageFit`, `no_action`, `text`, `image`, the shapes, `spacer`, `divider`, `empty`, the stacks, `group`, `for_each`, `with_env`, `button`, `button_view`, `prominent`, `plain` |
 | `ui.controls` | the other controls, their states and styles, `label`, `link`, `mark`, `track`, `focus_ring`, `faded` |
-| `ui.scroll`, `ui.list`, `ui.containers` | `scroll_view`, `ScrollAxes`; `list`, `grid`, `grid_list`; `split`, `SplitKeep`, `tabs`, `tab`, `TabItem`, `TabState`, `underlined_tab`, `tree` |
+| `ui.scroll`, `ui.list`, `ui.containers` | `scroll_view`, `ScrollAxes`; `list`, `sections`, `section_header`, `grid`, `grid_list`; `split`, `SplitKeep`, `tabs`, `tab`, `TabItem`, `TabState`, `underlined_tab`, `tree` |
 | `ui.textfield`, `ui.textarea` | `caret_x`, `offset_at`, `BLINK_NS`; `text_editor`, `framed_editor`, `plain_editor`, `TextEditorState` |
 | `ui.richtext`, `ui.markdown` | `Span`, `span`, `LinkLook`, `link_look`, `rich_text`, `measured_rows`; `markdown`, `parse_markdown`, `Block`, `Inline`, `Item` |
 | `ui.overlay`, `ui.menu` | `Placement`, `ButtonRole`, `AlertButton`, `alert_button`, `TOOLTIP_NS`, `PanelKind`, `PanelState`, `standard_panel`; `item`, `separator`, `submenu`, `menu_button`, `menu_picker`, `glyph`, `GlyphShape`, `MenuItemState`, `standard_menu_item` |
