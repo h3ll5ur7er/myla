@@ -35,12 +35,17 @@ fun is_space(c: uint8) -> bool {
 }
 
 #test(95u8)[true]
+#test('a' as uint8)[true]
+#test('z' as uint8)[true]
+#test('A' as uint8)[true]
+#test('Z' as uint8)[true]
 #test(57u8)[false]
 fun is_name_start(c: uint8) -> bool {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
 }
 
 #test(57u8)[true]
+#test(48u8)[true]
 #test(45u8)[false]
 fun is_name_char(c: uint8) -> bool {
     return is_name_start(c) || (c >= '0' && c <= '9')
@@ -408,6 +413,47 @@ fun quote(t: str) -> str {
 fun paren_if(s: str, wrap: bool) -> str {
     if wrap { return "( " + s + " )" }
     return s
+}
+
+// The rules of `src` in canonical form, one a line, or its error. The wiki's
+// EBNF and the grammar file are compared by it (`tests/burn/test_grammar.py`),
+// which says nothing about what it drops from both.
+#test("a = b ;")["a = b ;"]
+#test("a = b c | \"x\"  d ; e @l @immediate = /[a-z]/ ;")["a = b c | \"x\" d ;\ne = /[a-z]/ ;"]
+#test("a = b? c* d+ ;")["a = b? c* d+ ;"]
+#test("a = ( b c )* ( d | e )? ;")["a = ( b c )* ( d | e )? ;"]
+#test("a = ( b ( c d ) ) ;")["a = b c d ;"] // a group that isn't needed
+#test("a = b | ( c | ( d | e ) ) ;")["a = b | c | d | e ;"]
+#test("a = b ( c | d ) ;")["a = b ( c | d ) ;"]
+#test("a = b @x | c d @y ;")["a = b | c d ;"] // without the labels
+#test("a = b")["1:6: expected ';', found 'end of file'"]
+#test("a = ;")["1:5: expected a terminal, a class, a rule name or '(', found ';'"]
+#test("a = ( b ;")["1:9: expected ')', found ';'"]
+#test("a\n b = c ;")["2:2: expected '=', found 'b'"]
+#test("= b ;")["1:1: expected a rule or a directive, found '='"]
+#test("@word ( ;")["1:7: expected a directive argument or ';', found '('"]
+#test("a = /b")["1:5: unterminated class"]
+fun canonical(src: str) -> str {
+    return match parse_grammar(src) {
+        Ok(g) => g.rules.map(canon_rule).join("\n")
+        Err(e) => e
+    }
+}
+
+// What the lookups give for `src`: each rule's place, label and the rules it
+// refers to, then the arguments of its `@d` directives.
+#test("a @l = b c? | ( b @x )+ ; @d \"t\" /c/ n ; b @immediate = \"q\" ; @e z ; @d m ;")["0 l false b,c,b\n1  true \n-1\nt c n\nm"]
+fun looked_up(src: str) -> str {
+    return match parse_grammar(src) {
+        Ok(g) => {
+            var out: [str] = []
+            for r in g.rules { out.push(f"{rule_index(g, r.name)} {r.label} {r.immediate} {refs_of(r.body).join(",")}") }
+            out.push(f"{rule_index(g, "none")}")
+            for args in directive_args(g, "d") { out.push(args.map(arg_text).join(" ")) }
+            out.join("\n")
+        }
+        Err(e) => e
+    }
 }
 
 fun join_canon(xs: [GExpr], sep: str, level: int32) -> str {

@@ -12,8 +12,9 @@
 // body. Temporaries are named `%aw<n>`, which no program can spell; new nodes
 // take fresh ids from `next` and the types of the nodes they stand for.
 
-from .ast import Expr, ExprKind, Stmt, StmtKind, Block, ElseTail, ExprOrBlock, MatchArm, FieldInit, MapEntry
+from .ast import Expr, ExprKind, Stmt, StmtKind, Block, ElseTail, ExprOrBlock, MatchArm, FieldInit, MapEntry, dump_stmt
 from .checker import Type, is_slice_expr, is_unit
+from .tokens import no_span
 from .parser import expr_of, stmt_of, type_expr_of, block_of, pattern_of, fun_of  // AST values for #test cases (MYLA-184)
 
 // `value_matches`: a `match` with an `await` in an arm, as a value, stays a
@@ -36,6 +37,10 @@ pub fun new_norm(next: int32) -> Norm {
 
 // Whether `e` has an `await` outside the lambdas in it.
 #test(expr_of("-n * 2"))[false]
+#test(expr_of("f(1)[g(await h())]"))[true] // however deep
+#test(expr_of("P { x: 1, y: await f() }"))[true]
+#test(expr_of("(1, [k: await f()])"))[true]
+#test(expr_of("(await f())?.x as int"))[true]
 pub fun has_await(e: Expr) -> bool {
     return match e.kind {
         ExprKind.Await(x) => true,
@@ -57,28 +62,38 @@ pub fun has_await(e: Expr) -> bool {
 }
 
 #test([])[false]
+#test([expr_of("a"), expr_of("await f()"), expr_of("b")])[true]
 fun any_await(es: [Expr]) -> bool {
     for e in es { if has_await(e) { return true } }
     return false
 }
 
 #test(None)[false]
+#test(Some(expr_of("f()")))[false]
+#test(Some(expr_of("await f()")))[true]
 fun opt_await(e: Option<Expr>) -> bool {
     return match e { Some(x) => has_await(x), None => false }
 }
 
+#test([FieldInit { line: 1, col: 1, sp: no_span(), name: "x", value: expr_of("1") }])[false]
+#test([FieldInit { line: 1, col: 1, sp: no_span(), name: "x", value: expr_of("1") }, FieldInit { line: 1, col: 1, sp: no_span(), name: "y", value: expr_of("await f()") }])[true]
 fun fields_await(fs: [FieldInit]) -> bool {
     for f in fs { if has_await(f.value) { return true } }
     return false
 }
 
-#test([])[false]
+#test([MapEntry { key: expr_of("a"), value: expr_of("b") }])[false]
+#test([MapEntry { key: expr_of("await f()"), value: expr_of("b") }])[true]
+#test([MapEntry { key: expr_of("a"), value: expr_of("await f()") }])[true]
 fun entries_await(ents: [MapEntry]) -> bool {
     for en in ents { if has_await(en.key) || has_await(en.value) { return true } }
     return false
 }
 
 #test([])[false]
+#test(arms_of("match k { 0 => 1, _ => 2 }"))[false]
+#test(arms_of("match k { 0 => await f(), _ => 2 }"))[true]
+#test(arms_of("match k { 0 if await f() => 1, _ => 2 }"))[true]
 fun arms_await(arms: [MatchArm]) -> bool {
     for arm in arms {
         if opt_await(arm.guard) || body_suspends(arm.body) { return true }
@@ -98,13 +113,30 @@ pub fun body_suspends(b: ExprOrBlock) -> bool {
 
 // Whether a block, or a statement, has an `await` or an `async let` outside
 // its lambdas: what the async evaluator runs.
-#test(block_of("{ }"))[false]
+#test(block_of("{ a() }"))[false]
+#test(block_of("{ a(); await b(); c() }"))[true]
 pub fun block_suspends(b: Block) -> bool {
     for s in b.stmts { if stmt_suspends(s) { return true } }
     return false
 }
 
 #test(stmt_of("print(1)"))[false]
+#test(stmt_of("let x = 1"))[false]
+#test(stmt_of("async let x = f()"))[true]
+#test(stmt_of("let x = await f()"))[true]
+#test(stmt_of("let (a, b) = await f()"))[true]
+#test(stmt_of("xs[await f()] = 1"))[true]
+#test(stmt_of("x = await f()"))[true]
+#test(stmt_of("if await f() { }"))[true]
+#test(stmt_of("if a { await f() }"))[true]
+#test(stmt_of("if a { } else { await f() }"))[true]
+#test(stmt_of("while await f() { }"))[true]
+#test(stmt_of("while a { await f() }"))[true]
+#test(stmt_of("for i in 0..await f() { }"))[true]
+#test(stmt_of("for x in await f() { }"))[true]
+#test(stmt_of("for x in xs { await f() }"))[true]
+#test(stmt_of("return await f()"))[true]
+#test(stmt_of("return"))[false]
 pub fun stmt_suspends(s: Stmt) -> bool {
     return match s.kind {
         StmtKind.VarDecl(kind, n, t, init) => kind == "async" || has_await(init),
@@ -120,6 +152,9 @@ pub fun stmt_suspends(s: Stmt) -> bool {
 }
 
 #test(None)[false]
+#test(Some(ElseTail.ElseBlock(block_of("{ a() }"))))[false]
+#test(Some(ElseTail.ElseBlock(block_of("{ await f() }"))))[true]
+#test(Some(ElseTail.ElseIf(stmt_of("if a { await f() }"))))[true]
 fun else_suspends(el: Option<ElseTail>) -> bool {
     return match el {
         Some(et) => match et {
@@ -132,6 +167,12 @@ fun else_suspends(el: Option<ElseTail>) -> bool {
 
 // A literal or a name: reading it later gives what reading it now would.
 #test(expr_of("-n * 2"))[false]
+#test(expr_of("f()"))[false]
+#test(expr_of("7"))[true]
+#test(expr_of("1.5"))[true]
+#test(expr_of("\"s\""))[true]
+#test(expr_of("true"))[true]
+#test(expr_of("n"))[true]
 fun is_simple(e: Expr) -> bool {
     return match e.kind {
         ExprKind.IntLit(v, s, c, b) => true,
@@ -715,4 +756,34 @@ impl Norm {
         if is_simple(e) { return e }
         return self.bind(e, "let")
     }
+}
+
+// What `Norm.block` makes of the block `src`: its statements dumped, one a line.
+#test("{ let x = f(a(), await g(), b()) }", false)["(vardecl \"let\" \"%aw1\" nil (call (name \"a\") []))\n(vardecl \"let\" \"%aw2\" nil (await (call (name \"g\") [])))\n(vardecl \"let\" \"x\" nil (call (name \"f\") [(name \"%aw1\") (name \"%aw2\") (call (name \"b\") [])]))"] // what came before the await is kept, what comes after is not
+#test("{ f().m(await g()) }", false)["(vardecl \"let\" \"%aw1\" nil (call (name \"f\") []))\n(vardecl \"let\" \"%aw2\" nil (await (call (name \"g\") [])))\n(exprstmt (call (getfield (name \"%aw1\") \"m\") [(name \"%aw2\")]))"] // a method's receiver too
+#test("{ v[i()] = await g() }", false)["(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") [])))\n(assign (index (name \"v\") (call (name \"i\") [])) (name \"%aw1\"))"]
+#test("{ let x = a() && await g() }", false)["(vardecl \"var\" \"%aw1\" nil (call (name \"a\") []))\n(if (name \"%aw1\") (block [(vardecl \"let\" \"%aw2\" nil (await (call (name \"g\") []))) (assign (name \"%aw1\") (name \"%aw2\"))]) nil)\n(vardecl \"let\" \"x\" nil (name \"%aw1\"))"] // `&&`: only when the left holds
+#test("{ let x = a() || await g() }", false)["(vardecl \"var\" \"%aw1\" nil (call (name \"a\") []))\n(if (unary \"!\" (name \"%aw1\")) (block [(vardecl \"let\" \"%aw2\" nil (await (call (name \"g\") []))) (assign (name \"%aw1\") (name \"%aw2\"))]) nil)\n(vardecl \"let\" \"x\" nil (name \"%aw1\"))"] // `||`: only when it doesn't
+#test("{ let x = match await g() { 0 => a(), _ => { b()\nawait h() } } }", false)["(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") [])))\n(vardecl \"var\" \"%aw2\" nil (hole))\n(exprstmt (match (name \"%aw1\") [(arm (plit (int 0 nil false)) nil (block [(assign (name \"%aw2\") (call (name \"a\") []))])) (arm (pwild) nil (block [(exprstmt (call (name \"b\") [])) (vardecl \"let\" \"%aw3\" nil (await (call (name \"h\") []))) (assign (name \"%aw2\") (name \"%aw3\"))]))]))\n(vardecl \"let\" \"x\" nil (name \"%aw2\"))"] // an arm's value into a variable
+#test("{ let x = match k { 0 => a(), _ => await h() } }", true)["(vardecl \"let\" \"%aw2\" nil (match (name \"k\") [(arm (plit (int 0 nil false)) nil (block [(exprstmt (call (name \"a\") []))])) (arm (pwild) nil (block [(vardecl \"let\" \"%aw1\" nil (await (call (name \"h\") []))) (exprstmt (name \"%aw1\"))]))]))\n(vardecl \"let\" \"x\" nil (name \"%aw2\"))"] // the compiler's: the match stays a value
+#test("{ match k { 0 => await g(), _ => b() } }", false)["(exprstmt (match (name \"k\") [(arm (plit (int 0 nil false)) nil (block [(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") [])))])) (arm (pwild) nil (block [(exprstmt (call (name \"b\") []))]))]))"] // as a statement it binds nothing
+#test("{ while await g() { a() } }", false)["(while (bool true) (block [(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") []))) (if (unary \"!\" (name \"%aw1\")) (block [(break)]) nil) (exprstmt (call (name \"a\") []))]))"] // a while tests at the top of its body
+#test("{ if a() { b() } else if await g() { c() } }", false)["(if (call (name \"a\") []) (block [(exprstmt (call (name \"b\") []))]) (block [(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") []))) (if (name \"%aw1\") (block [(exprstmt (call (name \"c\") []))]) nil)]))"] // an else-if's await runs only when the if fails
+#test("{ a() + await g()\nb() + 1 }", false)["(vardecl \"let\" \"%aw1\" nil (call (name \"a\") []))\n(vardecl \"let\" \"%aw2\" nil (await (call (name \"g\") [])))\n(exprstmt (binary \"+\" (name \"%aw1\") (name \"%aw2\")))\n(exprstmt (binary \"+\" (call (name \"b\") []) (int 1 nil false)))"]
+#test("{ return P { x: a(), y: await g() } }", false)["(vardecl \"let\" \"%aw1\" nil (call (name \"a\") []))\n(vardecl \"let\" \"%aw2\" nil (await (call (name \"g\") [])))\n(return (structlit \"P\" [(finit \"x\" (name \"%aw1\")) (finit \"y\" (name \"%aw2\"))]))"] // the fields in their order
+#test("{ async let x = f(a()) }", false)["(vardecl \"async\" \"x\" nil (call (name \"f\") [(call (name \"a\") [])]))"] // an `async let` stays
+#test("{ let x = f(a(), g()) }", false)["(vardecl \"let\" \"x\" nil (call (name \"f\") [(call (name \"a\") []) (call (name \"g\") [])]))"] // nothing to wait for: as it was
+#test("{ var xs = [k: await g()] }", false)["(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") [])))\n(vardecl \"var\" \"xs\" nil (map [(pair (name \"k\") (name \"%aw1\"))]))"]
+#test("{ let x = (await g())? + b() as int }", false)["(vardecl \"let\" \"%aw1\" nil (await (call (name \"g\") [])))\n(vardecl \"let\" \"x\" nil (binary \"+\" (try (name \"%aw1\")) (cast (call (name \"b\") []) (tref \"int\" []))))"]
+fun rewritten(src: str, value_matches: bool) -> str {
+    var n = new_norm(1000)
+    n.value_matches = value_matches
+    var out: [str] = []
+    for s in n.block(block_of(src)).stmts { out.push(dump_stmt(s)) }
+    return out.join("\n")
+}
+
+// The arms of the match `src`.
+fun arms_of(src: str) -> [MatchArm] {
+    return match expr_of(src).kind { ExprKind.MatchE(s, arms) => arms, _ => [] }
 }

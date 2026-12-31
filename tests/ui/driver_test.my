@@ -6,6 +6,7 @@ import std.test as t
 import std.window as window
 from std.window import Key, modifiers
 import ui
+from ui.test import TEST_FONT
 from ui import by, Model, Context, Job, View, vstack, hstack, text, button, Role
 from ...examples.ui_todo import Todo, Msg, todo
 
@@ -107,4 +108,14 @@ async fun a_query_that_matches_several_fails() {
     var app = ui.test(todo(), ())
     t.expect(app.count(by.label("Remove")) > 1)
     t.expect(!app.exists(by.label("Nothing")))
+}
+
+#test
+fun the_font_of_a_file_is_the_one_the_texts_are_drawn_with() {
+    var plain = ui.test(todo(), ()).size(400, 300)
+    let width = plain.find(by.text("To do")).rect.width
+    var other = plain.typeface(ui.carried())
+    t.expect(other.find(by.text("To do")).rect.width != width)
+    var again = other.font_file(TEST_FONT)
+    t.expect_eq(again.find(by.text("To do")).rect.width, width)
 }

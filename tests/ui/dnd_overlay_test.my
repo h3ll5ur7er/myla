@@ -137,7 +137,9 @@ async fun a_modal_dialog_confines_a_drag() {
     await app.press(by.label("Open"))
     t.expect(app.exists(by.role(Role.Dialog)))
     // over the bin behind the dialog: nothing takes it
-    await app.drag_over(by.id("c2"), by.id("bin"))
+    let c2 = app.find(by.id("c2")).rect.center()
+    let bin = app.find(by.id("bin")).rect.center()
+    await app.drag_points(c2.x, c2.y, bin.x, bin.y)
     t.expect(app.tree().contains("dragging"))
     t.expect_eq(app.rt.ui.scroll.dnd.over, 0)
     // the picture is above the dialog: the last nodes drawn are its
@@ -148,7 +150,11 @@ async fun a_modal_dialog_confines_a_drag() {
     await app.drag(by.id("c2"), by.id("inner"))
     t.expect_eq(app.model().moved, "inner:c2")
     // a press behind the dialog starts nothing
-    await app.drag(by.id("c1"), by.id("inner"))
+    let c1 = app.find(by.id("c1")).rect.center()
+    let inner = app.find(by.id("inner")).rect.center()
+    await app.drag_points(c1.x, c1.y, inner.x, inner.y)
+    t.expect(!app.tree().contains("dragging"))
+    await app.drop_held()
     t.expect_eq(app.model().moved, "inner:c2")
     t.expect(app.exists(by.role(Role.Dialog)))
 }
