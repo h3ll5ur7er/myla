@@ -7,7 +7,7 @@ What the tests notice, how to measure it, and what a good case looks like here. 
 ## The short answer
 
 - Most tests test something. In std nearly nine of ten small faults (298 of 335) in a function with cases of its own are noticed, in the compiler about three of four (247 of 331).
-- The pro-forma tests are in the compiler. In November 2026 cases were generated for D109's share, each recording what one call gave ([[MYLA-184]]); many of them call a function in an empty state and pin its "nothing": `is_actor` of a program without actors is `false`. Of the 903 functions of `selfhost/` with cases that give a `bool`, an `Option` or a `Result`, 326 were only ever seen to give one side; with those whose result is always 0 or empty, 482 of about 2,340 functions with cases can't tell the function from a constant.
+- The pro-forma tests are in the compiler. In November 2026 cases were generated for D109's share, each recording what one call gave ([[MYLA-184]]); many of them call a function in an empty state and pin its "nothing": `is_actor` of a program without actors is `false`. Of the 903 functions of `selfhost/` with cases that give a `bool`, an `Option` or a `Result`, 326 were only ever seen to give one side; with those whose result is always 0 or empty, for 482 of about 2,340 functions their own cases can't tell the function from a constant.
 - A number of functions have no test that would notice much: the bounds of ranges (`'9'`, 65,535), the second half of a pair (big-endian next to little-endian), what an error says, and helpers that only one path uses.
 - A few suites compare a thing with itself. `test_grammar` compared the wiki's grammar and the grammar file, both written out by the same function: with that function giving "" for everything, it passed.
 
@@ -52,19 +52,19 @@ The number is for comparing a module with itself, before and after. It says noth
 
 ### A case that couldn't fail
 
-`has_await` of `selfhost/anf.my` says whether an expression waits. Its only case, like that of eight functions beside it:
+`entries_await` of `selfhost/anf.my` says whether an entry of a map literal waits. Its only case had no entry, and eight functions beside it were tested the same way:
 
 ```text
-#test(expr_of("-n * 2"))[false]
-pub fun has_await(e: Expr) -> bool {
+#test([])[false]
+fun entries_await(ents: [MapEntry]) -> bool {
 ```
 
-With `return false` as its body, everything passed. It now sees both answers, one for each way an `await` can hide:
+With `return false` as its body, everything passed. It now sees both answers, and each of the two places an `await` can stand in:
 
 ```text
-#test(expr_of("-n * 2"))[false]
-#test(expr_of("f(1)[g(await h())]"))[true] // however deep
-#test(expr_of("P { x: 1, y: await f() }"))[true]
+#test([MapEntry { key: expr_of("a"), value: expr_of("b") }])[false]
+#test([MapEntry { key: expr_of("await f()"), value: expr_of("b") }])[true]
+#test([MapEntry { key: expr_of("a"), value: expr_of("await f()") }])[true]
 ```
 
 The rewriting itself, which had no case, got one function that gives its result as text and sixteen programs of one line. The same 40 faults: 19 noticed before, 33 after.
