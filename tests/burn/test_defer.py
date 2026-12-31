@@ -292,6 +292,46 @@ async fun main() {
 ONE_WORKER_WANT = "inner deferred\nslow 1 ends\nouter deferred\n5\n"
 
 
+EARLY_TYPES = """struct Sock { fd: int }
+struct Conn { id: int, name: str, sock: Sock, log: [Conn] }
+
+impl Sock { fun close(self) { print("closed") } }
+
+impl Conn {
+    fun close(self) { self.sock.close() }
+    ASYNCfun next(self) -> int { return self.id }
+}
+
+ASYNCfun next(c: Conn) -> int { return c.id }
+ASYNCfun number(n: int, s: str) -> int { return n }
+ASYNCfun maybe(c: Option<Conn>) -> int { return 1 }
+fun id_of(c: Conn) -> int { return c.id }
+ASYNCfun call(f: () -> int) -> int { return f() }
+
+fun main() {}
+"""
+
+# a body before the tail call, and the call
+EARLY = {
+    "argument": ("    defer { c.close() }\n", "next(/*!*/c)"),
+    "receiver": ("    defer { c.close() }\n", "/*!*/c.next()"),
+    "named_argument": ("    defer { c.close() }\n", "next(c: /*!*/c)"),
+    "part_released": ("    defer { c.sock.close() }\n", "next(/*!*/c)"),
+    "in_a_variant": ("    defer { c.close() }\n", "maybe(Some(/*!*/c))"),
+    "in_a_lambda": ("    defer { c.close() }\n", "call(() => id_of(/*!*/c))"),
+    "an_outer_block's": ("    defer { c.close() }\n    if n == 0 { return 1 }\n    defer { print(n) }\n", "next(/*!*/c)"),
+    "used_by_a_loop": ("    defer { for x in [c] { x.close() } }\n", "next(/*!*/c)"),
+    # none
+    "another_value": ("    defer { d.close() }\n", "next(c)"),
+    "another_part": ("    defer { c.log[0].close() }\n", "number(c.sock.fd, c.name)"),
+    "a_number_of_it": ("    defer { c.close() }\n", "number(c.id, c.name)"),
+    "only_printed": ("    defer { print(f\"{c.name} {c.log.len()}\") }\n", "next(c)"),
+    "block_already_left": ("    if n > 0 { defer { c.close() } }\n", "next(c)"),
+    "a_variable_of_that_name": ("    defer { c.close() }\n    if n > 0 {\n        let c = d\n        HOW next(c)\n    }\n", "next(d)"),
+    "a_new_variable": ("    let e = d\n    defer { e.close() }\n    let f = c\n", "next(f)"),
+}
+
+
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class Defer(unittest.TestCase):
     def test_in_the_interpreter_and_natively(self):
@@ -331,6 +371,42 @@ class Defer(unittest.TestCase):
                     proc = subprocess.run(argv, capture_output=True, text=True, timeout=60)
                     self.assertEqual((proc.stdout, proc.returncode), ("", 1))
                     self.assertIn("runtime error: stop", proc.stderr)
+
+    def test_a_become_hands_on_what_a_defer_uses(self):
+        # MYLA-2553: the block runs before the call starts; the warning is at
+        # what is handed on (`/*!*/`), its note at the `defer`
+        for name, (body, call) in EARLY.items():
+            for how in ["become", "become await"]:
+                with self.subTest(case=name, how=how):
+                    src = EARLY_TYPES + "ASYNCfun work(c: Conn, d: Conn, n: int) -> int {\n" + body.replace("HOW", how) + "    " + how + " " + call + "\n}\n"
+                    asy = how == "become await"
+                    src = src.replace("ASYNC", "async " if asy else "").replace("AWAIT", "await " if asy else "")
+                    line = next((i for i, l in enumerate(src.split("\n"), 1) if "/*!*/" in l), 0)
+                    col = src.split("\n")[line - 1].find("/*!*/") + 1
+                    err = self.warnings_of(src.replace("/*!*/", ""))
+                    if line == 0:
+                        self.assertEqual(err, "")
+                        continue
+                    self.assertIn("warning[early_defer]: '", err)
+                    self.assertIn(f"main.my:{line}:{col}\n", err)
+                    self.assertEqual(err.count("warning["), 1, err)
+                    self.assertIn("note: this block runs first", err)
+                    self.assertIn("help: write 'return " + ("await " if asy else ""), err)
+
+    def warnings_of(self, src: str) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "main.my")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            proc = subprocess.run([selfhost_tool("main"), "check", path, "--stdlib", STDLIB_ROOT],
+                                  capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return proc.stderr
+
+    def test_a_lambda_does_not_run_the_defers_around_it(self):
+        src = (EARLY_TYPES.replace("ASYNC", "").replace("AWAIT", "") + "fun work(c: Conn) -> int {\n    defer { c.close() }\n"
+               "    let f: () -> int = () => { become next(c) }\n    return f()\n}\n")
+        self.assertEqual(self.warnings_of(src), "")
 
     def test_errors(self):
         loop = "fun main() {\n    while true {\n        defer {\n            BODY\n        }\n    }\n}\n"

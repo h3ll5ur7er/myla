@@ -3,13 +3,15 @@ and Python's `unicodedata`.
 
 The conformance files of Unicode 15.1.0, the version of std.unicode's tables,
 are vendored in `tests/burn/data/unicode/` with Unicode's licence
-(`LICENSE.txt`): `GraphemeBreakTest.txt` (UAX #29, 1,187 cases) and
+(`LICENSE.txt`): `GraphemeBreakTest.txt` and `WordBreakTest.txt`
+(UAX #29, 1,187 and 1,826 cases) and
 `LineBreakTest.txt` (UAX #14, 10,274 cases). The driver is
 `tests/burn/drivers/unicode_driver.my`.
 
 - **Grapheme clusters**: every case's boundaries, as byte offsets, by
   `next_grapheme` forward, by `prev_grapheme` backward from the end and by
   `grapheme_ranges`.
+- **Words**: every case's boundaries by `word_breaks`.
 - **Line breaks**: every case's break opportunities by `line_breaks`, the
   end of the text required.
 - **Characters**: for every Unicode scalar, `category`, the full case
@@ -18,7 +20,8 @@ are vendored in `tests/burn/data/unicode/` with Unicode's licence
   `str.title`, `str.casefold`, which are the UCD's full mappings), the width
   against the rule `char_width` documents (from the category, the East Asian
   width and the Hangul jamo's names) and `is_numeric` against the category.
-  It runs only when Python's `unicodedata` is of version 15.1.0.
+  It runs only when Python's `unicodedata` is of version 15.1.0. The
+  ranges of `is_default_ignorable`, which Python lacks, are written out here.
 
 All of it runs natively, and the conformance files in the self-hosted
 interpreter too (about 8 s); the interpreter checks some ranges of
@@ -39,6 +42,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data", "unicode")
 DRIVER = os.path.join(HERE, "drivers", "unicode_driver.my")
 VERSION = "15.1.0"
+# DerivedCoreProperties.txt's Default_Ignorable_Code_Point, neighbours joined
+DEFAULT_IGNORABLE = ("AD..AD 34F..34F 61C..61C 115F..1160 17B4..17B5 180B..180F 200B..200F 202A..202E 2060..206F "
+                     "3164..3164 FE00..FE0F FEFF..FEFF FFA0..FFA0 FFF0..FFF8 1BCA0..1BCA3 1D173..1D17A E0000..E0FFF")
 
 
 def cases(name: str) -> list[tuple[list[int], list[int]]]:
@@ -99,8 +105,9 @@ def char_answer(c: int) -> str:
 class Runner:
     """Runs the driver natively (`binary`) or in the self-hosted interpreter."""
 
-    def __init__(self, binary: str | None):
+    def __init__(self, binary: str | None, driver: str = DRIVER):
         self.binary = binary
+        self.driver = driver
 
     def run(self, mode: str, text: str) -> list[str]:
         return self.run_bytes(mode, text.encode("utf-8")).decode("utf-8").split("\n")[:-1]
@@ -109,7 +116,7 @@ class Runner:
         if self.binary is not None:
             argv, exe = run_argv(self.binary, args=[mode])
         else:
-            argv, exe = [selfhost_tool("main"), "interp", DRIVER, mode, "--stdlib", STDLIB_ROOT], None
+            argv, exe = [selfhost_tool("main"), "interp", self.driver, mode, "--stdlib", STDLIB_ROOT], None
         proc = subprocess.run(argv, executable=exe, input=data, capture_output=True, timeout=600)
         if proc.returncode != 0:
             raise AssertionError(f"driver {mode} failed ({proc.returncode}): {proc.stderr.decode('utf-8', 'replace')}")
@@ -130,6 +137,18 @@ class UnicodeConformance:
             if line != f"{want}|{want}|{want}":
                 bad.append(f"{' '.join(f'{c:04X}' for c in cps)}: want {want}, got {line}")
         self.assertEqual(bad, [], f"{len(bad)} of {len(cs)} grapheme cases fail")
+        return len(cs)
+
+    def check_words(self) -> int:
+        cs = cases("WordBreakTest.txt")
+        got = self.runner.run("words", driver_input(cs))
+        bad = []
+        for (cps, breaks), line in zip(cs, got, strict=True):
+            offs = byte_offsets(cps)
+            want = " ".join(str(offs[b]) for b in breaks)
+            if line != want:
+                bad.append(f"{' '.join(f'{c:04X}' for c in cps)}: want {want}, got {line}")
+        self.assertEqual(bad, [], f"{len(bad)} of {len(cs)} word cases fail")
         return len(cs)
 
     def check_lines(self) -> int:
@@ -215,12 +234,17 @@ class TestUnicodeNative(UnicodeConformance, unittest.TestCase):
     def test_grapheme_break_test(self) -> None:
         self.assertEqual(self.check_graphemes(), 1187)
 
+    def test_word_break_test(self) -> None:
+        self.assertEqual(self.check_words(), 1826)
+
     def test_line_break_test(self) -> None:
         self.assertEqual(self.check_lines(), 10274)
 
     def test_every_scalar(self) -> None:
         self.check_chars([(0, 0x10FFFF)])
 
+    def test_every_default_ignorable(self) -> None:
+        self.assertEqual(self.runner.run("ignorable", "0 10FFFF\n"), [DEFAULT_IGNORABLE])
 
     def test_every_composite(self) -> None:
         self.check_composites(range(0x110000))
@@ -231,6 +255,9 @@ class TestUnicodeInterpreted(UnicodeConformance, unittest.TestCase):
 
     def test_grapheme_break_test(self) -> None:
         self.assertEqual(self.check_graphemes(), 1187)
+
+    def test_word_break_test(self) -> None:
+        self.assertEqual(self.check_words(), 1826)
 
     def test_line_break_test(self) -> None:
         self.assertEqual(self.check_lines(), 10274)

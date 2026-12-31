@@ -6,12 +6,12 @@
 //     3 |     let x = "a" + 1
 //       |             ^^^^^^^
 //
-// (src/myla/errors.py: MylaError.render). The carets underline the error's
+// The carets underline the error's
 // range on its line, to the end of the line when the range goes on (MYLA-65).
 // The file is read again for the source line; without a position only the
 // first line is printed. A report may carry the errors found after it (`more`,
 // MYLA-65, D80): each is printed the same way, a blank line apart, then
-// `error: aborting due to <n> previous errors` (src/myla/cli.py: report_text).
+// `error: aborting due to <n> previous errors`.
 // An error's notes (MYLA-65) follow it: a note with the line it is about, a
 // help line on its own.
 
@@ -280,12 +280,15 @@ pub fun kind_shown(kind: str, msg: str) -> str {
 #test("'__poll' is a primitive of the standard library, not meant to be called from a program")["primitive"]
 #test("'self.n' was checked before an 'await' and is changed after it: another call to this actor may have changed it meanwhile")["reentrancy"]
 #test("'self.n' is set from a value read before an 'await': another call to this actor may have changed it meanwhile")["reentrancy"]
+#test("'take' waits with a copy of 'self.n' and writes it back at its end: what another call to this actor changes in it meanwhile is lost")["reentrancy"]
 #test("this 'Result' is dropped: an error would go unnoticed")["unused_result"]
-#test("'unused' is no warning's name: '#allow' takes 'primitive', 'reentrancy' and 'unused_result'")[""]
+#test("'c' is handed on by this 'become', but a 'defer' that uses it runs before the call starts")["early_defer"]
+#test("'unused' is no warning's name: '#allow' takes 'primitive', 'reentrancy', 'unused_result' and 'early_defer'")[""]
 pub fun warning_name(msg: str) -> str {
     if has_text(msg, "is a primitive of the standard library") { return "primitive" }
-    if has_text(msg, "another call to this actor may have changed it meanwhile") { return "reentrancy" }
+    if has_text(msg, "another call to this actor") { return "reentrancy" }
     if msg == "this 'Result' is dropped: an error would go unnoticed" { return "unused_result" }
+    if has_text(msg, "is handed on by this 'become'") { return "early_defer" }
     return ""
 }
 

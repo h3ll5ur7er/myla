@@ -44,7 +44,8 @@ from .element import Matcher
 from .events import Interaction, hit, find, EditCommand, EditPort
 from .menu import text_menu
 from .scroll import ScrollState, ScrollInfo, ScrollAxes, fresh_state, clamped, revealed
-from .textfield import word_before, word_after, word_at, printable, underlines, spot_in, BLINK_NS
+from .words import word_before, word_after, word_at
+from .textfield import printable, underlines, spot_in, BLINK_NS
 from .controls import faded
 from .richtext import GlyphRun, glyph_run, DocState, ParaLayout, ParaPlaced, RichSel, TextPos, DocText
 
@@ -1190,6 +1191,28 @@ fun word_starts(before: str, s: str) -> bool {
 
 // ---- a grid of cells ----------------------------------------------------
 
+// The cells the grapheme cluster `piece` takes: -1 for a tab (up to the next
+// stop), none where it shows nothing (a direction mark, a soft hyphen), else
+// one or two.
+#test("a")[1]
+#test("\t")[-1]
+#test("中")[2]
+#test("e\u{301}")[1]
+#test("\u{301}")[1] // a mark with no letter
+#test("\u{200E}")[0]
+#test("\u{AD}")[0]
+#test("👩\u{200D}👧")[4]
+fun cells_of(piece: str) -> int {
+    if piece == "\t" {
+        return -1
+    }
+    let c = piece.chars()[0]
+    if unicode.is_default_ignorable(c) && piece.len() == c_len(c) {
+        return 0
+    }
+    return unicode.width(piece).max(1)
+}
+
 // `text` laid out on a grid: each grapheme cluster in cells `cell` pixels
 // wide (two for a wide one, a tab to the next multiple of four), its glyph
 // centred in them, wrapped at `cols` columns (0: not) at the line-break
@@ -1217,8 +1240,7 @@ pub fun cell_layout(face: Option<font.Font>, text: str, px: float32, cell: float
     var widths: [int] = []
     for (a, b) in unicode.grapheme_ranges(text) {
         starts.push(a)
-        let piece = text[a:b]
-        widths.push(if piece == "\t" { -1 } else { unicode.width(piece).max(1) })
+        widths.push(cells_of(text[a:b]))
     }
     var breaks: [bool] = list_m.filled(text.len() + 1, false)
     for br in unicode.line_breaks(text) {

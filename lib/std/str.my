@@ -376,7 +376,7 @@ impl str {
     #test("42", 5, ' ')["   42"]
     #test("hello", 3, ' ')["hello"] // never cut
     #test("é", 3, '·')["··é"] // the width counts characters
-    #test("ab", -2147483648, ' ')["ab"] // any width (D184)
+    #test("ab", -2147483648, ' ')["ab"] // any width
     #test("ab", 2147483647, 'é')[panic("std.str.pad_start: width = 2147483647 makes more than a str holds")]
     #track_caller
     fun pad_start(self, width: int, fill: char) -> str {

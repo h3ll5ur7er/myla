@@ -274,7 +274,7 @@ class Reference(unittest.TestCase):
         self.assertTrue(split["doc"] and split["tests"], split)
 
     def test_tools_doc_names_a_module_by_its_package(self) -> None:
-        # D400, MYLA-1503: a package is named by its myla.toml, else its
+        # D400, MYLA-1503, MYLA-1504: a package is named by its myla.toml, else its
         # folder (a package's src/: the folder above), the UI library `ui`;
         # where the folder's name is none and no manifest sets one, an error
         # says to set it
@@ -282,6 +282,12 @@ class Reference(unittest.TestCase):
             files = {"geo-lib/myla.toml": '[package]\nname = "geo"\nversion = "1.0.0"\n',
                      "geo-lib/src/geo.my": "pub fun one() -> int {\n    return 1\n}\n",
                      "geo-lib/src/shapes.my": "pub struct Square { side: int }\n",
+                     # a module in a folder of the package (MYLA-1504), one
+                     # that has its folder's name and one whose folder is
+                     # named like another package
+                     "geo-lib/src/curves/round.my": "pub fun four() -> int {\n    return 4\n}\n",
+                     "geo-lib/src/curves/curves.my": "pub fun five() -> int {\n    return 5\n}\n",
+                     "geo-lib/src/plain/deep/line.my": "pub fun six() -> int {\n    return 6\n}\n",
                      "plain/util.my": "pub fun two() -> int {\n    return 2\n}\n",
                      "my-app/x.my": "pub fun three() -> int {\n    return 3\n}\n"}
             for rel, text in files.items():
@@ -291,11 +297,13 @@ class Reference(unittest.TestCase):
             out = os.path.join(tmp, "api.json")
             doc = myla_tool("tools/doc/main.my", "doc")
             named = [os.path.join(_REPO, "lib", "ui", "app.my"), os.path.join(_REPO, "lib", "std", "data", "json.my"),
-                     *(os.path.join(tmp, f) for f in ("geo-lib/src/geo.my", "geo-lib/src/shapes.my", "plain/util.my"))]
+                     *(os.path.join(tmp, f) for f in ("geo-lib/src/geo.my", "geo-lib/src/shapes.my", "geo-lib/src/curves/round.my",
+                                                          "geo-lib/src/curves/curves.my", "geo-lib/src/plain/deep/line.my", "plain/util.my"))]
             p = subprocess.run([doc, "-o", out, *named], capture_output=True, text=True, timeout=300)
             self.assertEqual((p.stderr, p.returncode), ("", 0))
             with open(out, encoding="utf-8") as fh:
-                self.assertEqual([m["name"] for m in json.load(fh)], ["ui.app", "std.data.json", "geo", "geo.shapes", "plain.util"])
+                self.assertEqual([m["name"] for m in json.load(fh)], ["ui.app", "std.data.json", "geo", "geo.shapes", "geo.curves.round",
+                                                                    "geo.curves", "geo.plain.deep.line", "plain.util"])
             bad = os.path.join(tmp, "my-app", "x.my")
             p = subprocess.run([doc, "-o", out, bad], capture_output=True, text=True, timeout=300)
             self.assertEqual((p.stderr, p.returncode), (
@@ -325,6 +333,31 @@ class Reference(unittest.TestCase):
         self.assertEqual(items["Shape"]["members"][0]["signature"], "fun joined(self, other: any Shape) -> any Shape")
         self.assertEqual([m["signature"] for m in items["Scene"]["members"]], ["front: any Shape", "rest: [any Shape]"])
         self.assertIn("any io.Read + io.Seek", items["Source"]["signature"])
+
+    def test_no_comment_a_reader_sees_names_a_decision_or_a_task(self) -> None:
+        # MYLA-2557, docs/Development/Writing-docs.md: what tools/doc puts out
+        # for the site has no decision number, task id or review's finding,
+        # case comments included. std.platform is public for std.rt's sake and
+        # not on the site; its comments are a maintainer's
+        lib = os.path.join(_REPO, "lib")
+        modules = [m for top in ("std", "ui") for m in sorted(glob.glob(os.path.join(lib, top, "**", "*.my"), recursive=True))]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "api.json")
+            p = subprocess.run([myla_tool("tools/doc/main.my", "doc"), "-o", out, *modules], capture_output=True, text=True, timeout=300)
+            self.assertEqual((p.stderr, p.returncode), ("", 0))
+            with open(out, encoding="utf-8") as fh:
+                api = [m for m in json.load(fh) if m["name"] != "std.platform"]
+        number = re.compile(r"\bMYLA-\d+|(?<!U\+)\bD\d+\b|\breview's [A-Z]\d")
+        found, seen = [], 0
+        for m in api:
+            entries = [m, *m["items"], *(x for i in m["items"] for x in i.get("members", []))]
+            for e in entries:
+                # a case's own text may hold anything: only its comment counts
+                texts = [e.get("doc") or "", *(c for t in e.get("tests", []) for c in re.findall(r"\]\s*//(.*)", t))]
+                seen += len(texts)
+                found += [f"{m['name']}, {e['name']}: {t[:200]}" for t in texts if number.search(t)]
+        self.assertGreater(seen, 3000)
+        self.assertEqual(found, [], "\n".join(found))
 
     def test_the_ui_library_s_page_names_every_public_item(self) -> None:
         # docs/Language/UI-library.md (MYLA-1188) is written by hand from

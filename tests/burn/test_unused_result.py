@@ -153,7 +153,7 @@ class UnusedResult(unittest.TestCase):
         # the list of names in a wrong one's message
         err = self.tool(ALLOWED.replace("ATTR_IMPL", "").replace("ATTR_METHOD", "")
                         .replace("ATTR_FUN", "#allow(unused)\n"), "check").stderr
-        self.assertIn("'unused' is no warning's name: '#allow' takes 'primitive', 'reentrancy' and 'unused_result'",
+        self.assertIn("'unused' is no warning's name: '#allow' takes 'primitive', 'reentrancy', 'unused_result' and 'early_defer'",
                       err)
 
     def test_the_standard_library_s_own_code_is_quiet(self):
