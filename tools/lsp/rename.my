@@ -67,6 +67,8 @@ pub fun name_problem(name: str, top: bool, a_type: bool) -> str {
 #test("fun")[true]
 #test("1x")[true]
 #test("a-b")[false]
+#test("azAZ09_")[true] // both ends of each range
+#test("")[false]
 fun is_word(s: str) -> bool {
     for i in 0..s.len() {
         let c = s[i]
@@ -78,6 +80,7 @@ fun is_word(s: str) -> bool {
 // The UTF-16 length of `s`.
 #test("größe")[5]
 #test("😀a")[3]
+#test("\u{ffff}\u{10000}")[3] // the last of one unit, the first of two
 pub fun units(s: str) -> int32 {
     var n = 0
     for c in s {
@@ -105,6 +108,14 @@ fun line_starts(text: str) -> [int32] {
 }
 
 // The byte of `text` at the UTF-16 position `p` (clamped to its line).
+#test("aß😀b\ncd", [0, 9], Pos { line: 0, character: 2 })[3] // after two bytes
+#test("aß😀b\ncd", [0, 9], Pos { line: 0, character: 4 })[7] // after four, two units
+#test("a\u{80}b", [0], Pos { line: 0, character: 2 })[3]
+#test("aß😀b\ncd", [0, 9], Pos { line: 0, character: 99 })[8] // the line's end
+#test("a\r\nb", [0, 3], Pos { line: 0, character: 5 })[1] // before its `\r`
+#test("aß😀b\ncd", [0, 9], Pos { line: 1, character: 1 })[10]
+#test("ab", [0], Pos { line: 1, character: 0 })[2] // past the last line
+#test("ab", [0], Pos { line: -1, character: 0 })[2]
 fun byte_at(text: str, starts: [int32], p: Pos) -> int32 {
     if p.line < 0 || p.line >= starts.len() { return text.len() }
     var i = starts[p.line]
@@ -129,6 +140,8 @@ pub fun text_in(text: str, r: Range) -> str {
 
 // `text` with the edits `edits` (of one file, not overlapping) made.
 #test("let a = a + b", [Edit { path: "", range: Range { start: Pos { line: 0, character: 4 }, end: Pos { line: 0, character: 5 } }, text: "xy" }, Edit { path: "", range: Range { start: Pos { line: 0, character: 8 }, end: Pos { line: 0, character: 9 } }, text: "xy" }])["let xy = xy + b"]
+#test("ab", [Edit { path: "", range: Range { start: Pos { line: 0, character: 1 }, end: Pos { line: 0, character: 2 } }, text: "2" }, Edit { path: "", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 1 } }, text: "1" }])["12"] // side by side, the later first
+#test("ab", [])["ab"]
 pub fun apply(text: str, edits: [Edit]) -> str {
     let starts = line_starts(text)
     var spans: [(int32, int32, str)] = []
