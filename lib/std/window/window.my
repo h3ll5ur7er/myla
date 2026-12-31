@@ -2095,6 +2095,11 @@ impl WaylandWindow {
                 }
                 Leave => { self.pending.push(Event.PointerMove(-1.0, -1.0)) }
                 Button(b, pressed) => { self.pending.push(Event.PointerButton(button_of_number(b), pressed, self.at.0, self.at.1)) }
+                Cancelled => {
+                    // let go outside of everything
+                    self.pending.push(Event.PointerButton(Button.Left, false, -1.0, -1.0))
+                    self.pending.push(Event.PointerMove(-1.0, -1.0))
+                }
                 Scroll(dx, dy) => { self.pending.push(Event.Scroll(dx, dy)) }
                 Frame => {
                     self.waiting = false

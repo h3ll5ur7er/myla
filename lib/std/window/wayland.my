@@ -17,7 +17,10 @@
 //   it (`xdg-decoration`), fractional scales, the pointer's shapes, the
 //   primary selection, input methods (`text-input-v3`).
 //
-// Not here (their own tasks): touch, drag and drop between programs, more
+// - A touch screen's first finger is the pointer with its left button held,
+//   and no pointer at all once it is lifted; further fingers are nothing.
+//
+// Not here (their own tasks): drag and drop between programs, more
 // than one seat, `WAYLAND_SOCKET`.
 
 from ..io import eprint
@@ -56,6 +59,8 @@ pub enum WlEvent {
     Leave
     // a button by X11's number
     Button(int, bool)
+    // the finger that was the left button is taken away: no click
+    Cancelled
     // steps to the right and down
     Scroll(float, float)
     // the picture shown last is on the screen: the next one's turn
@@ -80,6 +85,7 @@ enum Kind {
     Seat
     Pointer
     Keyboard
+    Touch
     Output
     Fraction
     Decoration
@@ -360,6 +366,10 @@ pub struct Conn {
 
     priv pointer: int64,
     priv keyboard: int64,
+    priv touch: int64,
+    // the fingers on the window, and the one that is the pointer (-1: none)
+    priv fingers: [int],
+    priv first: int,
     priv shapes: int64,
     priv shape_device: int64,
     priv keymap: Option<Keymap>,
@@ -468,7 +478,7 @@ pub fun open(title: str, w: int, h: int, framed: bool) -> Result<Conn, XError> {
                    failed: "", globals: [:], synced: 0, events: [], compositor: 0, shm: 0, base: 0, seat: 0, seat_name: 0, surface: 0, xdg: 0,
                    toplevel: 0, viewport: 0, decoration: 0, width: w, height: h, floating: (w, h), said: (0, 0, []), to_ack: -1, configured: false,
                    told_size: (0, 0, 0.0), maximized: false, framed: false, can_minimize: true, can_maximize: true, fraction: 0, whole: 0,
-                   outputs: [:], on: [], buffers: [], front: -1, frame_out: false, pointer: 0, keyboard: 0, shapes: 0, shape_device: 0, keymap: None, mods: 0,
+                   outputs: [:], on: [], buffers: [], front: -1, frame_out: false, pointer: 0, keyboard: 0, touch: 0, fingers: [], first: -1, shapes: 0, shape_device: 0, keymap: None, mods: 0,
                    rate: 25, delay: 600, repeat: None, serial: 0, pressed: 0, entered: 0, wheel: no_wheel(), shape: 0, cursor_surface: 0,
                    cursor_pictures: [:], managers: [0, 0], devices_of: [0, 0], boards: [no_board(), no_board()], dragged: 0, offers: [:], sending: [], text_input: 0, text_in: false, text_on: false, place: None,
                    composed: ("", -1, -1), typed: "", composing: "", dropped: "" }
@@ -714,6 +724,12 @@ impl Conn {
             }
             Pointer => { self.pointer_says(op, m) }
             Keyboard => { self.keyboard_says(op, m) }
+            Touch => {
+                // (not one that is gone)
+                if id == self.touch {
+                    self.touch_says(op, m)
+                }
+            }
             Device(primary) => { self.device_says(primary, op, m) }
             Offer(_) => {
                 if op == 0 {
@@ -1136,8 +1152,8 @@ impl Conn {
 
     // --- the pointer and the keyboard
 
-    // The seat has the devices `caps` (1 a pointer, 2 a keyboard) from now
-    // on.
+    // The seat has the devices `caps` (1 a pointer, 2 a keyboard, 4 a touch
+    // screen) from now on.
     priv fun devices(var self, caps: int) {
         let release = self.version_of("wl_seat") >= 3
         if (caps & 1) != 0 && self.pointer == 0 {
@@ -1160,6 +1176,70 @@ impl Conn {
             }
             self.keyboard = 0
             self.repeat = None
+        }
+        if (caps & 4) != 0 && self.touch == 0 {
+            self.touch = self.new_id(Kind.Touch)
+            self.call(self.seat, 2, [self.touch])
+        } else if (caps & 4) == 0 && self.touch != 0 {
+            if release {
+                self.call(self.touch, 0, [])
+            }
+            self.touch = 0
+            self.lose_touch()
+        }
+    }
+
+    priv fun touch_says(var self, op: int, given: In) {
+        var m = given
+        let k = self.scale()
+        match op {
+            0 => {
+                let serial = m.u32()
+                let time = m.u32()
+                let surface = m.u32()
+                let id = m.i32()
+                if self.fingers.contains(id) {
+                    // (a compositor that began to move the window needn't say
+                    // that the finger was lifted)
+                    self.lose_touch()
+                }
+                self.fingers.push(id)
+                self.touched(serial)
+                if self.fingers.len() == 1 {
+                    self.first = id
+                    self.pressed = serial
+                    self.events.push(WlEvent.Move(m.fixed() * k, m.fixed() * k))
+                    self.events.push(WlEvent.Button(1, true))
+                }
+            }
+            1 => {
+                self.touched(m.u32())
+                let time = m.u32()
+                let id = m.i32()
+                self.fingers = self.fingers.filter((f) => f != id)
+                if id == self.first {
+                    self.first = -1
+                    self.events.push(WlEvent.Button(1, false))
+                    self.events.push(WlEvent.Leave)
+                }
+            }
+            2 => {
+                let time = m.u32()
+                if m.i32() == self.first {
+                    self.events.push(WlEvent.Move(m.fixed() * k, m.fixed() * k))
+                }
+            }
+            4 => { self.lose_touch() }
+            _ => {}
+        }
+    }
+
+    // The fingers are no longer this window's.
+    priv fun lose_touch(var self) {
+        self.fingers = []
+        if self.first >= 0 {
+            self.first = -1
+            self.events.push(WlEvent.Cancelled)
         }
     }
 

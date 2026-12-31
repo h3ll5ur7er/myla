@@ -37,6 +37,7 @@ SPEC = {
     "wl_pointer": ("set_cursor:uoii release:", "enter:uoff leave:uo motion:uff button:uuuu axis:uuf frame: axis_source:u axis_stop:uu "
                    "axis_discrete:ui axis_value120:ui"),
     "wl_keyboard": ("release:", "keymap:uhu enter:uoa leave:uo key:uuuu modifiers:uuuuu repeat_info:ii"),
+    "wl_touch": ("release:", "down:uuoiff up:uui motion:uiff frame: cancel: shape:iff orientation:if"),
     "wl_output": ("release:", "geometry:iiiiissi mode:uiii done: scale:i name:s description:s"),
     "wl_data_device_manager": ("create_data_source:n(wl_data_source) get_data_device:n(wl_data_device)o", ""),
     "wl_data_device": ("start_drag:ooou set_selection:ou release:", "data_offer:n(wl_data_offer) enter:uoffo leave: motion:uff drop: selection:o"),
@@ -197,7 +198,7 @@ class Fake(Peer):
     rest in `log`; the test says what else happens with `send`."""
 
     def __init__(self, directory: str, keymap: str = "", offers: dict[str, int] | None = None, scale: int = 1,
-                 configure: tuple[int, int, bytes] = (0, 0, b"")) -> None:
+                 configure: tuple[int, int, bytes] = (0, 0, b""), seat: int = 3) -> None:
         self.path = os.path.join(directory, "wayland-test")
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.listener.bind(self.path)
@@ -205,6 +206,7 @@ class Fake(Peer):
         self.listener.settimeout(30)
         self.offers = GLOBALS if offers is None else offers
         self.keymap, self.scale = keymap, scale
+        self.seat = seat                # its devices: 1 a pointer, 2 a keyboard, 4 a touch screen
         self.log: list[tuple[str, list]] = []
         self.pools: dict[int, mmap.mmap] = {}
         self.buffers: dict[int, tuple[mmap.mmap, int, int, int, int]] = {}
@@ -268,7 +270,7 @@ class Fake(Peer):
         if version > self.offers[name]:
             raise AssertionError(f"{name} bound at {version}")
         if name == "wl_seat":
-            self.send(obj, "capabilities", 3)
+            self.send(obj, "capabilities", self.seat)
         elif name == "wl_output":
             self.send(obj, "geometry", 0, 0, 0, 0, 0, "test", "screen", 0)
             self.send(obj, "scale", self.scale)
@@ -364,6 +366,16 @@ class Fake(Peer):
 
     def pointer(self, name: str, *args: object) -> None:
         self.send(self.find("wl_pointer"), name, *args)
+
+    def touch(self, name: str, *args: object) -> None:
+        self.send(self.find("wl_touch"), name, *args)
+        if name != "cancel":
+            self.send(self.find("wl_touch"), "frame")
+
+    def finger(self, id: int, x: float, y: float) -> int:
+        """The finger `id` put down there; its serial."""
+        self.touch("down", serial := self.next_serial(), 0, self.surface(), id, x, y)
+        return serial
 
     def end(self) -> None:
         self.listener.close()
@@ -477,6 +489,9 @@ class Compositor:
         "weston": ["weston", "--backend=headless", "--renderer=pixman", "--width=800", "--height=600", "--debug", "--socket=wayland-9"],
         "mutter": ["dbus-run-session", "--", "sh", "-c", "echo $DBUS_SESSION_BUS_ADDRESS > bus; "
                    "exec mutter --wayland --headless --no-x11 --virtual-monitor 800x600"],
+        # (its touch screen's places are a screen cast's)
+        "mutter with pipewire": ["dbus-run-session", "--", "sh", "-c", "echo $DBUS_SESSION_BUS_ADDRESS > bus; pipewire & sleep 0.5; "
+                                 "exec mutter --wayland --headless --no-x11 --virtual-monitor 800x600"],
     }
 
     def __init__(self, name: str, directory: str, config: str = "") -> None:
@@ -540,18 +555,25 @@ class Remote:
     its remote desktop's interface on the session bus. Needs PyGObject."""
 
     NAME = "org.gnome.Mutter.RemoteDesktop"
+    CAST = "org.gnome.Mutter.ScreenCast"
 
-    def __init__(self, c: Compositor) -> None:
+    def __init__(self, c: Compositor, touch: bool = False) -> None:
         from gi.repository import Gio, GLib
         self.variant = GLib.Variant
         with open(os.path.join(c.env["HOME"], "bus"), encoding="utf-8") as fh:
             flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
             self.bus = Gio.DBusConnection.new_for_address_sync(fh.read().strip(), flags, None, None)
         self.path = self._call("/org/gnome/Mutter/RemoteDesktop", self.NAME, "CreateSession").unpack()[0]
+        if touch:
+            v = self.variant
+            number = self._call(self.path, "org.freedesktop.DBus.Properties", "Get", v("(ss)", (f"{self.NAME}.Session", "SessionId"))).unpack()[0]
+            made = self._call("/org/gnome/Mutter/ScreenCast", self.CAST, "CreateSession",
+                              v("(a{sv})", ({"remote-desktop-session-id": v("s", number)},)), self.CAST).unpack()[0]
+            self.stream = self._call(made, f"{self.CAST}.Session", "RecordMonitor", v("(sa{sv})", ("", {})), self.CAST).unpack()[0]
         self.do("Start")
 
-    def _call(self, path: str, iface: str, method: str, args: object = None) -> object:
-        return self.bus.call_sync(self.NAME, path, iface, method, args, None, 0, 5000, None)
+    def _call(self, path: str, iface: str, method: str, args: object = None, name: str = NAME) -> object:
+        return self.bus.call_sync(name, path, iface, method, args, None, 0, 5000, None)
 
     def do(self, method: str, sig: str = "", *args: object) -> None:
         self._call(self.path, f"{self.NAME}.Session", method, self.variant(sig, args) if sig else None)
@@ -565,6 +587,16 @@ class Remote:
 
     def move(self, dx: int, dy: int) -> None:
         self.do("NotifyPointerMotionRelative", "(dd)", float(dx), float(dy))
+        time.sleep(0.1)
+
+    def finger(self, id: int, *places: tuple[int, int]) -> None:
+        """The finger put down at the first place and moved to the others."""
+        for i, (x, y) in enumerate(places):
+            self.do("NotifyTouchMotion" if i else "NotifyTouchDown", "(sudd)", self.stream, id, float(x), float(y))
+            time.sleep(0.1)
+
+    def lift(self, id: int) -> None:
+        self.do("NotifyTouchUp", "(u)", id)
         time.sleep(0.1)
 
     def click(self, times: int = 1) -> None:

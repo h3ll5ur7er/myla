@@ -64,6 +64,17 @@ Not read: includes (a compositor sends none), several symbols at one level.
 - The wheel's steps are the compositor's (`axis_value120`, `axis_discrete`). A touchpad's way is a step each 40 points, which is what lib/ui scrolls for one: what is under the fingers stays there.
 - The pointer leaving is `PointerMove(-1, -1)`, for every window.
 
+## A touch screen
+
+A compositor makes no pointer of a finger (`wl_touch`), so `Conn.touch_says` does, as a page's canvas has it ([[MYLA-1951]], D980): the first finger is the pointer with its left button held, and once it is lifted the pointer is gone (`PointerMove(-1, -1)`), so nothing stays lit.
+
+- **Further fingers are nothing**, and one of them isn't the first when that is gone: the next first finger is one put down on an untouched window.
+- **A touch the compositor takes** (`cancel`: a gesture of its own, a window it moves) ends with the button let go at (-1, -1) and no move there before it, so nothing is clicked and a slider keeps its value.
+- A finger put down with the number of one that is still held says that the other's lifting got lost: the old one is cancelled.
+- Its serial moves and resizes the window as a button's does.
+
+A finger that drags over a list doesn't scroll it: that needs touch events of their own, which neither the page nor Windows gives yet.
+
 ## The title bar
 
 `xdg-decoration` asks for the system's frame, or for none with `framed: false`; `state().framed` is what came of it.
@@ -101,6 +112,7 @@ A compositor without the protocol (Weston) has no input method here, but dead ke
 | Every layout's keymap | | 589 of xkeyboard-config against libxkbcommon by hand, 48 in the test, and every name of a character up to U+3200 |
 | Pointer, wheel, a drag by the title bar | yes | Sway, labwc; lib/ui's bar on Mutter |
 | Touchpad, `axis_value120` | yes | |
+| Touch | yes | Mutter, its remote desktop's screen: a tap, a second finger, the window moved by its top |
 | The pointer's shape, by name and from a theme | yes | taken without an error; nobody looked |
 | Clipboard, both ways, a megabyte | yes | Sway with `wl-copy` and `wl-paste` |
 | Input method | yes | Sway, with an input method of the test's; **no real one** (IBus, Fcitx) |
@@ -113,5 +125,5 @@ Not seen by anybody: a real screen, a laptop with two scales, WSLg, a GNOME or P
 
 ## Not yet
 
-- Touch ([[MYLA-1951]]), drag and drop between programs, more than one seat, `WAYLAND_SOCKET`.
+- Drag and drop between programs, more than one seat, `WAYLAND_SOCKET`.
 - The desktop's settings (less motion, dark, the cursor theme where no variable names it) are the settings portal's ([[MYLA-1952]]).

@@ -9,8 +9,9 @@ what a window offers.
   installed.
 - `UnderCompositors`: Sway, labwc, Weston and Mutter without a screen, those
   that are installed: the pixels on the screen (grim), keys and a pointer
-  through wlroots' virtual devices, `wl-copy` and `wl-paste`. A compositor that
-  isn't there is skipped, saying so.
+  through wlroots' virtual devices, fingers on Mutter's touch screen,
+  `wl-copy` and `wl-paste`. A compositor that isn't there is skipped, saying
+  so.
 - `Keymaps`: std.window.xkb against libxkbcommon, for the layouts people have."""
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Callable
 
 from ._native import (BUILD_TARGET, CAN_BUILD_NATIVE, SKIP_REASON, Program, forging_std, native_build, run_argv, selfhost_run, write_program)
 from .test_window import MISFITS, MISFITS_OUT
@@ -41,6 +43,7 @@ xkb_keycodes "test" {
     minimum = 8; maximum = 255;
     <AE01> = 10; <AD01> = 24; <AD03> = 26; <AD06> = 29; <AC01> = 38; <AC03> = 40; <AE12> = 21; <AB03> = 54; <LFSH> = 50; <LCTL> = 37;
     <CAPS> = 66; <LVL3> = 92; <RALT> = 108; <NMLK> = 77; <KP7> = 79; <LEFT> = 113; <I130> = 122;
+    <AB05> = 56; <SPCE> = 65; <BKSP> = 22;
 """ + "".join(f"    <FK{n:02}> = {c + 8};\n" for n, c in F.items()) + """    indicator 1 = "Caps Lock"; alias <ALGR> = <RALT>;
 };
 xkb_types "test" {
@@ -78,6 +81,9 @@ xkb_symbols "test" {
     key <KP7> { type= "KEYPAD", symbols[Group1]= [ KP_Home, KP_7 ] };
     key <LEFT> { [ Left ] };
     key <I130> { [ XF86AudioLowerVolume ] };
+    key <AB05> { [ b, B ] };
+    key <SPCE> { [ space ] };
+    key <BKSP> { [ BackSpace ] };
 """ + "".join(f"    key <FK{n:02}> {{ [ F{n} ] }};\n" for n in F) + """    modifier_map Shift { <LFSH> };
     modifier_map Lock { <CAPS> };
     modifier_map Control { <LCTL> };
@@ -420,6 +426,49 @@ class AgainstAFake(_Program):
                 "the I-beam")
         self.quit(c, out)
 
+    def test_a_touch_screen(self) -> None:
+        c, out = self.open("bare", seat=7, scale=2)
+        self.says(c, out, "shown 1 400x240 true")
+        # the first finger is the left button, and gone when it is lifted
+        c.finger(5, 60.25, 50.0)
+        c.touch("motion", 0, 5, 70.0, 51.0)
+        c.touch("up", c.next_serial(), 0, 5)
+        c.until(lambda: len(out.lines) - out.at >= 5, "the events")
+        self.assertEqual(out.take(), ["move 120.5 100", "button left down 120.5 100", "move 140 102", "button left up 140 102", "move -1 -1"])
+        # one more beside it is nothing, nor is it the first once that is gone
+        c.finger(0, 60.0, 50.0)
+        c.finger(1, 10.0, 60.0)
+        c.touch("motion", 0, 1, 12.0, 60.0)
+        c.touch("up", c.next_serial(), 0, 0)
+        c.touch("motion", 0, 1, 13.0, 60.0)
+        c.finger(0, 80.0, 80.0)
+        c.touch("up", c.next_serial(), 0, 1)
+        c.touch("up", c.next_serial(), 0, 0)
+        c.until(lambda: len(out.lines) - out.at >= 4, "the events")
+        c.pump(0.2)
+        self.assertEqual(out.take(), ["move 120 100", "button left down 120 100", "button left up 120 100", "move -1 -1"])
+        c.finger(1, 5.0, 60.0)
+        c.touch("up", c.next_serial(), 0, 1)
+        self.says(c, out, "move 10 120", "button left down 10 120", "button left up 10 120", "move -1 -1")
+        # the compositor takes the touch for a gesture of its own: let go
+        # outside, so that nothing is clicked
+        c.finger(0, 60.0, 50.0)
+        c.touch("cancel")
+        self.says(c, out, "button left down 120 100", "button left up -1 -1", "move -1 -1")
+        # one it never says was lifted (it moved the window): its number again
+        # is another finger
+        pressed = c.finger(0, 60.0, 10.0)
+        self.assertEqual(c.told("xdg_toplevel.move"), [c.find("wl_seat"), pressed])
+        c.finger(0, 60.0, 50.0)
+        self.says(c, out, "button left down 120 20", "button left up -1 -1", "move 120 100", "button left down 120 100")
+        # the screen is unplugged
+        c.send(c.find("wl_seat"), "capabilities", 3)
+        self.says(c, out, "button left up -1 -1", "move -1 -1")
+        self.assertIsNotNone(c.told("wl_touch.release"))
+        c.focus()
+        c.key(F[12])
+        self.says(c, out, "closed")
+
     def cursor(self, c: Fake) -> tuple:
         """The last buffer with an alpha that was shown: the pointer's."""
         return next(c.buffers[a[0]] for n, a in reversed(c.log) if n == "wl_surface.attach" and c.buffers[a[0]][4] == 0)
@@ -712,6 +761,43 @@ class LibUi(AgainstAFake):
         c.resize(0, 0)
         c.until(lambda: c.size == (242, 222), "its own size")
 
+    def test_touched(self) -> None:
+        plus, on_it = (141.0, 88.0), (130, 80)
+
+        def number(c: Fake, press: Callable[[], object], let_go: Callable[[], object]) -> bytes:
+            """The rows of the count once the "+" was pressed and let go,
+            each seen by the button's colour."""
+            idle = c.pixel(*on_it)
+            press()
+            c.until(lambda: c.pixel(*on_it) != idle, "the button pressed")
+            let_go()
+            c.until(lambda: c.pixel(*on_it) == idle, "the button let go")
+            return c.picture[:60 * 240 * 4]
+
+        def moved_away() -> None:
+            c.touch("motion", 0, 0, 5.0, 5.0)
+            c.touch("up", c.next_serial(), 0, 0)
+
+        c, _, _ = self.shown(seat=7)
+        zero = c.picture[:60 * 240 * 4]
+        down = lambda: c.finger(0, *plus)
+        self.assertTrue(number(c, down, lambda: c.touch("cancel")) == zero, "a press that was taken away")
+        self.assertTrue(number(c, down, moved_away) == zero, "one let go elsewhere")
+        tapped = number(c, down, lambda: c.touch("up", c.next_serial(), 0, 0))
+        self.assertFalse(tapped == zero, "a tap counts")
+        # once, as the mouse's click does; the pointer gone afterwards, so
+        # that the button doesn't stay lit
+        c, _, _ = self.shown()
+
+        def click(down: int) -> None:
+            if down:
+                c.pointer("enter", c.next_serial(), c.surface(), *plus)
+            c.pointer("button", c.next_serial(), 0, 272, down)
+            if not down:
+                c.pointer("leave", c.next_serial(), c.surface())
+
+        self.assertTrue(number(c, lambda: click(1), lambda: click(0)) == tapped, "the same number")
+
     def test_none_where_the_compositor_has_one(self) -> None:
         c, out, w = self.shown()
         # the closing cross's place is the window's own ground
@@ -734,7 +820,7 @@ def ppm(data: bytes) -> tuple[int, int, bytes]:
 @unittest.skipUnless(BUILD_TARGET == "x86_64-linux", "this machine's compositors")
 class UnderCompositors(_Program):
     def under(self, name: str, *args: str, config: str = "") -> tuple[Compositor, Output]:
-        if not have(name):
+        if not have(*name.split(" with ")):
             self.skipTest(f"{name} isn't installed")
         # (short: a socket's path has 107 bytes)
         directory = tempfile.mkdtemp(prefix="way_", dir="/tmp")
@@ -875,9 +961,9 @@ class UnderCompositors(_Program):
         c.run("swaymsg", "[app_id=window]", "kill")
         self.says(out, "close", "closed")
 
-    def remote(self, c: Compositor) -> Remote:
+    def remote(self, c: Compositor, touch: bool = False) -> Remote:
         try:
-            return Remote(c)
+            return Remote(c, touch)
         except ImportError as e:
             self.skipTest(f"PyGObject isn't there for this Python: {e}")
 
@@ -895,6 +981,34 @@ class UnderCompositors(_Program):
         self.says(out, "state can-minimize can-maximize", "resize 200 120 1")
         me.key(F[7])
         self.says(out, "focus out")
+
+    def test_touched_under_gnomes_compositor(self) -> None:
+        c, out = self.under("mutter with pipewire", "bare")
+        self.says(out, "shown 1 200x120 true")
+        me = self.remote(c, touch=True)
+        # the screen is there from its first finger on, which may be lost
+        me.finger(0, (160, 100))
+        me.lift(0)
+        time.sleep(0.5)
+        out.take()
+        me.finger(0, (160, 100))
+        me.lift(0)
+        self.says(out, "move -1 -1")
+        # (where in the window that is)
+        x, y = next((int(v) for v in line.split()[3:]) for line in reversed(out.lines) if line.startswith("button left down"))
+        # moved; a second finger beside it
+        me.finger(0, (160, 100), (165, 102))
+        me.finger(1, (180, 100))
+        me.lift(1)
+        me.lift(0)
+        self.says(out, f"button left down {x} {y}", f"move {x + 5} {y + 2}", f"button left up {x + 5} {y + 2}", "move -1 -1")
+        self.assertNotIn(f"move {x + 20} {y}", out.lines)
+        # by its top the window is moved: the finger is Mutter's from then on
+        me.finger(0, (160, 110 - y), *((160 + 20 * i, 110 - y + 20 * i) for i in range(1, 5)))
+        me.lift(0)
+        self.says(out, f"button left down {x} 10", "button left up -1 -1", "move -1 -1")
+        me.finger(0, (240, 180))
+        self.says(out, f"button left down {x} {y}")
 
     def test_lib_uis_title_bar_under_gnomes_compositor(self) -> None:
         self.binary = os.path.join(self.dir, "counter")
