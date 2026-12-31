@@ -658,6 +658,7 @@ class Values(unittest.TestCase):
     def test_builders(self) -> None:
         self.same(BUILDERS, BUILDERS_OUTPUT)
 
+    @unittest.skipUnless(BUILD_TARGET.startswith("x86_64"), "only x86-64's back end makes such a call a jump without `become`")
     def test_a_recursion_on_self_runs_in_one_frame(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             binary = os.path.join(tmp, "prog")
