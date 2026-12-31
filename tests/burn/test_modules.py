@@ -276,6 +276,37 @@ class TestModulesOfTheLibraryThatMoved(unittest.TestCase):
             self.assertTrue(proc.stderr.startswith("module error: cannot resolve import 'std.qoi'\n"), proc.stderr)
 
 
+class TestAModuleHasOnePath(unittest.TestCase):
+    def test_a_folder_s_root_module_by_its_longer_path(self):
+        # D987 (MYLA-2171): the library's, a package's, the program's own,
+        # relative too, from the entry and from a module
+        import subprocess
+        from ._tools import STDLIB_ROOT, selfhost_tool
+        root = "pub fun one() -> int {\n    return 1\n}\n"
+        cases = {"std.image.image": "std.image", "std.window.window": "std.window", "ui.ui": "ui", "geo.geo": "geo", "geo.bits.bits": "geo.bits",
+                 "shapes.shapes": "shapes", ".shapes.shapes": ".shapes"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in ("geo_package/geo.my", "geo_package/bits/bits.my", "shapes/shapes.my", "deep/deep/deep.my"):
+                os.makedirs(os.path.join(tmp, os.path.dirname(path)), exist_ok=True)
+                write_program(tmp, root, path)
+            def check(line: str, entry: str = "main.my") -> tuple[str, int]:
+                write_program(tmp, line + "\n\nfun main() {\n}\n", entry)
+                proc = subprocess.run([selfhost_tool("main"), "check", "main.my", "--stdlib", STDLIB_ROOT, "--package", "geo=geo_package"],
+                                      capture_output=True, text=True, cwd=tmp)
+                return proc.stderr, proc.returncode
+            for path, short in cases.items():
+                with self.subTest(path=path):
+                    err, status = check(f"import {path} as m")
+                    self.assertEqual((err.split("\n\n")[0].split("\n   |")[0].split("\n  |")[0], status),
+                                     (f"module error: cannot import '{path}': the module's path is '{short}'\n  --> main.my:1:8", 1))
+                    self.assertEqual(check(f"import {short} as m"), ("", 0))
+            self.assertEqual(check("import deep.deep as m"), ("", 0))      # `deep/deep/deep.my`: its only path
+            # a module's import, not only the entry's
+            write_program(tmp, "from .shapes.shapes import one\n" + root, "part.my")
+            err, status = check("import .part as part")
+            self.assertTrue(err.startswith("module error: cannot import '.shapes.shapes': the module's path is '.shapes'\n  --> part.my:1:6"), err)
+
+
 class TestARootStdFolderIsRefused(unittest.TestCase):
     def test_it_is_reported_at_the_import(self):
         # D255 (MYLA-790, MYLA-584): a program's own `std/` folder (or

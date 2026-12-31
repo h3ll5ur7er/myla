@@ -1,0 +1,5 @@
+type error: cannot derive Ord for 'P': it isn't Eq; derive both, '#derive(Eq, Ord)', or write 'impl Eq for P'
+  --> examples/errors/type_derive_ord_without_eq.my:5:1
+  |
+5 | struct P { x: int }
+  | ^^^^^^^^^^^^^^^^^^^

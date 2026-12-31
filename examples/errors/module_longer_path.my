@@ -1,0 +1,6 @@
+//~ module error: cannot import 'std.image.image': the module's path is 'std.image'
+//~ span: std.image.image
+// A folder's root module has the folder's path, and no second one (D987).
+import std.image.image as image
+
+fun main() {}

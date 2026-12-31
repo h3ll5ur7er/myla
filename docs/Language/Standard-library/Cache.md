@@ -93,7 +93,7 @@ fun main() {
 // 2880067194370816120
 ```
 
-`recursive<K, V>(step: (K, [K: V]) -> Result<V, K>) -> Memo<K, V>` works for any depth. If two arguments need each other, the program stops: `a step needs a key that needs it (a cycle)`.
+`recursive<K, V>(step: (K, [K: V]) -> Result<V, K>) -> Memo<K, V>` works for any depth. The types can also stand at the function's parameters: `cache.recursive() { (n: int, known: [int: int64]) => … }`. If two arguments need each other, the program stops: `a step needs a key that needs it (a cycle)`.
 
 If the depth is at most some thousands, a struct with a map is simpler and faster:
 

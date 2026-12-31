@@ -1407,7 +1407,7 @@ class TypeScenarios(LspRequestHelpers):
         uri = self.open(text)
         for typed, expected in (("#", ["allow", "derive", "main", "preview", "test", "track_caller"]),
                                 ("#pre", ["allow", "derive", "main", "preview", "test", "track_caller"]),
-                                ("#derive(Eq, ", ["Eq", "Hash", "Json", "Toml"]),
+                                ("#derive(Eq, ", ["Eq", "Hash", "Ord", "Json", "Toml"]),
                                 ("#allow(", ["early_defer", "primitive", "reentrancy", "unused_result"])):
             with self.subTest(typed=typed):
                 self.change(uri, typed + text)

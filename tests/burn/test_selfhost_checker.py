@@ -403,6 +403,12 @@ FIELD_MUTATOR_WARNINGS: dict[str, tuple[str, list[str]]] = {
         "    async fun count(var self, p: Pay) -> int {\n        if self.c.n > 9 {\n            return 0\n        }\n"
         "        let paid = await p.charge()\n        return self.c.bump() + 1\n    }\n}\n",
         ["warn 32 27 32:16-32:29 warning: 'self.c' was checked before an 'await' and is changed after it: another call to this actor may have changed it meanwhile"]),
+    # MYLA-2560: the change is made by a method declared after the async one
+    "in_a_method_declared_later": (_PAY + _COUNTER + _STALL +
+        "    async fun count(var self, p: Pay) -> int {\n        if self.c.n > 9 {\n            return 0\n        }\n"
+        "        let paid = await p.charge()\n        self.start()\n        return 1\n    }\n"
+        "    fun start(var self) {\n        self.again()\n    }\n    fun again(var self) {\n        self.c.reset()\n    }\n}\n",
+        ["warn 32 19 32:9-32:21 warning: 'self.c' was checked before an 'await' and is changed after it: another call to this actor may have changed it meanwhile"]),
     "quiet_check_again": (_PAY + _COUNTER + _STALL + _SELL.format(ret="int", none="0",
         body="        if self.items.len() > 0 {\n            let x = self.items.pop()\n            return x\n        }\n        return 0\n"),
         []),
@@ -561,7 +567,7 @@ SUPERSEDED: dict[str, str] = {
     "variant_needs_arguments": ("err 4 14 4:13-4:16 type: variant 'E.A' takes 1 argument(s); call it like 'E.A(...)'\n"
                                 "help - - -: as a value it is the function that builds it where a function type is "
                                 "expected: an argument, an annotated 'let', a field"),
-    "unit_test_144": "err 1 9 1:9-1:12 type: cannot derive 'Ord': only 'Eq', 'Hash', 'Json' and 'Toml' are derivable",
+    "unit_test_144": "err 2 1 2:1-2:20 type: cannot derive Ord for 'P': it isn't Eq; derive both, '#derive(Eq, Ord)', or write 'impl Eq for P'",
     "unit_test_156": "ok",
     # MYLA-379: a generic type derives `Eq` (its impl bounded by `T: Eq`)
     "derive_on_generic": "ok",
