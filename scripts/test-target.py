@@ -240,7 +240,7 @@ def main() -> int:
                     help="write there which tests ran and which were skipped, for scripts/ci_ran.py (MYLA-2558)")
     ap.add_argument("--one", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--report-to", help=argparse.SUPPRESS)
-    args = ap.parse_args()
+    args = ap.parse_intermixed_args()
     if args.target == "host":
         os.environ.pop("MYLA_TEST_TARGET", None)
     else:
