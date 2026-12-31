@@ -383,8 +383,10 @@ impl Engine {
     // row would go and scrolls while the pointer is near its top or bottom
     // edge (on the frame clock). The list's state and the gap's index (-1:
     // none).
-    priv fun list_drag(var self, eid: int, spec: ListSpec, given: ScrollState, cur: Rect, k: float, now: int64) -> (ScrollState, int) {
+    priv fun list_drag(var self, eid: int, spec: ListSpec, given: ScrollState, cur: Rect, e: Env) -> (ScrollState, int) {
         var st = given
+        let k = e.scale
+        let now = e.now
         if let Some(ro) = spec.reorder {
             let find = spec.find
             let kind = ro.kind
@@ -426,7 +428,7 @@ impl Engine {
             // (a grid has no place for a row between its own)
             return (st, -1)
         }
-        let gap = if w.keyboard { w.index.clamp(0, spec.count) } else { insertion_at(self.scroll, eid, info_of(spec), st, w.py) }
+        let gap = if w.keyboard { w.index.clamp(0, spec.count) } else { insertion_at(self.scroll, eid, info_of(spec, e), st, w.py) }
         self.scroll.dnd.index = gap
         return (st, gap)
     }

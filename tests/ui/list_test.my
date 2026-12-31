@@ -270,3 +270,64 @@ fun separators_and_the_selected_look_are_drawn() {
     t.expect_eq(lines, 7)
     t.expect_eq(marked, 1)
 }
+
+// ---- letters typed (MYLA-1356) ----------------------------------------------
+
+fun named(names: [str]) -> Shelf {
+    var s = shelf(0)
+    for i in 0..names.len() {
+        s.items.push(Item { id: i, name: names[i] })
+    }
+    return s
+}
+
+#test
+async fun letters_typed_select_the_next_row_that_starts_with_them() {
+    var names = ["Alder", "Birch", "beech", "New folder", "News"]
+    for i in 0..60 {
+        names.push(f"Oak {i}")
+    }
+    names.push("Bay")
+    var app = app_of(named(names))
+    await app.key(.Tab)
+    await app.send(Event.Text("b"))
+    t.expect_eq(app.model().selected, "1")
+    // within a second: more of the same name, the row picked still a match
+    app.advance(900)
+    await app.send(Event.Text("e"))
+    t.expect_eq(app.model().selected, "2")
+    // after it: another name, looked for below the row picked and round
+    app.advance(1100)
+    await app.send(Event.Text("b"))
+    t.expect_eq(app.model().selected, "65")
+    t.expect(app.exists(by.text("Bay")))
+    t.expect_eq(offset(app), f"0,{66 * 30 - 150}")
+    app.advance(1100)
+    await app.send(Event.Text("B"))
+    t.expect_eq(app.model().selected, "1")
+    // nothing starts so: the selection stays
+    app.advance(1100)
+    await app.send(Event.Text("x"))
+    t.expect_eq(app.model().selected, "1")
+}
+
+#test
+async fun a_space_is_part_of_a_name_only_while_one_is_typed() {
+    var app = app_of(named(["News", "New one", "New two", "Old", "Older", "Oldest", "Out"]))
+    await app.key(.Tab)
+    for s in ["n", "e", "w"] {
+        await app.send(Event.Text(s))
+    }
+    t.expect_eq(app.model().selected, "0")
+    await app.key(.Char(' '))
+    await app.send(Event.Text(" "))
+    await app.send(Event.Text("t"))
+    t.expect_eq(app.model().selected, "2")
+    t.expect_eq(offset(app), "0,0")
+    // later it turns the page
+    app.advance(1100)
+    await app.key(.Char(' '))
+    await app.send(Event.Text(" "))
+    t.expect_eq(app.model().selected, "2")
+    t.expect_eq(offset(app), "0,60")
+}

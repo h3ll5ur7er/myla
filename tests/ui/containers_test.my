@@ -214,6 +214,23 @@ async fun the_keys_expand_collapse_and_move() {
 }
 
 #test
+async fun letters_typed_select_a_node_shown() {
+    var app = files_app(false)
+    await app.key(.Tab)
+    await app.send(Event.Text("t"))
+    t.expect_eq(app.model().selected, "/tasks")
+    // the space opens it, unless it is typed in a name
+    await app.key(.Char(' '))
+    t.expect_eq(rows(app), 3)
+    app.advance(1100)
+    await app.key(.Char(' '))
+    t.expect_eq(rows(app), 4)
+    // its children are found now that they show
+    await app.send(Event.Text("g"))
+    t.expect_eq(app.model().selected, "/tasks/GUI")
+}
+
+#test
 async fun a_selected_node_that_is_hidden_takes_no_tree_key() {
     var app = files_app(false)
     await app.press(by.text("tasks"))

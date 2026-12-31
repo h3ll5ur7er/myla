@@ -927,6 +927,10 @@ impl Interaction {
                 return Some([])
             }
             Enter | Char(' ') => {
+                if key == Key.Char(' ') && self.finding(eid) {
+                    // a space in the name typed
+                    return Some([])
+                }
                 if has {
                     return Some(self.toggle(eid, k, !open))
                 }

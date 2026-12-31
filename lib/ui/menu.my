@@ -502,11 +502,16 @@ pub fun is_menu_key(k: Key, shift: bool) -> bool {
 #test(["Copy", "Cut", "Paste"], "pa", -1)[2]
 #test(["Copy", "Cut", "Paste"], "x", -1)[-1]
 pub fun type_ahead(titles: [str], typed: str, after: int) -> int {
-    let n = titles.len()
+    return type_ahead_in(titles.len(), (i: int) => titles[i], typed, after)
+}
+
+// `type_ahead` among `n` titles made as they are asked for (a list's rows):
+// none after the one found is.
+pub fun type_ahead_in(n: int, title: (int) -> str, typed: str, after: int) -> int {
     let want = typed.to_lower()
     for j in 1..n + 1 {
         let i = (after + j + n) % n
-        if titles[i].to_lower().starts_with(want) {
+        if title(i).to_lower().starts_with(want) {
             return i
         }
     }

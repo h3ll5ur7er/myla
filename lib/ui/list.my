@@ -13,8 +13,8 @@ import std.image as image
 import std.list as list_m
 from std.window import Key
 from .geometry import Rect, Size, Proposal, Alignment, INFINITY, rect, size, num
-from .theme import Color
-from .view import View, Kind, Env, Role, Action, view_of, zstack, hstack, vstack, empty, AccessState, state_bit, no_access
+from .theme import Color, light
+from .view import View, Kind, Env, Role, Action, view_of, zstack, hstack, vstack, empty, text, spacer, circle, button, with_env, no_action, env, AccessState, state_bit, no_access
 from .binding import Binding
 from .layout import Engine, Node, Op, Outline, Handler, layout_of
 from .element import Matcher, flatten
@@ -23,6 +23,8 @@ from .scroll import ScrollAxes, ScrollState, ScrollWorld, ScrollInfo, Placed, fr
 from .heights import RowHeights, RowIndex, row_heights, index_from, snapped_up
 from .dnd import Reorder, drag_row, insertion_index
 from .containers import TreeSpec
+from .menu import type_ahead_in, TYPE_AHEAD_NS
+from .local import local_child
 
 // A list's settings and the closures over its items (internal): how many
 // items, the height of a row (with `measured`, the guess for a row not
@@ -68,6 +70,8 @@ pub struct ListInfo {
     priv pick: Option<([str]) -> Action>,
     priv multiple: bool,
     priv columns: int,
+    // the text a row is found by (`row_name`), made when it is asked for
+    priv name_at: (int) -> str,
 }
 
 // Tab leaving a list at its last (`back`: first) row built (internal): the
@@ -339,9 +343,47 @@ fun current(info: ListInfo, cursor: int) -> int {
     return info.find(info.selected[^1])
 }
 
-pub fun info_of(spec: ListSpec) -> ListInfo {
+// The text the row `v` is found by when letters are typed: its
+// accessibility label, else the first text in it, in the environment `e`.
+#test(hstack { circle(); text("Copy"); text("ctrl+c") }, env(light(), 1.0, None))[Some("Copy")]
+#test(hstack { text("Copy") }.accessibility_label("Duplicate"), env(light(), 1.0, None))[Some("Duplicate")]
+#test(hstack { text("*").accessibility_hidden(); with_env((e) => button(f"at {e.scale:.0}", no_action())) }, env(light(), 2.0, None))[Some("at 2")]
+#test(hstack { text(""); spacer() }, env(light(), 1.0, None))[None]
+fun row_name(v: View, e: Env) -> Option<str> {
+    for m in v.mods {
+        match m {
+            AccessLabel(x) => { return Some(x) }
+            AccessHidden | Hidden => { return None }
+            _ => {}
+        }
+    }
+    match v.kind {
+        Text(s) => { return if s.len() > 0 { Some(s) } else { None } }
+        Said(m, _) => { return Some(e.lang.text(m)) }
+        Reader(f) => { return row_name(f(e), e) }
+        Local(s, _) => { return row_name(local_child(s, 0, None, None), e) }
+        Button(label, _, _) => { return row_name(label, e) }
+        Rich(Para(p), _) => { return Some(p.spans.map((s) => s.text).join("")) }
+        _ => {}
+    }
+    for k in v.children() {
+        if let Some(x) = row_name(k, e) {
+            return Some(x)
+        }
+    }
+    return None
+}
+
+// What the events need of the list `spec`, its rows placed in `e`.
+pub fun info_of(spec: ListSpec, e: Env) -> ListInfo {
+    // (a tree's row as the program builds it, without its mark)
+    let build = match spec.tree {
+        Some(TreeSpec { rows: Some(rs) }) => rs.build
+        _ => spec.build
+    }
     return ListInfo { count: spec.count, height: spec.row_height as float, measured: spec.measured, key_at: spec.key_at, find: spec.find,
-                      selected: spec.selected, pick: spec.pick, multiple: spec.multiple, columns: spec.columns }
+                      selected: spec.selected, pick: spec.pick, multiple: spec.multiple, columns: spec.columns,
+                      name_at: (i: int) => row_name(build(i), e).unwrap_or("") }
 }
 
 // The environment of the row `key`: on the selection's tint when it is
@@ -380,7 +422,7 @@ impl Engine {
         let h = spec.row_height as float
         let cols = spec.columns
         let rows = rows_of(spec.count, cols)
-        let info = info_of(spec)
+        let info = info_of(spec, e)
         // the row the item `i` is in, from the content's top
         let top_of = (i: int) => ((i / cols) as float) * h
         var st = self.scroll.states.get(eid).unwrap_or(fresh_state(ScrollAxes.Vertical))
@@ -416,7 +458,7 @@ impl Engine {
             st.y = ny
         }
         // a drag over the list: its edges scroll it, a gap opens (ui/dnd.my)
-        let (dragged, gap) = self.list_drag(eid, spec, st, cur, k, e.now)
+        let (dragged, gap) = self.list_drag(eid, spec, st, cur, e)
         st = dragged
         if gap >= 0 {
             st.content = size(cur.width, ((spec.count + 1) as float) * h)
@@ -563,7 +605,7 @@ impl Engine {
         let eid = v.eid
         let n = spec.count
         let guess = spec.row_height as float
-        let info = info_of(spec)
+        let info = info_of(spec, e)
         var st = self.scroll.states.get(eid).unwrap_or(fresh_state(ScrollAxes.Vertical))
         st.axes = ScrollAxes.Vertical
         // where the view was as the events left it: at its end, or at a row
@@ -706,7 +748,7 @@ impl Engine {
         // back in the world before the drag reads it (ui/dnd.my); only read
         // from here on
         self.scroll.heights[eid] = hs
-        let (dragged, gap) = self.list_drag(eid, spec, st, cur, k, e.now)
+        let (dragged, gap) = self.list_drag(eid, spec, st, cur, e)
         st = dragged
         var gap_h = 0.0
         if gap >= 0 {
@@ -987,7 +1029,14 @@ impl Interaction {
         if to < 0 {
             return None
         }
-        let acts = self.pick_row(eid, info, to, shift, false)
+        self.scroll.typed = ""
+        return Some(self.go_to_row(eid, info, st, to, shift, k))
+    }
+
+    // The row `to` of the list `eid` (of state `st`) picked and brought into
+    // view: the actions to fire.
+    priv fun go_to_row(var self, eid: int, info: ListInfo, st: ScrollState, to: int, range: bool, k: float) -> [Action] {
+        let acts = self.pick_row(eid, info, to, range, false)
         // the row picked brought into view now, so the rows built next
         // frame are the ones it shows (a measured row not built yet again
         // once it is measured: `RowHeights.reveal`)
@@ -996,6 +1045,44 @@ impl Interaction {
         let (nx, ny) = revealed(st, r, k)
         let moved = self.scroll.move_to(eid, nx, ny, k)
         self.changed = true
-        return Some(acts)
+        return acts
+    }
+
+    // Whether letters typed on the list `eid` are still looking for a row.
+    priv fun finding(self, eid: int) -> bool {
+        return self.scroll.typed.len() > 0 && self.scroll.typed_in == eid && self.now - self.scroll.typed_at <= TYPE_AHEAD_NS
+    }
+
+    // The text `s` typed on the focused list: the next row whose name starts
+    // with the letters typed within a second picked, as in a menu. None: no
+    // list with a selection has the focus.
+    priv fun list_text(var self, nodes: [Node], s: str, k: float) -> Option<[Action]> {
+        let i = find(nodes, self.marks.focused)
+        if i < 0 || nodes[i].disabled {
+            return None
+        }
+        let eid = nodes[i].eid
+        let Some(info) = self.scroll.lists.get(eid) else {
+            return None
+        }
+        let Some(st) = self.scroll.states.get(eid) else {
+            return None
+        }
+        if info.pick.is_none() || info.count == 0 {
+            return None
+        }
+        let fresh = !self.finding(eid)
+        if fresh && s == " " {
+            // (the space bar turns a page, or toggles a tree's node)
+            return Some([])
+        }
+        self.scroll.typed = if fresh { s } else { self.scroll.typed + s }
+        self.scroll.typed_at = self.now
+        self.scroll.typed_in = eid
+        let (cursor, _) = self.scroll.picks.get(eid).unwrap_or((-1, -1))
+        let at = current(info, cursor)
+        let name_at = info.name_at
+        let to = type_ahead_in(info.count, name_at, self.scroll.typed, if fresh { at } else { (at - 1).max(-1) })
+        return Some(if to >= 0 && to != at { self.go_to_row(eid, info, st, to, false, k) } else { [] })
     }
 }
