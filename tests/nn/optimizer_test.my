@@ -159,7 +159,8 @@ fun an_update_clips() {
         let b = g.param("b", tensor([1], [0.0]))
         let loss = g.mean(g.add(g.scale(a, 3.0), g.scale(b, 4.0)))
         g.backward(loss)
-        g.update(sgd(1.0).with_clip(longest as Real))
+        // (no limit, set or left: the gradients as they are)
+        g.update(if longest == 0.0 { sgd(1.0) } else { sgd(1.0).with_clip(longest as Real) })
         let (x, y) = (g.value(a).data[0], g.value(b).data[0])
         if (x - a_to as Real).abs() > 0.000001 || (y - b_to as Real).abs() > 0.000001 { t.fail(f"clipped to {longest}: {x}, {y}") }
     }

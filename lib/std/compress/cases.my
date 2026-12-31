@@ -339,7 +339,13 @@ fun sizes() {
     assert(deflate(n, 6).len() <= n.len() + 10, "noise is stored")
     assert(deflate(n, 0).len() == n.len() + 5, "level 0: one stored block")
     let big = noise(70000, 5)
-    assert(deflate(big, 0).len() == big.len() + 10, "level 0: blocks of 65535 bytes")
+    // a stored block holds 65,535 bytes at most; one that is full can't say
+    // yet that it is the last
+    for (size, blocks) in [(65534, 1), (65535, 2), (65536, 2)] {
+        let stored = deflate(big[:size], 0)
+        assert(stored.len() == size + 5 * blocks, f"level 0: {size} bytes in {stored.len()}")
+        assert(stored[:5] == (if blocks == 1 { [1u8, 254u8, 255u8, 1u8, 0u8] } else { [0u8, 255u8, 255u8, 0u8, 0u8] }), "its first block full")
+    }
     assert(gzip(prose) == gzip(prose, 6) && deflate(prose, -1) == deflate(prose, 6), "the default level, 6")
     assert(deflate(prose, 12) == deflate(prose, 9), "above 9: 9")
 }

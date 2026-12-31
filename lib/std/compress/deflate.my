@@ -1043,6 +1043,7 @@ pub fun deflate(b: [uint8], level: int = 6) -> [uint8] {
 // fast, 9 small, 0 doesn't compress.
 #test(bytes_m.from_str(""), 6)[unhex("1f8b08000000000000ff03000000000000000000")]
 #test(bytes_m.from_str("hello\n"), 9)[unhex("1f8b08000000000002ffcb48cdc9c9e7020020303a3606000000")]
+#test(bytes_m.from_str("hello\n"), 1)[unhex("1f8b08000000000004ffcb48cdc9c9e7020020303a3606000000")]
 pub fun gzip(b: [uint8], level: int = 6) -> [uint8] {
     return compress(b, GZIP, level)
 }
@@ -1052,6 +1053,10 @@ pub fun gzip(b: [uint8], level: int = 6) -> [uint8] {
 #test(bytes_m.from_str(""), 6)[unhex("789c030000000001")]
 #test(bytes_m.from_str("hello"), 0)[unhex("7801010500faff68656c6c6f062c0215")]
 #test(bytes_m.from_str("hello"), 6)[unhex("789ccb48cdc9c90700062c0215")]
+#test(bytes_m.from_str("hello"), 1)[unhex("7801cb48cdc9c90700062c0215")] // the header says how hard it tried, as zlib's
+#test(bytes_m.from_str("hello"), 2)[unhex("785ecb48cdc9c90700062c0215")]
+#test(bytes_m.from_str("hello"), 5)[unhex("785ecb48cdc9c90700062c0215")]
+#test(bytes_m.from_str("hello"), 7)[unhex("78dacb48cdc9c90700062c0215")]
 #test(list_m.filled(300, 97u8), -1)[unhex("789c4b1c05440300d8a871ad")]
 pub fun zlib_compress(b: [uint8], level: int = 6) -> [uint8] {
     return compress(b, ZLIB, level)
