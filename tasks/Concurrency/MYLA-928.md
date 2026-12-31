@@ -2,7 +2,7 @@
 id: MYLA-928
 title: "Every worker maps about 24 MiB of address space as it starts, so a many-CPU machine under an address-space limit runs out before the program allocates"
 type: bug
-status: review
+status: done
 priority: low
 labels: [runtime, memory, concurrency]
 ---
@@ -20,7 +20,7 @@ At 4 workers `/proc/<pid>/maps` holds one 32 MiB, four 16 MiB (`CHUNK`) and thre
 
 The test now pins its program to 4 workers (`MYLA_THREADS=4`), as it is about `max_output`, not about workers.
 
-- [ ] A worker's heap chunk mapped on its first allocation, not as it starts (and its stack smaller, or grown as it is used, where the platform allows)
+- [x] A worker's heap chunk mapped on its first allocation, not as it starts (and its stack smaller, or grown as it is used, where the platform allows)
 - [ ] Or workers started as tasks need them, up to `workers_count()`
 - [ ] A test: an idle program with `MYLA_THREADS=64` under `RLIMIT_AS` of 256 MiB runs
 
@@ -34,3 +34,5 @@ The test now pins its program to 4 workers (`MYLA_THREADS=4`), as it is about `m
 ## Evidence
 
 **Board audit, 2026-12-03:** moved from `in-progress` to `review`. Lane T fixed the heap-chunk half (idle workers no longer allocate, with MYLA-887) and filed the rest explicitly as MYLA-1030 ("Open: the second box and the test, in MYLA-1030"). Remainder split: MYLA-1030.
+
+Reviewed 2026-12-31 (D975): Idle program: 16 workers 271,732 kB VmSize (501,104 before), 64 workers under 256 MiB still "out of memory"; boxes 2 and 3 are MYLA-1030's (backlog). No test holds that an idle worker maps no chunk.
