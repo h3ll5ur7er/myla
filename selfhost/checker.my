@@ -3984,7 +3984,11 @@ impl Checker {
             if si >= 0 { return Ok(Type.TStruct(name, none_args)) }
             return Ok(Type.TEnum(name, none_args))
         }
-        if args.len() > 0 { return Err(self.not_a_type(name, ln, cl, sp, format("type '{}' is not generic (it takes no type arguments)", name))) }
+        if args.len() > 0 {
+            // "not generic" of a type there is; a name of none is unknown
+            let known = name == "int" || name == "float" || self.alias_idx(name) >= 0 || match prim_type(name) { Some(t) => true, None => false }
+            return Err(self.not_a_type(name, ln, cl, sp, if known { format("type '{}' is not generic (it takes no type arguments)", name) } else { "" }))
+        }
         match prim { Some(t) => { return Ok(t) }, None => {} }
         if self.alias_idx(name) >= 0 {
             match self.alias_cache_get(name) {

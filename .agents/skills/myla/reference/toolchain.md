@@ -196,8 +196,8 @@ geo = { git = "https://example.org/geo.git", tag = "v1.2" }      # or branch = "
 ## REPL (`myla repl [--stdlib d] [--package n=d]`)
 
 - Prompts `myla> ` and `...   ` on stderr; values and output on stdout. An input continues while a bracket is open.
-- An input starting with `fun`, `struct`, `enum`, `impl`, `trait`, `const`, `typealias`, `import`, `from`, `pub` or `#` is a declaration and joins the session; anything else is statements, run once in a scope holding earlier variables (a later `let` may shadow). A final expression's value is shown as source (`"hi"`, `[1, 2]`, `Some(1.5)`, `P { x: 1 }`); `let` shows nothing.
-- `actor` and `async fun` can't be declared (they parse as statements: `parse error: expected an expression, found 'actor'`).
+- An input starting with a declaration (all a file takes: `async fun`, `actor` and `view` too; `parser.begins_declaration`) joins the session; anything else is statements, run once in a scope holding earlier variables (a later `let` may shadow). A final expression's value is shown as source (`"hi"`, `[1, 2]`, `Some(1.5)`, `P { x: 1 }`); `let` shows nothing.
+- `await` runs at the prompt. Child tasks (`async let`) end with the input that starts them, their results still awaitable later; actors, channels and notifiers live on. A `defer` runs as its input ends.
 - No `:commands`. End: Ctrl-D on an empty line (or end of piped input), status 0; `exit(n)` ends with `n`. On a terminal: line editing and history (std.term); Ctrl-C drops the current input. Errors are reported against `<input>:line:col` and leave the session unchanged.
 
 ## Environment variables

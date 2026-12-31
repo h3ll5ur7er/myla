@@ -1,7 +1,7 @@
 // dwarf.my -- the fixed parts of the DWARF debug information `-g` emits:
 // LEB128 numbers, the abbreviation table, strings and references (MYLA-66).
 //
-// Mirrors src/myla/compiler/dwarf.py; the code generator (codegen.my) builds
+// The code generator (codegen.my) builds
 // the compile unit's DIEs with these. See docs/Development/Debugging.md.
 //
 // The same DWARF goes into an ELF object (Linux) and into a COFF one

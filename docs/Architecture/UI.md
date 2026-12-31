@@ -1311,4 +1311,4 @@ async fun main() {
 A view's own state ([[#a-views-own-state]]) isn't in `app.model()`. A test reads its effect in the semantic tree first; `app.local<T>(q, name)` reads the slot `name` around the element `q` finds (the nearest slot of that name enclosing it, through `Semantic.node` and the nodes' parents), else the first inside it, decoded as a `T` (its initial value until a write; None for none), and `app.set_local(q, name, v)` sets it as a write would, the views matched again without `body` (D398, [[MYLA-1475]]; `tests/ui/local_test.my`).
 ## What it doesn't do yet
 
-A list's sections and sticky headers ([[MYLA-1226]]), a test's picture found beside its file ([[MYLA-1277]]), formats other than text on the clipboard and X11's `PRIMARY` ([[MYLA-1456]]), recording a session as requests by query ([[MYLA-1556]]), right-to-left text. See the tasks for what each step left.
+A list's sections ([[MYLA-1444]]) and sticky headers ([[MYLA-1445]]), formats other than text on the clipboard, X11's `PRIMARY` ([[MYLA-1456]]), right-to-left text ([[MYLA-1650]], [[MYLA-1651]]). See the tasks for what each step left.

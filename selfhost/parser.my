@@ -1,18 +1,17 @@
-// parser.my — the Myla parser (mirror of src/myla/parser.py).
+// parser.my — the Myla parser.
 //
-// Recursive descent with a layered precedence grammar. A syntax error is
-// Python's ParseError: `fail` keeps it as pending (message and position as in
-// parser.py) and jumps to EOF, where every loop ends, so the parse unwinds as
-// Python's exception does. A block, an impl or trait body and the program are
-// where Python catches it: after the statement, member or declaration, they
-// record the pending error, go back to where it was found and skip to the next
-// one (`recovered`, `sync`), up to MAX_ERRORS errors (MYLA-65, D80). Every node is stamped with a unique NodeId and the
-// 1-based source position of the token Python's `.at(...)` uses, so the checker
-// reproduces diagnostic positions byte-for-byte, and with the range of the
-// tokens consumed for it (MYLA-65): from its position, or from where its left
-// operand began, to the end of the last token consumed when it is built.
-// Parser desugarings are preserved exactly: `|>` -> Call, `return a, b` -> Return(TupleLit), adjacent
-// `<`/`>` -> shift Binary, char literal -> IntLit(is_char=true).
+// Recursive descent with a layered precedence grammar. A syntax error unwinds
+// the parse: `fail` keeps it as pending and jumps to EOF, where every loop
+// ends. A block, an impl or trait body and the program are where it is
+// caught: after the statement, member or declaration, they record the pending
+// error, go back to where it was found and skip to the next one (`recovered`,
+// `sync`), up to MAX_ERRORS errors (MYLA-65, D80). Every node is stamped with
+// a unique NodeId and the 1-based source position its diagnostics name, and
+// with the range of the tokens consumed for it (MYLA-65): from its position,
+// or from where its left operand began, to the end of the last token consumed
+// when it is built. Parser desugarings are preserved exactly: `|>` -> Call,
+// `return a, b` -> Return(TupleLit), adjacent `<`/`>` -> shift Binary, char
+// literal -> IntLit(is_char=true).
 
 from .tokens import Token, TokenKind, Diag, SrcSpan, MAX_ERRORS, no_span
 from .lexer import lex, lex_with, lex_qualified, lex_lazy, lex_part
@@ -283,6 +282,29 @@ fun is_decl_start(k: TokenKind) -> bool {
     return k == TokenKind.FUN || k == TokenKind.ACTOR || k == TokenKind.ASYNC || k == TokenKind.STRUCT || k == TokenKind.ENUM || k == TokenKind.IMPL || k == TokenKind.TRAIT || k == TokenKind.TYPEALIAS || k == TokenKind.CONST || k == TokenKind.IMPORT || k == TokenKind.FROM || k == TokenKind.PUB || k == TokenKind.HASH
 }
 
+// Whether `src` begins with a declaration, not a statement: what an input of
+// the REPL is (MYLA-2554). `async let` and `async () => …` are none, and
+// `view` is one before a name and `(` only.
+#test("fun f() {}")[true]
+#test("\npub struct P {}")[true]
+#test("#test(1)[2]\nfun f(x: int) -> int { return x + 1 }")[true]
+#test("actor A { n: int }")[true]
+#test("async fun f() {}")[true]
+#test("view v() { body { spacer() } }")[true]
+#test("async let x = f()")[false]
+#test("async () => await f()")[false]
+#test("view(x)")[false]
+#test("let x = 1")[false]
+#test("f(1)")[false]
+#test("\"")[false] // doesn't lex
+pub fun begins_declaration(src: str) -> bool {
+    var p = parser_on(src)
+    if p.toks.len() == 0 { return false }
+    p.skip_newlines()
+    if p.check(TokenKind.ASYNC) { return p.peek_kind_at(1) == TokenKind.FUN }
+    return is_decl_start(p.peek().kind) || p.at_view()
+}
+
 // The tokens that begin a statement other than an expression.
 #test(TokenKind.RETURN)[true]
 #test(TokenKind.IDENT)[false]
@@ -299,7 +321,7 @@ fun has_kind(ks: [TokenKind], k: TokenKind) -> bool {
 
 // `opens`, the brackets open while skipping tokens, after `k`: an opening
 // one is pushed; a closing one pops back to its partner, or is ignored
-// without one (parser.py: _nest).
+// without one.
 #test([TokenKind.LBRACE], TokenKind.LPAREN)[[TokenKind.LBRACE, TokenKind.LPAREN]]
 #test([TokenKind.LBRACE, TokenKind.LPAREN], TokenKind.RBRACE)[[]]
 #test([TokenKind.LBRACE], TokenKind.RPAREN)[[TokenKind.LBRACE]]
@@ -671,7 +693,7 @@ impl Parser {
         return k == TokenKind.NEWLINE || k == TokenKind.SEMI
     }
 
-    // Skip from the error to where a `mode` can begin (parser.py: _sync). The
+    // Skip from the error to where a `mode` can begin. The
     // brackets opened since `start` and not closed are tracked, so a
     // construct spanning lines is skipped whole. It stops at EOF; at a line
     // starting a declaration (for a member or a declaration only with no
