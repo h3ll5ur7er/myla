@@ -91,6 +91,22 @@ A pass that acts wrongly gives a wrong program, so its cases are above all progr
 
 Where many small functions ask the same question of every instruction (`only_reads`, `is_word_atomic`), one case a question lists all for which it holds (`insts_that` of [[selfhost/ir.my]]), and what an instruction reads and writes is compared with the temporaries its text names (`misread`).
 
+### A reader of what others send
+
+Its cases for good input are the easy half. The other half ([[MYLA-2595]], which found four bugs so):
+
+- **Every prefix of a good input**, in a loop: `refuses_values_cut_short` of [[lib/std/dbus/cases.my]] cuts ten messages after each byte, and each cut has to give the same error, never a runtime error.
+- **A limit's last value and the first past it**, whole and cut where a line or a number ends: `limits_at_their_ends` of [[lib/std/http/cases.my]] found that a line at its limit was refused when its CR and its LF came apart. A limit of 64 MiB is asked of the function that compares, with a length and without the bytes.
+- **What is written at the limit is read back, and one more is refused on both sides.** A writer and a reader that count differently pass every round trip below the limit.
+- **Bytes that all differ**, written down in the test: with 0 or 7 in most places, a shift by the wrong number or the other byte order gives the same.
+- **The set a class or a range lets in, all 256 of it** as text (`class_bytes` of [[lib/std/regex/cases.my]]: `48-57 65-90 95 97-122`), in place of a few members.
+
+### Tasks: count, don't time
+
+"At most three at once" holds for a pool that runs one. A gate that opens when three tasks have come to it makes it exact: with fewer at once the program stops with "every task waits for another one", with more the count says so. A task that waits for a notifier nobody wakes ends only by being cancelled, so whoever returns after it has cancelled it ([[tests/burn/concurrency_stress/t48_what_ends_and_what_is_left.my]]). Neither needs a sleep, and the same numbers come out on 1, 4 and 16 workers.
+
+Where the thing tested is a time limit of a server, the test sets the limits it doesn't test far beyond its own patience (`NEVER_MS` of `test_http`): a held worker is then an answer that doesn't come, not one that comes late.
+
 ### A case that passes for the wrong reason
 
 `BigInt.cmp` compares the signs first, then the sizes. Its case for the signs was -7 and 2, expected -1. Without the comparison of signs the sizes give 7 > 2, turned round for a negative number: -1 as well. The case that tells the two apart has the smaller size on the negative side:
@@ -135,6 +151,8 @@ Measured on 2026-12-31 at `9e44a8aa`, seed 1, 40 faults a module (60 for std.pat
 `menu` and `interp` stopped at the time limit. `anf`, `url`, `rename` and `ebnf` are as they were found; after their repair they are at 33, 38, 38 and 38. Since [[MYLA-2592]] the optimizer's passes are at (before): `lowbits` 36 (27), `ranges` 39 (35), `rechecks` 35 (21), `ir` 39 (29), `fieldloads` 32 (20), `vector_values` 36 (27), `loopchecks` 32 (20), `partmoves` 34 (24), `anf` 38 (33), `vectors` 30 (it had no case); what is left there was read and is nearly all equivalent but for `loopchecks` and `vectors`, whose rest `test_loop_checks` and `test_simd` run as programs.
 
 The survivors were sorted by reading the line, not by proof: of the 522, about 100 change nothing, about 110 are in functions whose cases miss them, and about 310 are gaps.
+
+Since [[MYLA-2595]], of 120 faults a module (before): `dbus/wire` 117 (96), `http/parser` 110 (94), `data/yaml` 110 (99), `regex/syntax` 116 (100), `compress/deflate` 85 (82), `time/time` 117 (107), `args` 117 (105), `task` 104 (82), `lib/nn/optim` 113 (98). What is left there is equivalent, but for `deflate`, whose thresholds need more input than a case should have; `test_compress` has it.
 
 What the burn suites add, on what the cases left of five modules:
 

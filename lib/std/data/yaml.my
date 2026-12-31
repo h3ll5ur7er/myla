@@ -1231,6 +1231,7 @@ pub fun resolve(text: str) -> Yaml {
 #test(Yaml.List([Yaml.Map([("k", Yaml.Str("v")), ("size", Yaml.Float(2.0))]), Yaml.List([Yaml.Bool(true)])]))["- k: v\n  size: 2.0\n- - true\n"]
 #test(Yaml.Map([("e", Yaml.Map([])), ("l", Yaml.List([]))]))["e: {}\nl: []\n"]
 #test(Yaml.Str("plain text"))["plain text\n"]
+#test(Yaml.Str("\"a"))["\"\\\"a\"\n"] // the first character escaped
 #test(Yaml.Str("123"))["\"123\"\n"]
 #test(Yaml.Str("on"))["\"on\"\n"]
 #test(Yaml.Str("a: b\n\tc \"d\""))["\"a: b\\n\\tc \\\"d\\\"\"\n"]
@@ -1804,6 +1805,87 @@ pub fun from_json(j: Json) -> Yaml {
 #test("a: 1\n...\n...\n")["{\"a\":1}"] // a second '...' starts no document
 #test("a: 1\n...\n# c\n...\n")["{\"a\":1}"]
 #test("a: 1\n...\nb\n")["3:1: multiple documents are not supported"]
+#test("a: @x")["1:4: an unexpected character"] // each character that starts no plain scalar, or only before another
+#test("- `x")["1:3: an unexpected character"]
+#test("[%x]")["1:2: an unexpected character"]
+#test("a: ]x")["1:4: an unexpected character"]
+#test("{]}")["1:2: an unexpected character"]
+#test("a: }x")["1:4: an unexpected character"]
+#test("a: ,x")["1:4: an unexpected character"]
+#test("[,]")["1:2: an unexpected character"]
+#test("a: >x")["1:5: an invalid block scalar header"]
+#test("a: #x")["{\"a\":null}"]
+#test("- -x")["[\"-x\"]"]
+#test("[-]")["1:2: an unexpected character"]
+#test("[?x]")["[\"?x\"]"]
+#test("a: :x")["{\"a\":\":x\"}"]
+#test("{:a}")["{\":a\":null}"]
+#test("[a:]")["[{\"a\":null}]"]
+#test("{=}")["{\"=\":null}"]
+#test("k:\n-a: 1\n")["{\"k\":null,\"-a\":1}"] // a `-` at the key's column that is no entry's, then some that are
+#test("k:\n-\n")["{\"k\":[null]}"]
+#test("- \n- b\n")["[null,\"b\"]"]
+#test("- - \n")["[[null]]"]
+#test("a: 1\n---x: 1\n")["{\"a\":1,\"---x\":1}"]
+#test("a: 1\n---")["2:1: multiple documents are not supported"]
+#test("a: b\n\n\n  c\n")["{\"a\":\"b\\n\\nc\"}"] // a plain scalar's next line
+#test("a: b\n \n\t\n  c\n")["{\"a\":\"b\\n\\nc\"}"]
+#test("a: b\n  # c\n")["{\"a\":\"b\"}"]
+#test("a: b\n  # c\n  d: e\n")["3:3: bad indentation"]
+#test("[a\n  b,\n c]")["[\"a b\",\"c\"]"]
+#test("[a\n, b]")["[\"a\",\"b\"]"]
+#test("{a\n: b}")["{\"a\":\"b\"}"]
+#test("a: [b\n#x\n b]")["3:2: ',' or the closing bracket expected in a flow collection"]
+#test("x\n# c\ny\n")["3:1: an unexpected character"]
+#test("a: |0\n x\n")["1:5: an invalid block scalar header"] // a block scalar's header, and the line that ends it
+#test("a: |1\n x\n")["{\"a\":\"x\\n\"}"]
+#test("a: |9\n         x\n")["{\"a\":\"x\\n\"}"]
+#test("a: |12\n x\n")["1:6: an invalid block scalar header"]
+#test("a: |-2\n   x\n")["{\"a\":\" x\"}"]
+#test("a: |2-\n   x\n")["{\"a\":\" x\"}"]
+#test("a: |+-\n x\n")["1:6: an invalid block scalar header"]
+#test("a: |--\n x\n")["1:6: an invalid block scalar header"]
+#test("a: | # c\n x\n")["{\"a\":\"x\\n\"}"]
+#test("a: |# c\n x\n")["1:5: an invalid block scalar header"]
+#test("a:\n  b: |\n    x\n  c: 1\n")["{\"a\":{\"b\":\"x\\n\",\"c\":1}}"]
+#test("a:\n  b: |\n    x\n   y\n")["4:4: bad indentation"]
+#test("a: |\n    x\n  y: 1\n")["3:3: bad indentation"]
+#test("a: |\n x\n\ty\n")["3:2: a tab in indentation"]
+#test("[")["1:1: a flow collection without its closing bracket"] // cut short, or closed by another
+#test("[a,")["1:1: a flow collection without its closing bracket"]
+#test("{a:")["1:1: a flow collection without its closing bracket"]
+#test("{a: [b}")["1:7: ',' or the closing bracket expected in a flow collection"]
+#test("a: \"x")["1:4: a quoted scalar without its closing quote"]
+#test("a: 'it''s")["1:4: a quoted scalar without its closing quote"]
+#test("\"\\")["1:2: an invalid escape in a double-quoted scalar"]
+#test("\"\\x4\"")["1:2: an invalid escape in a double-quoted scalar"]
+#test("\"\\u12\"")["1:2: an invalid escape in a double-quoted scalar"]
+#test("\"a\n---\nb\"")["1:1: a quoted scalar without its closing quote"]
+#test("[a\n---\n]")["1:1: a flow collection without its closing bracket"]
+#test("\"\\uD800\"")["1:2: an invalid escape in a double-quoted scalar"]
+#test("\"\\U0010FFFF\"")["\"\u{10FFFF}\""]
+#test("\"\\U00110000\"")["1:2: an invalid escape in a double-quoted scalar"]
+#test("{a: 1, a: 2}")["1:8: a key the mapping already has"]
+#test("{a, a}")["1:5: a key the mapping already has"]
+#test(": 1\n: 2\n")["2:1: a key the mapping already has"]
+#test("- a: 1\n  b: 2\n  a: 3\n")["3:3: a key the mapping already has"]
+#test("a: 'x\ny'")["2:1: bad indentation"] // a line under what it goes on with
+#test("a: [b,\nc]")["2:1: bad indentation"]
+#test("a: [b,\n\tc]")["2:1: a tab in indentation"]
+#test("a:\n   - b\n  - c\n")["3:3: bad indentation"]
+#test("a:\n  - b\n   - c\n")["{\"a\":[\"b - c\"]}"]
+#test("a:\n  - b\n - c\n")["3:2: bad indentation"]
+#test("a: [b] c")["1:8: an unexpected character"]
+#test("a: 'b' c")["1:8: an unexpected character"]
+#test("a: - b")["1:4: a block collection can't start on the line of its key"]
+#test("a: 'x\r\n\r\n  y'\r\nb: 1\r\n")["{\"a\":\"x\\ny\",\"b\":1}"] // CRLF, and CR alone
+#test("a: 1\rb: |\r x\r\r y\rc: 2")["{\"a\":1,\"b\":\"x\\n\\ny\\n\",\"c\":2}"]
+#test("a: 1\r\nb: 2\rc: é\nd: @")["4:4: an unexpected character"]
+#test("a, b: c]")["{\"a, b\":\"c]\"}"] // outside brackets, `,` and `]` are text
+#test("'a''b''''c'")["\"a'b''c\""]
+#test("a: 'x\r\n y'\r\n")["{\"a\":\"x y\"}"]
+#test("'x \t\n y'")["\"x y\""] // the blanks beside a fold go
+#test("a: b\n  :x\n")["{\"a\":\"b :x\"}"] // a `:` that starts a line, but no value
 fun json_text(text: str) -> str {
     return match parse(text) {
         Ok(v) => json_m.to_string(to_json(v))
@@ -1831,5 +1913,37 @@ fun nesting_limit() {
     match parse("- ".repeat(101) + "x") {
         Ok(_) => assert(false, "parsed")
         Err(e) => assert(e.kind == YamlErrorKind.TooDeep, f"{e}")
+    }
+}
+
+// Siblings aren't nested, however many: each collection's end gives back
+// its level.
+#test
+fun levels_given_back() {
+    for entry in ["- a: 1\n", "- - 1\n", "- [1]\n", "- {a: 1}\n"] {
+        match parse(entry.repeat(150)) {
+            Ok(v) => assert(v.as_list().expect("a list").len() == 150, entry)
+            Err(e) => assert(false, f"{entry}: {e}")
+        }
+    }
+}
+
+// A key again, wherever the first is and however many come between: a
+// mapping looks its keys up another way once it has eight.
+#test
+fun repeated_keys() {
+    for n in [1, 7, 8, 9, 12] {
+        var text = ""
+        for i in 0..n {
+            text = text + f"k{i}: {i}\n"
+        }
+        match parse(text) {
+            Ok(v) => assert(v.as_map().expect("a mapping").len() == n, f"{n} keys")
+            Err(e) => assert(false, f"{n} keys: {e}")
+        }
+        for i in 0..n {
+            let want = YamlError { kind: YamlErrorKind.DuplicateKey, line: n + 1, col: 1 }
+            assert(parse(text + f"k{i}: again\n") == Err(want), f"k{i} after {n} keys")
+        }
     }
 }

@@ -194,6 +194,24 @@ EXPECTED = {
     # and a struct's plain methods behind one change the holder's value
     "t47_a_shared_service_behind_an_object": (
         'an actor: 320 right, 320 in all\n9 keys, 640 rows, 640 saves\na struct with an actor: 320 right, 320 in all\ntwo of them: 160 right, 160 in all\nan actor over an actor: 100 right, 100 in all\n2 2\nhub: 320 steps, 320 rows, true\n', 0),
+    # 48. what starts, ends and is left over, counted behind gates instead of
+    # timed (MYLA-2595): a group and a pool run as many at once as their
+    # limits say, no fewer, and with a limit of one in the order they were
+    # spawned; whoever loses to `first`, `timeout` or `cancel_all` was
+    # cancelled and has ended; every permit ends one wait, every `close`
+    # every wait, and what was sent before is still there
+    "t48_what_ends_and_what_is_left": (
+        "group of 40, limit 0: sum 780, 40 came, at most 40 at once\n"
+        "group of 100, limit 4: sum 4950, 100 came, at most 4 at once\n"
+        "group of 50, limit 1: sum 1225, 50 came, at most 1 at once, in order true\n"
+        "cancel_all: 200 results, 200 ended, 200 cancelled\n"
+        "first: 50 right, 50 with the others cancelled and ended\n"
+        "timeout: 40 late, 40 in time, 80 ended, 40 cancelled\n"
+        "pool of 8: 8 jobs, at most 8 at once, results in order true\n"
+        "pool of 3: 60 jobs, at most 3 at once, results in order true\n"
+        "pool of 100: 7 jobs, at most 7 at once, results in order true\n"
+        "permits: 1600 waits woken, one left false\n"
+        "closed: 75 waits ended, 5 values left, then 0\n", 0),
 }
 
 # program -> what it writes to standard error (the others write nothing

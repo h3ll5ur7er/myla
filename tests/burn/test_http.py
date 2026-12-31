@@ -856,7 +856,15 @@ async fun main() {
 # How long TIME_SERVER runs at most, in ms, should its test not end it: long
 # past what any test needs, on a busy machine too (one of 10 s cut a slow
 # reader's response there)
-AT_MOST = "60000"
+AT_MOST = "600000"
+
+# A server's time limit, in ms, that no test reaches: what holds a worker holds
+# it that long. So a request answered within a client's own SOON was answered
+# by a worker nothing held, whatever the machine took for it; one that a held
+# worker keeps from its answer fails by its client's timeout (MYLA-2600: with
+# limits of 5 s and answers wanted within one, a busy machine failed both ways)
+NEVER_MS = "120000"
+SOON = 40       # seconds
 
 
 def ask_to_stop(port: int) -> None:
@@ -1081,11 +1089,10 @@ class TimeLimits(unittest.TestCase):
             # they are closed without an answer, and a request is served
             idle = [socket.create_connection(("127.0.0.1", port), timeout=10) for _ in range(2)]
             time.sleep(0.1)
-            out, took = quick_get(port, timeout=5)
+            out, _ = quick_get(port, timeout=SOON)
             self.assertTrue(out.startswith(b"HTTP/1.1 200 OK\r\n"), out)
-            self.assertLess(took, 2.5)
             for s in idle:
-                self.assertEqual(end_of(s, 3)[0], b"")
+                self.assertEqual(end_of(s, SOON)[0], b"")
                 s.close()
             # two clients that never read an 8 MiB response hold both
             # workers until write_ms passes without progress
@@ -1097,7 +1104,7 @@ class TimeLimits(unittest.TestCase):
                 s.sendall(b"GET /big HTTP/1.1\r\nHost: x\r\n\r\n")
                 hold.append(s)
             time.sleep(0.2)
-            out, took = quick_get(port, timeout=8)
+            out, _ = quick_get(port, timeout=SOON)
             self.assertTrue(out.startswith(b"HTTP/1.1 200 OK\r\n"), out)
             # read them once the server has closed both (it keeps its
             # listener only): reading is progress, and a holder read before
@@ -1140,8 +1147,10 @@ class TimeLimits(unittest.TestCase):
         # them all. A response that doesn't go out at once waits parked
         # until its socket takes more, holding no worker: two slow readers
         # of 8 MiB and two of a 3 MiB file beside a 4-worker server, and a
-        # request on a connection of its own is answered at once; each
-        # slow reader then gets its whole response, on a connection kept.
+        # request on a connection of its own is answered; each slow reader
+        # then gets its whole response, on a connection kept. (No limit of
+        # the server's ends within the test, NEVER_MS: the fourth reader has
+        # idled as long as the three before it took, MYLA-2600.)
         data = bytes((i * 7 + (i >> 9)) & 255 for i in range(3 * 1024 * 1024 + 123))
 
         def check(port, big_file):
@@ -1149,19 +1158,16 @@ class TimeLimits(unittest.TestCase):
             for i in range(4):
                 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-                s.settimeout(20)
+                s.settimeout(SOON)
                 s.connect(("127.0.0.1", port))
                 path = b"/big" if i % 2 == 0 else b"/file?p=" + urllib.parse.quote(big_file).encode()
                 s.sendall(b"GET " + path + b" HTTP/1.1\r\nHost: x\r\n\r\n")
                 slow.append(s)
             time.sleep(0.3)
-            took = []
             for _ in range(3):
-                out, t = quick_get(port, timeout=5)
+                out, _ = quick_get(port, timeout=SOON)
                 self.assertTrue(out.startswith(b"HTTP/1.1 200 OK\r\n"), out)
-                took.append(t)
                 time.sleep(0.2)
-            self.assertLess(max(took), 1.0, took)
             for i, s in enumerate(slow):
                 r = recv_response(s)
                 head, _, body = r.partition(b"\r\n\r\n")
@@ -1171,7 +1177,7 @@ class TimeLimits(unittest.TestCase):
                 else:
                     self.assertEqual((len(body), body == data), (len(data), True), head[-200:])
                 s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-                out, _ = end_of(s, 5)
+                out, _ = end_of(s, SOON)
                 self.assertTrue(out.startswith(b"HTTP/1.1 200 OK\r\n") and out.endswith(b"\r\n\r\nok"), out)
                 s.close()
 
@@ -1179,7 +1185,7 @@ class TimeLimits(unittest.TestCase):
             big_file = os.path.join(tmp, "big.bin")
             with open(big_file, "wb") as f:
                 f.write(data)
-            for name, (argv, exe) in self.forms(tmp, ["4", "-", "5000", "5000", "5000"]).items():
+            for name, (argv, exe) in self.forms(tmp, ["4", "-", NEVER_MS, NEVER_MS, NEVER_MS]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, lambda port: check(port, big_file))
 
@@ -1193,7 +1199,7 @@ class TimeLimits(unittest.TestCase):
         # with a receive buffer of 64 KiB, asked one after another and read
         # in that order: the first parked, the second past the room, the
         # third too, which held the last worker. Each comes whole (before:
-        # the first after write_ms, 5 s, the others cut, 6 runs of 6).
+        # the first after write_ms, then 5 s, the others cut, 6 runs of 6).
         size = 16 << 20
 
         def check(port):
@@ -1201,7 +1207,7 @@ class TimeLimits(unittest.TestCase):
             for _ in range(3):
                 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
-                s.settimeout(30)
+                s.settimeout(SOON)
                 s.connect(("127.0.0.1", port))
                 s.sendall(b"GET /huge HTTP/1.1\r\nHost: x\r\n\r\n")
                 socks.append(s)
@@ -1214,7 +1220,7 @@ class TimeLimits(unittest.TestCase):
                 s.close()
 
         with tempfile.TemporaryDirectory() as tmp:
-            for name, (argv, exe) in self.forms(tmp, ["2", "-", "5000", "5000", "5000", "100",
+            for name, (argv, exe) in self.forms(tmp, ["2", "-", NEVER_MS, NEVER_MS, NEVER_MS, "100",
                                                       "10000000"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, check)
@@ -1239,12 +1245,10 @@ class TimeLimits(unittest.TestCase):
                 cases = [c for c in cases if c[0] != "fifo"]
             for name, want in cases:
                 path = urllib.parse.quote(os.path.join(d, name)).encode()
-                with socket.create_connection(("127.0.0.1", port), timeout=3) as s:
-                    t0 = time.monotonic()
+                with socket.create_connection(("127.0.0.1", port), timeout=SOON) as s:
                     s.sendall(b"GET /file?p=" + path + b" HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-                    out, _ = end_of(s, 3)
+                    out, _ = end_of(s, SOON)
                     self.assertTrue(out.startswith(want), (name, out))
-                    self.assertLess(time.monotonic() - t0, 2, name)
                     if name == "a.txt":
                         self.assertTrue(out.endswith(b"\r\n\r\nhello"), out)
 
@@ -1287,12 +1291,12 @@ class TimeLimits(unittest.TestCase):
             # an upload slower than keep_alive_ms, within read_ms: read
             # whole, answered, then the connection closes
             with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
-                s.sendall(b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 12\r\n\r\n")
-                for _ in range(12):
+                s.sendall(b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\n")
+                for _ in range(6):
                     s.sendall(b"z")
                     time.sleep(0.1)
-                out, _ = end_of(s, 5)
-                self.assertTrue(out.startswith(b"HTTP/1.1 200 OK\r\n") and out.endswith(b"\r\n\r\n" + b"z" * 12), out)
+                out, _ = end_of(s, SOON)
+                self.assertTrue(out.startswith(b"HTTP/1.1 200 OK\r\n") and out.endswith(b"\r\n\r\n" + b"z" * 6), out)
                 self.assertIn(b"Connection: close\r\n", out)
             # a head dribbled a byte at a time: 408 once read_ms passed
             with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
@@ -1300,7 +1304,7 @@ class TimeLimits(unittest.TestCase):
                 s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nX-Slow: ")
                 s.settimeout(0.1)
                 out = b""
-                while time.monotonic() - t0 < 6 and not out:
+                while time.monotonic() - t0 < SOON and not out:
                     try:
                         s.sendall(b"a")
                         out = s.recv(65536)
@@ -1310,10 +1314,10 @@ class TimeLimits(unittest.TestCase):
                         break
                 took = time.monotonic() - t0
                 self.assertTrue(out.startswith(b"HTTP/1.1 408 Request Timeout\r\n"), out)
-                self.assertTrue(1.0 < took < 4, took)
+                self.assertGreater(took, 1.9, "before its time had passed")
 
         with tempfile.TemporaryDirectory() as tmp:
-            for name, (argv, exe) in self.forms(tmp, ["2", "400", "300", "1500", "500"]).items():
+            for name, (argv, exe) in self.forms(tmp, ["2", "400", "300", "2000", "500"]).items():
                 with self.subTest(server=name):
                     self.serve(argv, exe, check)
 
@@ -1447,12 +1451,11 @@ class TimeLimits(unittest.TestCase):
             heads = opened(b"GET /x HTTP/1.1\r\nHost: x\r\nX-A: b")
             bodies = opened(b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc")
             time.sleep(0.3)
-            took = []
+            # (a default server's read_ms is 20 s: a worker held is held longer
+            # than these wait)
             for _ in range(3):
-                out, t = quick_get(port, timeout=5)
+                out, _ = quick_get(port, timeout=10)
                 self.assertTrue(out.startswith(b"HTTP/1.1 200 OK\r\n"), out)
-                took.append(t)
-            self.assertLess(max(took), 1.5, took)
             # each request ended in two more pieces, a while apart
             for s in one:
                 s.sendall(b"ET / HTTP/1.1\r\nHo")
@@ -1468,7 +1471,7 @@ class TimeLimits(unittest.TestCase):
             for s in bodies:
                 s.sendall(b"hij")
             for s in one + heads:
-                out, _ = end_of(s, 5)
+                out, _ = end_of(s, SOON)
                 self.assertTrue(out.startswith(b"HTTP/1.1 200 OK\r\n") and out.endswith(b"\r\n\r\nok"), out)
                 s.close()
             for s in bodies:
@@ -1492,21 +1495,20 @@ class TimeLimits(unittest.TestCase):
             t0 = time.monotonic()
             for s in slow:
                 s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nX-Slow: ")
-            took = []
             for _ in range(3):
                 time.sleep(0.3)
                 for s in slow:
                     s.sendall(b"a")
-                out, t = quick_get(port, timeout=5)
+                out, _ = quick_get(port, timeout=SOON)
                 self.assertTrue(out.startswith(b"HTTP/1.1 200 OK\r\n"), out)
-                took.append(t)
-            self.assertLess(max(took), 1.0, took)
             for s in slow:
-                out, _ = end_of(s, 5)
+                out, _ = end_of(s, SOON)
                 self.assertTrue(out.startswith(b"HTTP/1.1 408 Request Timeout\r\n"), out)
                 s.close()
+            # (two workers taking one after the other would be at it for
+            # 100 times read_ms)
             ended = time.monotonic() - t0
-            self.assertTrue(1.5 < ended < 4, ended)
+            self.assertTrue(1.5 < ended < SOON, ended)
 
         with tempfile.TemporaryDirectory() as tmp:
             for name, (argv, exe) in self.forms(tmp, ["2", "-", "5000", "1500", "5000"]).items():
