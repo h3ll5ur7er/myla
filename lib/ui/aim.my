@@ -1,27 +1,29 @@
-// Whether the pointer reaches an element. The test driver and
-// the automation server act on an element at its centre, through the events
-// a user makes, and those go to what the window shows there: `in_the_way`
-// says what keeps them from the element, so that the action fails instead of
-// doing nothing, or something else.
+// Whether the pointer reaches an element. The test driver and the automation
+// server act on an element at its centre, through the events a user makes,
+// and those go to what the window shows there: `in_the_way` says what keeps
+// them from the element, so that the action fails instead of doing nothing,
+// or something else.
 
 from .geometry import Rect, num
-from .events import Interaction, Semantic, describe, hit
+from .events import Interaction, Semantic, describe, find, hit
 from .layout import Node
 from .view import Role
 from .overlay import kind_name
 from .titlebar import is_window_button
 
 // What an action does with the pointer at the element: presses the left
-// button there (which a scroll bar and the window's edges take too), drops
-// what it drags, or anything else (a hover, a wheel, the secondary button).
+// button there (which a scroll bar, a divider and the window's edges take
+// too), drops what it drags, or anything else (a hover, a wheel, the
+// secondary button).
 #derive(Eq)
 pub enum Aim { Press, Drop, Other }
 
 impl Interaction {
     // What keeps the pointer from the element `s` at its centre in the
     // `window`, as words that follow the element's name; None when it
-    // reaches it. `ss` is the semantic tree of `nodes`. Something under the element that takes the pointer in its place,
-    // as a button does for its text, is not in the way.
+    // reaches it. `ss` is the semantic tree of `nodes`. Something under the
+    // element that takes the pointer in its place, as a button does for its
+    // text, is not in the way.
     priv fun in_the_way(self, nodes: [Node], ss: [Semantic], s: Semantic, window: Rect, aim: Aim) -> Option<str> {
         let i = s.node
         let c = s.rect.center()
@@ -56,6 +58,10 @@ impl Interaction {
         }
         if self.frame.edge(c.x, c.y).is_some() {
             return Some(f": {at} is on the window's edge, which resizes it")
+        }
+        let grip = find(nodes, self.grip_at(nodes, c.x, c.y))
+        if grip > nodes[i].end {
+            return Some(f": {at} is under {named(ss, nodes, grip, i)}, which reaches a little beyond its line")
         }
         if let Some((b, _, _)) = self.scroll.bar_at(nodes, c.x, c.y) {
             if b < i {

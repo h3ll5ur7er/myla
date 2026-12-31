@@ -23,7 +23,7 @@ from ._tools import STDLIB_ROOT, selfhost_tool
 _REPO = os.path.dirname(STDLIB_ROOT)
 
 SCENES = """import ui
-from ui import Model, Context, Job, View, by, vstack, hstack, zstack, spacer, text, button, rectangle, scroll_view, constant
+from ui import Model, Context, Job, View, by, vstack, hstack, zstack, spacer, text, button, rectangle, scroll_view, constant, split
 
 // A window 320 by 240 whose `scene` a case picks. `pressed` is the last
 // button that took a press.
@@ -64,6 +64,16 @@ impl Model<str, ()> for Scenes {
             }.dialog(constant(true)) {
                 button("Fine", cx.send("fine"))
             }
+            // at the edge of a window without the system's frame
+            "edge" => hstack(spacing: 0) { button_strip(cx).frame(width: 4, height: 120) }.fill(alignment: .Leading)
+            // a sliver of a pane under the divider's reach
+            "divider" => split(at: 100.0, keep: .Leading) {
+                hstack(spacing: 0) {
+                    spacer().frame(width: 98)
+                    rectangle().foreground(.Accent).frame(width: 2, height: 120).on_tap(cx.send("strip")).id("strip")
+                }
+                text("rest")
+            }
             // a narrow view under the scroll view's bar
             _ => scroll_view {
                 hstack(spacing: 0) {
@@ -80,7 +90,8 @@ fun button_strip(cx: Context<str, ()>) -> View {
 }
 
 fun scene(name: str) -> ui.TestApp<Scenes, str, ()> {
-    return ui.test(Scenes { scene: name, pressed: "" }, ())
+    let app = ui.test(Scenes { scene: name, pressed: "" }, ())
+    return if name == "edge" { app.title_bar(.Own) } else { app }
 }
 """
 
@@ -120,7 +131,9 @@ for _scene, _said in (("scrolled", SCROLLED), ("covered", COVERED), ("modal", MO
     CASES += [(_scene, f'await app.{act}', _said) for act in (
         'press(by.id("delete"))', 'hover(by.id("delete"))', 'scroll(by.id("delete"), 0.0, 1.0)',
         'drag(by.id("delete"), by.id("delete"))')]
-CASES.append(("bar", 'await app.press(by.id("strip"))', BAR))
+CASES += [("bar", 'await app.press(by.id("strip"))', BAR),
+          ("edge", 'await app.press(by.id("strip"))', r'by\.id\("strip"\) .* is on the window\'s edge, which resizes it'),
+          ("divider", 'await app.press(by.id("strip"))', r'by\.id\("strip"\) .* is under splitter ')]
 
 
 class Actions(unittest.TestCase):
