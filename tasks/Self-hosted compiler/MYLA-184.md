@@ -62,9 +62,9 @@ The harvester: the Python interpreter runs the self-hosted compiler (`selfhost/g
 
 **Reopened by [[Project/Review-2026-11]] (R15).** `test_selfhost_coverage` reports 70 percent (1,148 of 1,629), below D109's 80 percent, and only warns; the denominator grew by 343 functions (the runtime in Myla, the IR backends: `ssa.my` 4 percent, `ir_x86.my` 32 percent, `ownership.my` 0) and the harvester that reached 80 left with the Python toolchain. About 480 of the generated cases are bound to the AST and `SrcSpan` shape (a refactor rewrites hundreds of literals) and nothing marks a case as generated.
 
-- [ ] A decision: a ratchet on the count (CI fails when the number of tested functions drops), or the harvester's recording hook ported to `interp.my` so cases regenerate after a refactor
+- [x] A decision (D990: a ratchet, per module, in `tests/burn/test_selfhost_coverage.py`, built by [[MYLA-2556]]): a ratchet on the count (CI fails when the number of tested functions drops), or the harvester's recording hook ported to `interp.my` so cases regenerate after a refactor
 - [ ] Generated cases marked (`// generated`) so a refactor may drop and regenerate them
-- [ ] [[Development/Testing]] and this task say 70 percent until it is 80
+- [x] [[Development/Testing]] says what `scripts/test_coverage.py` counts (64 % on 2026-12-31, 72 % without `embedded_std.my`). The generated cases that see one answer only are [[MYLA-2593]] and [[MYLA-2594]]
 
 ## Round 8, wave 2: lane H1 (the front end's files)
 

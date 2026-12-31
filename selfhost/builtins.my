@@ -386,6 +386,24 @@ pub fun is_rt_function_code(c: int32) -> bool {
     return c == B_STAT || c == B_MKDIR || c == B_UNLINK || c == B_RMDIR || c == B_RENAME || c == B_GETCWD || c == B_READ_FILE || c == B_WRITE_FILE || c == B_LIST_DIR || c == B_GETENV || c == B_RUN || c == B_READ || c == B_POLL || c == B_ARGS || c == B_WRITE || c == B_CLOCK_NS || c == B_SLEEP_NS || c == B_DISARM || c == B_SPAWN || c == B_RUN_WITH || c == B_SPAWN_WITH || c == B_REAP || c == B_KILL || c == B_CLOSE || c == B_STR_TO_BYTES || c == B_BYTES_TO_STR || c == B_READ_BYTES || c == B_WRITE_BYTES || c == B_TASKS_WAITING
 }
 
+// Whether the builtin of code `c` calls a runtime routine that gives nothing
+// (`Lower.io_call`).
+#test(B_WRITE)[true]
+#test(B_READ)[false]
+#test(B_PRINT)[false]
+pub fun is_effect_code(c: int32) -> bool {
+    return c == B_EXIT || c == B_WRITE || c == B_WRITE_BYTES || c == B_WRITE_FILE || c == B_MKDIR || c == B_UNLINK || c == B_RMDIR || c == B_RENAME || c == B_SLEEP_NS || c == B_KILL || c == B_CLOSE
+}
+
+// Whether it calls one that gives a value: the platform's all do.
+#test(B_READ)[true]
+#test(G_NET)[true]
+#test(B_WRITE)[false]
+#test(B_PRINT)[false]
+pub fun is_value_code(c: int32) -> bool {
+    return is_platform_code(c) || c == B_CLOCK_NS || c == B_DISARM || c == B_SPAWN || c == B_RUN_WITH || c == B_SPAWN_WITH || c == B_REAP || c == B_ARGS || c == B_READ_FILE || c == B_READ || c == B_POLL || c == B_GETCWD || c == B_GETENV || c == B_SQRT || c == B_F64_BITS || c == B_F64_FROM_BITS || c == B_LIST_DIR || c == B_STAT || c == B_RUN || c == B_TASK_CANCELLED || c == B_TASKS_WAITING || c == B_STR_TO_BYTES || c == B_BYTES_TO_STR || c == B_READ_BYTES
+}
+
 // The interpreter's codes: the builtins', and std.task's `cancel`,
 // std.platform's `uid` and others, which it takes over.
 #test()[true]

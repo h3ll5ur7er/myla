@@ -378,6 +378,19 @@ fun merge(base: Url, path: str) -> str {
     return base.path[:slash + 1] + path
 }
 
+// `path` merged with the path of the URL `base`.
+#test("http://h/a/b", "x")["/a/x"]
+#test("http://h/a/", "x")["/a/x"]
+#test("http://h", "x")["/x"]
+#test("a", "x")["x"] // a base without a `/`
+#test("", "x")["x"]
+fun merged(base: str, path: str) -> str {
+    return match parse(base) {
+        Ok(u) => merge(u, path)
+        Err(e) => e.message()
+    }
+}
+
 // `path` without its dot segments (RFC 3986, section 5.2.4): each `.`
 // dropped, each `..` with the segment before it. Linear in the path's
 // length: the segments kept are a list, the input is read by position.
@@ -388,6 +401,7 @@ fun merge(base: Url, path: str) -> str {
 #test("/a/.")["/a/"]
 #test("../g")["g"]
 #test(".")[""]
+#test("..")[""]
 #test("a/./b/../../..")["/"]
 #test("/a//../b")["/a/b"]
 #test("")[""]
@@ -526,6 +540,9 @@ fun round_trips() {
 #test("::01.2.3.4")[false]
 #test("::1.2.3")[false]
 #test("g::")[false]
+#test("1::2:3:4:5:6:7:8")[false] // `::` stands for one group at least
+#test("1::g")[false]
+#test("1:2:3:4:5:6:7-8")[false]
 #test("")[false]
 fun is_ipv6(h: str) -> bool {
     let n = h.len()
@@ -589,6 +606,7 @@ fun is_ipv6(h: str) -> bool {
 #test("1.02.3.4")[false]
 #test("1234.1.1.1")[false]
 #test("1..3.4")[false]
+#test("1-2-3-4")[false]
 fun is_ipv4(h: str) -> bool {
     let n = h.len()
     var i = 0
@@ -653,6 +671,7 @@ fun is_ip_literal(h: str) -> bool {
 // `+`, `-` and `.`; the first byte that isn't is the error's position.
 #test("http:", 4)[Ok(())]
 #test("svn+ssh:", 7)[Ok(())]
+#test("a0-z9.Z:", 7)[Ok(())]
 #test(":", 0)[Err(UrlError.BadScheme(0))]
 #test("1a:", 2)[Err(UrlError.BadScheme(0))]
 #test("a_b:", 3)[Err(UrlError.BadScheme(1))]
@@ -672,6 +691,10 @@ fun check_scheme(s: str, k: int) -> Result<(), UrlError> {
 // `Ok(())` if every byte of `s[start:end]` is unreserved, a sub-delimiter,
 // one of `extra` or part of a `%XX`.
 #test("a%20b", 0, 5, "")[Ok(())]
+#test("%0A%fF", 0, 6, "")[Ok(())]
+#test("%g0", 0, 3, "")[Err(UrlError.BadPercent(0))]
+#test("%0g", 0, 3, "")[Err(UrlError.BadPercent(0))]
+#test("%20/", 0, 4, "")[Err(UrlError.BadChar(3))] // the byte after a `%XX`
 #test("a:b", 0, 3, "")[Err(UrlError.BadChar(1))]
 #test("a:b", 0, 3, ":")[Ok(())]
 #test("x%2", 0, 3, "")[Err(UrlError.BadPercent(1))]
