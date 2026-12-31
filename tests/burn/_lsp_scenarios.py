@@ -1051,10 +1051,13 @@ class WorkspaceScanScenarios(LspRequestHelpers):
         self.addCleanup(shutil.rmtree, other, True)
         with open(os.path.join(other, "b.my"), "w", encoding="utf-8") as fh:
             fh.write("pub fun in_linked() {}\n")
+        # (the root as the client names it: Windows' short names, `RUNNER~1`,
+        # are another spelling still, MYLA-1382)
+        root = os.path.realpath(self.root)
         try:
-            os.symlink(self.root, os.path.join(self.root, "sub", "up"), target_is_directory=True)
-            os.symlink(self.root, os.path.join(self.root, "sub", "again"), target_is_directory=True)
-            os.symlink(os.path.join(self.root, "sub"), os.path.join(self.root, "alias"), target_is_directory=True)
+            os.symlink(root, os.path.join(self.root, "sub", "up"), target_is_directory=True)
+            os.symlink(root, os.path.join(self.root, "sub", "again"), target_is_directory=True)
+            os.symlink(os.path.join(root, "sub"), os.path.join(self.root, "alias"), target_is_directory=True)
             os.symlink(other, os.path.join(self.root, "linked"), target_is_directory=True)
         except (OSError, NotImplementedError) as e:  # Windows without the privilege
             self.skipTest(f"no symbolic link here: {e}")
