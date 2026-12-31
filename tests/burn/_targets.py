@@ -110,6 +110,8 @@ SUITES = [
     "tests.burn.test_generated_objects",
     # function values called by `become`, generated (MYLA-2495)
     "tests.burn.test_generated_becomes",
+    # operands left by `?`, `return`, `break` and `continue` (MYLA-2533)
+    "tests.burn.test_generated_leaves",
     # `become await`, deep, cancelled and among actors (MYLA-2493)
     "tests.burn.test_become_await",
     # each write to a place in async code against its sync twin (MYLA-809)
