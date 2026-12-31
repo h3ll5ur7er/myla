@@ -2,7 +2,7 @@
 id: MYLA-181
 title: "One builtin table for the self-hosted checker, interpreter and lowering"
 type: improvement
-status: review
+status: done
 priority: medium
 labels: [architecture, builtins]
 ---
@@ -60,3 +60,5 @@ What stays an if-chain, on purpose: each builtin's typing inside `infer_builtin_
 **Suites before finishing**: `test_compiler_parity` (291), `test_selfhost_codegen` (51), `test_native_runtime` (11), `test_net` (21), `test_term` (28), `test_test_native` (32), `test_doc_blocks` (5), `test_aarch64` (21), `test_wasm` (37, 8 skipped); `build/myla test` of `builtins.my`, `checker.my`, `interp.my`, `lower.my`, `codegen.my`: all pass.
 
 **Board audit, 2026-12-03:** moved from `in-progress` to `review`. Built by round 8 lane K: `selfhost/builtins.my`, commits `4a2b7e61`..`7eb6e3fc`, D346 accepted 2026-12-02; generated code of 34 files unchanged. The one open box (the lowering producing typed intrinsics) was split off as MYLA-1150. Remainder split: MYLA-1150. Title/folder (`Python toolchain/`) historical.
+
+Reviewed 2026-12-31 (D975): selfhost/builtins.my has builtin_codes(); is_builtin_func, primitive_group and is_builtin_call_name are gone from selfhost/; the open box (typed intrinsics) moved to MYLA-1150 (todo): strike it.
