@@ -920,4 +920,5 @@ The lines [[MYLA-1781]] missed, taken out on 2026-12-31; a test holds the rest (
 - `lib/std/hash.my`: the integers wrap (D4).
 - `lib/std/locale/*.my`: the locale data (D484, [[MYLA-1632]]); [[scripts/gen_std_cldr.py]] writes them.
 - `lib/ui/app.my`: `Runtime.ground` ([[MYLA-1244]]).
+- Two cases named a review's finding: `BigInt.shl` (C13) and std.data.yaml's `parse` (B5).
 - Cases: `find` of `UnionFind` (D184, [[MYLA-550]]), `rasterize_clipped`, `coverage`, `text_size` and `to_bgra` ([[MYLA-1102]]), `shortest_digits` ([[MYLA-910]]), `pad_start` (D184), std.test's `case_detail` (D183).

@@ -212,7 +212,7 @@ fun new_entries() -> Entries {
 #test("a: b: c")[Err(YamlError { kind: YamlErrorKind.InlineCollection, line: 1, col: 5 })]
 #test("a:\n  b: [1]\n   c: 2\n")[Err(YamlError { kind: YamlErrorKind.Indentation, line: 3, col: 4 })]
 #test("é: \"ü")[Err(YamlError { kind: YamlErrorKind.UnclosedQuote, line: 1, col: 4 })] // columns count characters
-#test("mask: 0xFFFFFFFFFFFFFFFF\n")[Err(YamlError { kind: YamlErrorKind.OutOfRange, line: 1, col: 7 })] // the review's B5
+#test("mask: 0xFFFFFFFFFFFFFFFF\n")[Err(YamlError { kind: YamlErrorKind.OutOfRange, line: 1, col: 7 })] // past int64
 #test("mask: 0x7FFFFFFFFFFFFFFF\n")[Ok(Yaml.Map([("mask", Yaml.Int(9223372036854775807i64))]))]
 #test("- 0o7777777777777777777777")[Err(YamlError { kind: YamlErrorKind.OutOfRange, line: 1, col: 3 })]
 #test("[1, 0x10000000000000000]")[Err(YamlError { kind: YamlErrorKind.OutOfRange, line: 1, col: 5 })]
