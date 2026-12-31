@@ -1,0 +1,586 @@
+// ir_text.my: the IR's text form read back, for the passes' `#test` cases
+// (MYLA-2592). A pass is tested by a small function in and what it changes
+// out, both as `render_inst` writes them:
+//
+//     #test("$0 int; L0: %t0 = load $0; store $0, %t0; ret")["L0: store $0, %t0 => "]
+//     fun changed(src: str) -> str {
+//         let f = ir_of(src)
+//         return ir_changes(f, pass(f))
+//     }
+//
+// Statements are separated by `;`, a block begins with its label (`L1:`), and
+// the blocks are emitted in the order they are written in. What the text form
+// leaves out is said before it is used, where it isn't the usual:
+//
+//     $1 [int] as xs arg 0 size 16 owns inline scope 1   a slot
+//     %t3: uint8 = load.1 [%t2 + 0]                  a temporary's type
+//     %t3: uint8                                     of one nothing writes
+//     scopes -1 0 0                                  each scope's parent
+//     frame                                          an async function
+//
+// A slot is 8 bytes and no parameter; a temporary has the type that what
+// writes it first gives, a load from memory an `int` of its width (one byte:
+// a `uint8`), a call's result `int`. An element is checked unless it says
+// `unchecked`. Only cases use this module, so no built tool has it.
+
+from .checker import Type, type_name
+from .ir import IrFunc, IrBlock, Inst, Term, Pos, Slot, Intrinsic, ir_func_of, test_slot, render_inst, render_term, intrinsic_name, primitive_intrinsic
+from .vector_ops import is_vector, vector_type, vector_op, kind_type, lane_bits, lane_count
+
+// The declarations `slots` with those `src` doesn't name made `str`s, which
+// no pass that asks for integers or vectors looks at.
+#test("$0 int; $1 int arg 0; $2 int; ", "L0: %t0 = load $1; ret")["$0 str; $1 int arg 0; $2 str; "]
+pub fun used_slots(slots: str, src: str) -> str {
+    var out = ""
+    let lines = slots.split("; ")
+    for k in 0..lines.len() {
+        let line = lines[k]
+        if line == "" { continue }
+        out = out + (if src.contains(f"${k}") { line } else { f"${k} str" }) + "; "
+    }
+    return out
+}
+
+struct Reader { src: str, at: int32, f: IrFunc, typed: [bool] }
+
+// The function that `src` is the text of; panics where it isn't one.
+#test("$0 int; $1 [str] arg 0 owns; $2 P size 16 scope 1; L0: ret")[ir_func_of([test_slot(Type.TInt(32, true), 8), Slot { name: "x", ty: Type.TList(Type.TStr), size: 8, word: 0, owns: true, inline: false, scope: -1 }, Slot { name: "x", ty: Type.TStruct("P", []), size: 16, word: -1, owns: false, inline: false, scope: 1 }], [], [IrBlock { insts: [], term: Term.Ret(-1) }])]
+#test("$0 int; L0: %t0 = load $0; jmp L2; L2: %t1 = + int %t0, %t0 @3:4; br %t2, L2, L1; L1: ret %t1")[blocks_out_of_order()]
+pub fun ir_of(src: str) -> IrFunc {
+    var r = Reader { src: src, at: 0, f: ir_func_of([], [], []), typed: [] }
+    r.f.order = []
+    var b = -1
+    while !r.is_done() {
+        if r.eats("$") {
+            r.slot_line()
+        } else if r.eats("L") {
+            b = r.number() as int32
+            r.takes(":")
+            while r.f.blocks.len() <= b { r.f.blocks.push(IrBlock { insts: [], term: Term.Open }) }
+            r.f.order.push(b)
+            continue
+        } else if r.eats("scopes ") {
+            r.f.scope_parent = []
+            while !r.at_end() { r.f.scope_parent.push(r.number() as int32) }
+        } else if r.eats("frame") {
+            r.f.frame = true
+        } else if let Some(t) = r.term() {
+            r.f.blocks[b].term = t
+        } else if let Some(inst) = r.inst() { r.f.blocks[b].insts.push(inst) }
+        if !r.at_end() { r.fail("the end of the statement") }
+        let more = r.eats(";")
+    }
+    return r.f
+}
+
+// What a pass that made `after` of `before` changed, as text: for each slot
+// and block the part that differs, `was => is`; "" for nothing.
+#test("$0 int; L0: %t0 = const int 1; store $0, %t0; ret", "$0 int; L0: %t0 = const int 1; store $0, %t0; ret")[""]
+#test("$0 int; L0: %t0 = const int 1; store $0, %t0; ret", "$0 int64; L0: %t0 = const int 2; store $0, %t0; ret")["$0 int32 => int64\nL0: %t0 = const int32 1 => %t0 = const int32 2"]
+#test("L0: jmp L1; L1: ret", "$0 str; L0: jmp L2; L2: loc 1 2; jmp L1; L1: ret")["$0 => str\norder 0 2 1\nL0: jmp L1 => jmp L2\nL2: => loc 1 2; jmp L1"]
+#test("L0: loc 1 1; loc 2 2; loc 1 1; ret", "L0: loc 1 1; loc 1 1; ret")["L0: loc 2 2 => "] // only the part in the middle
+fun changes_between(before: str, after: str) -> str { return ir_changes(ir_of(before), ir_of(after)) }
+
+pub fun ir_changes(before: IrFunc, after: IrFunc) -> str {
+    var out: [str] = []
+    for s in 0..after.slots.len() {
+        let is = slot_text(after.slots[s])
+        let was = if s < before.slots.len() { slot_text(before.slots[s]) + " " } else { "" }
+        if was != is + " " { out.push(f"${s} {was}=> {is}") }
+    }
+    if before.order != after.order {
+        var order = "order"
+        for b in after.order { order = f"{order} {b}" }
+        out.push(order)
+    }
+    for b in after.order {
+        var was = if b < before.blocks.len() { block_lines(before.blocks[b]) } else { [] }
+        var is = block_lines(after.blocks[b])
+        let new = was.len() == 0
+        if was == is { continue }
+        while was.len() > 0 && is.len() > 0 && was[^1] == is[^1] { let (x, y) = (was.pop(), is.pop()) }
+        var same = 0
+        while same < was.len() && same < is.len() && was[same] == is[same] { same += 1 }
+        out.push(f"L{b}: " + (if new { "" } else { was[same:].join("; ") + " " }) + "=> " + is[same:].join("; "))
+    }
+    return out.join("\n")
+}
+
+// The blocks `bs` of `f` as text, one a line.
+#test(ir_of("$0 int; L0: jmp L1; L1: %t0 = load $0; ret %t0"), [1])["L1: %t0 = load $0; ret %t0"]
+pub fun ir_blocks(f: IrFunc, bs: [int32]) -> str {
+    var out: [str] = []
+    for b in bs { out.push(f"L{b}: " + block_lines(f.blocks[b]).join("; ")) }
+    return out.join("\n")
+}
+
+fun block_lines(b: IrBlock) -> [str] {
+    var out: [str] = []
+    for inst in b.insts { out.push(render_inst(inst)) }
+    out.push(render_term(b.term))
+    return out
+}
+
+#test(Slot { name: "x", ty: Type.TStr, size: 16, word: 1, owns: true, inline: false, scope: -1 })["str arg 1 size 16 owns"]
+fun slot_text(s: Slot) -> str {
+    return type_name(s.ty) + (if s.word >= 0 { f" arg {s.word}" } else { "" }) + (if s.size != 8 { f" size {s.size}" } else { "" }) + (if s.owns { " owns" } else { "" })
+}
+
+impl Reader {
+    fun fail(self, what: str) { panic(f"ir_of: {what} expected at '{self.src[self.at:self.at + 40]}'") }
+
+    fun skip(var self) { while self.at < self.src.len() && self.src[self.at] == ' ' { self.at += 1 } }
+
+    fun is_done(var self) -> bool {
+        self.skip()
+        return self.at == self.src.len()
+    }
+
+    fun at_end(var self) -> bool { return self.is_done() || self.src[self.at] == ';' }
+
+    fun sees(var self, text: str) -> bool {
+        self.skip()
+        return self.src[self.at:self.at + text.len()] == text
+    }
+
+    // Whether `text` is next, which is then read.
+    fun eats(var self, text: str) -> bool {
+        if !self.sees(text) { return false }
+        self.at += text.len()
+        return true
+    }
+
+    fun takes(var self, text: str) { if !self.eats(text) { self.fail(f"'{text}'") } }
+
+    fun number(var self) -> int64 {
+        let negative = self.eats("-")
+        self.skip()
+        let start = self.at
+        var n = 0i64
+        while self.at < self.src.len() && self.src[self.at] >= '0' && self.src[self.at] <= '9' {
+            n = n * 10 + (self.src[self.at] - '0') as int64
+            self.at += 1
+        }
+        if self.at == start { self.fail("a number") }
+        return if negative { -n } else { n }
+    }
+
+    // What is next up to a space, a bracket or punctuation.
+    fun word(var self) -> str {
+        self.skip()
+        let start = self.at
+        while self.at < self.src.len() && !" ;,:()[]".contains(self.src[self.at:self.at + 1]) { self.at += 1 }
+        if self.at == start { self.fail("a word") }
+        return self.src[start:self.at]
+    }
+
+    fun temp(var self) -> int32 {
+        self.takes("%t")
+        let t = self.number() as int32
+        while self.f.temps.len() <= t {
+            self.f.temps.push(Type.TInt(32, true))
+            self.typed.push(false)
+        }
+        return t
+    }
+
+    fun slot(var self) -> int32 {
+        self.takes("$")
+        return self.number() as int32
+    }
+
+    fun place(var self) -> Pos {
+        if !self.eats("@") { return Pos { line: 0, col: 0, file: 0 } }
+        let line = self.number() as int32
+        self.takes(":")
+        return Pos { line: line, col: self.number() as int32, file: 0 }
+    }
+
+    // `(%t1, %t2)`
+    fun temps(var self) -> [int32] {
+        var out: [int32] = []
+        self.takes("(")
+        while !self.eats(")") {
+            out.push(self.temp())
+            let more = self.eats(",")
+        }
+        return out
+    }
+
+    // `[%t1]` or `[%t1 + 8]`
+    fun address(var self) -> (int32, int32) {
+        self.takes("[")
+        let p = self.temp()
+        let off = if self.eats("+") { self.number() as int32 } else { 0 }
+        self.takes("]")
+        return (p, off)
+    }
+
+    fun type_here(var self) -> Type {
+        if self.eats("[") {
+            let e = self.type_here()
+            if self.eats(":") {
+                let v = self.type_here()
+                self.takes("]")
+                return Type.TMap(e, v)
+            }
+            self.takes("]")
+            return Type.TList(e)
+        }
+        let name = self.word()
+        return match name {
+            "int" => Type.TInt(32, true)
+            "float" => Type.TFloat(64)
+            "float32" => Type.TFloat(32)
+            "float64" => Type.TFloat(64)
+            "bool" => Type.TBool
+            "char" => Type.TChar
+            "str" => Type.TStr
+            "ptr" => Type.TPtr
+            _ => {
+                if lane_bits(name) > 0 && name.ends_with(f"x{lane_count(name)}") { return vector_type(name) }
+                for w in [8, 16, 32, 64] {
+                    if name == f"int{w}" { return Type.TInt(w, true) }
+                    if name == f"uint{w}" { return Type.TInt(w, false) }
+                }
+                Type.TStruct(name, [])
+            }
+        }
+    }
+
+    fun slot_line(var self) {
+        if self.number() != self.f.slots.len() as int64 { self.fail("the slots in their order before") }
+        var s = test_slot(self.type_here(), 8)
+        while !self.at_end() {
+            match self.word() {
+                "as" => { s.name = self.word() },
+                "arg" => { s.word = self.number() as int32 },
+                "size" => { s.size = self.number() as int32 },
+                "owns" => { s.owns = true },
+                "inline" => { s.inline = true },
+                "scope" => { s.scope = self.number() as int32 },
+                _ => { self.fail("as, arg, size, owns, inline or scope before") },
+            }
+        }
+        self.f.slots.push(s)
+    }
+
+    fun label(var self) -> int32 {
+        self.takes("L")
+        return self.number() as int32
+    }
+
+    fun term(var self) -> Option<Term> {
+        if self.eats("jmp ") { return Some(Term.Jmp(self.label())) }
+        if self.eats("suspend ") { return Some(Term.Suspend(self.label())) }
+        if self.eats("become") { return Some(Term.Become) }
+        if !self.sees("retain") && self.eats("ret") { return Some(Term.Ret(if self.at_end() { -1 } else { self.temp() })) }
+        if self.eats("trap ") {
+            let kind = self.word()
+            return Some(Term.Trap(kind, self.place()))
+        }
+        if self.eats("panic ") {
+            let m = self.temp()
+            return Some(if self.eats("at ") { Term.PanicAt(m, self.temp()) } else { Term.Panic(m, self.place()) })
+        }
+        if self.eats("br ") {
+            let c = self.temp()
+            self.takes(",")
+            let a = self.label()
+            self.takes(",")
+            return Some(Term.Br(c, a, self.label()))
+        }
+        return None
+    }
+
+    // The instruction next; `None` for a temporary's type alone.
+    fun inst(var self) -> Option<Inst> {
+        if self.sees("%") {
+            let d = self.temp()
+            if self.eats(":") {
+                self.f.temps[d] = self.type_here()
+                self.typed[d] = true
+                if self.at_end() { return None }
+            }
+            self.takes("=")
+            let (inst, t) = self.value(d)
+            if !self.typed[d] {
+                self.f.temps[d] = t
+                self.typed[d] = true
+            }
+            return Some(inst)
+        }
+        if self.sees("store $") {
+            self.takes("store")
+            let s = self.slot()
+            self.takes(",")
+            return Some(Inst.Store(s, self.temp()))
+        }
+        if self.eats("store") {
+            let width = self.width()
+            let (p, off) = self.address()
+            self.takes(",")
+            return Some(Inst.StoreAt(p, off, self.temp(), width))
+        }
+        if self.eats("copy ") {
+            let size = self.number() as int32
+            let (d, a) = self.address()
+            self.takes(",")
+            let (src, b) = self.address()
+            return Some(Inst.Copy(d, src, size))
+        }
+        if self.eats("retain ") {
+            let t = self.type_here()
+            return Some(if self.sees("[") { Inst.Retain(t, self.address().0) } else { Inst.RetainVal(t, self.temp()) })
+        }
+        if self.eats("drop ") {
+            let t = self.type_here()
+            if self.sees("$") { return Some(Inst.DropSlot(t, self.slot())) }
+            return Some(if self.sees("[") { Inst.DropAt(t, self.address().0) } else { Inst.DropVal(t, self.temp()) })
+        }
+        if self.eats("init ") { return Some(Inst.Init(self.slot())) }
+        if self.eats("moved ") { return Some(Inst.Moved(self.slot())) }
+        if self.eats("check ") {
+            let v = self.temp()
+            let kind = self.word()
+            return Some(Inst.Check(v, kind, self.place()))
+        }
+        if self.eats("print ") {
+            let t = self.type_here()
+            return Some(Inst.Print(t, self.temp()))
+        }
+        if self.eats("loc ") {
+            let line = self.number() as int32
+            return Some(Inst.Loc(Pos { line: line, col: self.number() as int32, file: 0 }))
+        }
+        if self.eats("bind ") {
+            let name = self.word()
+            return Some(Inst.Bind(name, self.slot()))
+        }
+        if self.eats("scope open") { return Some(Inst.Scope(true)) }
+        if self.eats("scope close") { return Some(Inst.Scope(false)) }
+        return Some(self.value(-1).0)
+    }
+
+    // `.4`: 8 bytes when it isn't said
+    fun width(var self) -> int32 { return if self.eats(".") { self.number() as int32 } else { 8 } }
+
+    // What gives `d` its value, and the type of that.
+    fun value(var self, d: int32) -> (Inst, Type) {
+        let int = Type.TInt(32, true)
+        let start = self.at
+        if self.sees("%") {
+            let p = self.temp()
+            if self.eats("+") { return (Inst.Offset(d, p, self.number() as int32), Type.TPtr) }
+            return (Inst.Mov(d, p), self.f.temps[p])
+        }
+        if self.eats("load8 ") { return (Inst.Load8(d, self.address().0), Type.TInt(8, false)) }
+        if self.sees("load $") {
+            self.takes("load")
+            let s = self.slot()
+            let t = self.f.slots[s].ty
+            return (Inst.Load(d, s), match t { Type.TStruct(n, args) => if is_vector(t) && self.f.slots[s].size == 16 { t } else { Type.TPtr }, _ => t })
+        }
+        if self.eats("load") {
+            let width = self.width()
+            let (p, off) = self.address()
+            let t = if width == 16 { vector_type("float32x4") } else { Type.TInt(width * 8, width > 1) }
+            return (Inst.LoadAt(d, p, off, width), t)
+        }
+        let what = self.word()
+        match what {
+            "const" => {
+                let t = self.type_here()
+                return (Inst.Const(d, t, self.number()), t)
+            },
+            "str" => {
+                self.takes("\"")
+                let from_i = self.at
+                while self.src[self.at] != '"' { self.at += 1 }
+                self.at += 1
+                return (Inst.Str(d, self.src[from_i:self.at - 1]), Type.TStr)
+            },
+            "addr" => { return (Inst.Addr(d, self.slot()), Type.TPtr) },
+            "frame" => { return (Inst.Frame(d), Type.TPtr) },
+            "cmp" => {
+                let op = self.word()
+                let t = self.type_here()
+                let a = self.temp()
+                self.takes(",")
+                return (Inst.Cmp(d, op, t, a, self.temp()), Type.TBool)
+            },
+            "cast" => {
+                let from_t = self.type_here()
+                self.takes("->")
+                let to_t = self.type_here()
+                return (Inst.Cast(d, from_t, to_t, self.temp()), to_t)
+            },
+            "call" => {
+                if self.eats("myla_[") {
+                    let fv = self.temp()
+                    self.takes("]")
+                    let args = self.temps()
+                    return (if self.eats("sret ") { Inst.CallIndSret(fv, self.temp(), args) } else { Inst.CallInd(d, fv, args) }, int)
+                }
+                let name = self.word()
+                let args = self.temps()
+                let plain = if name.starts_with("myla_") { name[5:] } else { name }
+                return (if self.eats("sret ") { Inst.CallSret(plain, self.temp(), args) } else { Inst.Call(d, plain, args) }, int)
+            },
+            "calltable" => {
+                let (table, off) = self.address()
+                let args = self.temps()
+                return (Inst.CallTable(d, table, off, if self.eats("sret ") { self.temp() } else { -1 }, args), int)
+            },
+            "rt" => {
+                let name = self.word()
+                return (Inst.Rt(d, name, self.temps()), int)
+            },
+            "intr" => {
+                let op = self.intrinsic()
+                let args = self.temps()
+                return (Inst.Intr(d, op, args), self.given(op, args))
+            },
+            "elem" => {
+                let c = self.temp()
+                self.takes("[")
+                let i = self.temp()
+                self.takes("]")
+                let stride = self.number() as int32
+                let is_str = self.eats("str")
+                let checked = !self.eats("unchecked")
+                return (Inst.Elem(d, c, i, stride, is_str, checked, self.place()), Type.TPtr)
+            },
+            "cow" => {
+                let t = self.type_here()
+                return (Inst.Cow(d, t, self.address().0), Type.TPtr)
+            },
+            "append" => {
+                let h = self.address().0
+                let c = self.temp()
+                return (Inst.Append(d, h, c, self.number() as int32), Type.TPtr)
+            },
+            "pop" => {
+                let c = self.temp()
+                let stride = self.number() as int32
+                return (Inst.Pop(d, c, stride, self.place()), Type.TPtr)
+            },
+            "sbbuild" => { return (Inst.SbBuild(d, self.temp()), Type.TStr) },
+            "sbappend" => {
+                let h = self.address().0
+                self.takes(",")
+                return (Inst.SbAppend(h, self.temp()), int)
+            },
+            "global" => {
+                let sym = self.word()
+                return (Inst.Global(d, sym, self.number() as int32), Type.TInt(64, true))
+            },
+            "label" => { return (Inst.Label(d, self.word()), Type.TPtr) },
+            "exit" => { return (Inst.Exit(self.temp()), int) },
+            _ => {},
+        }
+        if !["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "~", "!"].contains(what) {
+            self.at = start
+            self.fail("an instruction")
+        }
+        let t = self.type_here()
+        let a = self.temp()
+        if !self.eats(",") { return (Inst.Un(d, what, t, a), t) }
+        let b = self.temp()
+        let rt = if self.eats("->") { self.type_here() } else { t }
+        return (Inst.Bin(d, what, t, rt, a, b, self.place()), rt)
+    }
+
+    fun intrinsic(var self) -> Intrinsic {
+        let name = self.word()
+        if let Some(op) = primitive_intrinsic("__" + name) { if name != "rotl" { return op } }
+        return match name {
+            "rotl" => Intrinsic.Rotl(self.number() as int32)
+            "swap_bytes" => Intrinsic.SwapBytes(self.number() as int32)
+            "count_ones" => Intrinsic.CountOnes
+            "select" => Intrinsic.Select
+            "rc_inc" => Intrinsic.RcInc
+            "rc_dec" => Intrinsic.RcDec
+            "unique" => Intrinsic.Unique(self.word())
+            "fits" => {
+                let op = self.word()
+                Intrinsic.Fits(op, self.word() == "int64")
+            }
+            "vec" => {
+                let op = self.word()
+                let lanes = self.word()
+                Intrinsic.Vec(op, lanes, if self.sees("(") { 0 } else { self.number() as int32 })
+            }
+            _ => {
+                self.fail(f"an intrinsic, not {name},")
+                Intrinsic.Pause
+            }
+        }
+    }
+
+    // The type of what `op` gives.
+    fun given(self, op: Intrinsic, args: [int32]) -> Type {
+        return match op {
+            Intrinsic.Rotl(bits) | Intrinsic.SwapBytes(bits) => Type.TInt(bits, false)
+            Intrinsic.Sqrt | Intrinsic.F64FromBits => Type.TFloat(64)
+            Intrinsic.Select => self.f.temps[args[1]]
+            Intrinsic.Cas64 | Intrinsic.RcDec | Intrinsic.Fits(_, _) => Type.TBool
+            Intrinsic.Vec(o, lanes, n) => match vector_op(lanes, o) { Some(sig) => kind_type(sig.gives, lanes), None => Type.TPtr }
+            _ => Type.TInt(64, true)
+        }
+    }
+}
+
+// --- Tests ------------------------------------------------------------------
+
+fun blocks_out_of_order() -> IrFunc {
+    let int = Type.TInt(32, true)
+    var f = ir_func_of([test_slot(int, 8)], [int, int, int], [
+        IrBlock { insts: [Inst.Load(0, 0)], term: Term.Jmp(2) },
+        IrBlock { insts: [], term: Term.Ret(1) },
+        IrBlock { insts: [Inst.Bin(1, "+", int, int, 0, 0, Pos { line: 3, col: 4, file: 0 })], term: Term.Br(2, 2, 1) },
+    ])
+    f.order = [0, 2, 1]
+    return f
+}
+
+// The one instruction or terminator `line` as the IR's own text form shows it:
+// each is read as it is written.
+#test("%t0 = const int32 -42")["%t0 = const int32 -42"]
+#test("%t0 = str \"a b\"")["%t0 = str \"a b\""]
+#test("%t2 = load.1 [%t1 + 16]")["%t2 = load.1 [%t1 + 16]"]
+#test("store.4 [%t1 + 8], %t2")["store.4 [%t1 + 8], %t2"]
+#test("%t2 = %t1 + 8")["%t2 = %t1 + 8"]
+#test("%t2 = %t1")["%t2 = %t1"]
+#test("copy 16 [%t1], [%t2]")["copy 16 [%t1], [%t2]"]
+#test("%t3 = << int64 %t1, %t2 -> int32 @4:9")["%t3 = << int64 %t1, %t2 -> int32 @4:9"]
+#test("%t3 = - int32 %t1")["%t3 = - int32 %t1"]
+#test("%t3 = cmp <= uint8 %t1, %t2")["%t3 = cmp <= uint8 %t1, %t2"]
+#test("%t3 = cast int32 -> float64 %t1")["%t3 = cast int32 -> float64 %t1"]
+#test("call myla_f(%t1, %t2) sret %t3")["call myla_f(%t1, %t2) sret %t3"]
+#test("%t1 = call myla_[%t2](%t3)")["%t1 = call myla_[%t2](%t3)"]
+#test("%t3 = calltable [%t1 + 32](%t2) sret %t0")["%t3 = calltable [%t1 + 32](%t2) sret %t0"]
+#test("%t1 = intr rotl 32(%t2, %t3)")["%t1 = intr rotl 32(%t2, %t3)"]
+#test("%t1 = intr vec shl uint16x8 3(%t2)")["%t1 = intr vec shl uint16x8 3(%t2)"]
+#test("%t1 = elem %t2[%t3] 1 str @1:2")["%t1 = elem %t2[%t3] 1 str @1:2"]
+#test("%t1 = elem %t2[%t3] 8 unchecked")["%t1 = elem %t2[%t3] 8 unchecked"]
+#test("%t1 = append [%t2] %t3 8")["%t1 = append [%t2] %t3 8"]
+#test("retain [str] [%t1]")["retain [str] [%t1]"]
+#test("retain str %t1")["retain str %t1"]
+#test("drop [int32: P] $3")["drop [int32: P] $3"]
+#test("check %t1 shift @2:3")["check %t1 shift @2:3"]
+#test("ret %t1")["ret %t1"]
+#test("suspend L3")["suspend L3"]
+#test("panic %t1 at %t2")["panic %t1 at %t2"]
+fun read_back(line: str) -> str {
+    let b = ir_of("L0: " + line).blocks[0]
+    return if b.insts.len() > 0 { render_inst(b.insts[0]) } else { render_term(b.term) }
+}
+
+// The types that `src`'s temporaries have.
+#test("$0 P size 16; $1 uint8; L0: %t0 = load $0; %t1 = load $1; %t2 = load.4 [%t0]; %t3: [int] = load [%t0 + 8]; %t4 = cmp < int %t2, %t2; %t5 = intr vec add float32x4(%t6, %t6); %t6: float32x4; ret")["ptr uint8 int32 [int32] bool std$simd$float32x4 std$simd$float32x4"]
+fun temp_types(src: str) -> str {
+    var out: [str] = []
+    for t in ir_of(src).temps { out.push(type_name(t)) }
+    return out.join(" ")
+}
