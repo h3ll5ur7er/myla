@@ -90,6 +90,8 @@ Types that are plain data are open: an `http.Request`, a `time.DateTime`, an `im
 | `std.fmt` | [[Language/Standard-library/Fmt]] | Helpers for a type's own printed form |
 | `std.regex` | [[Language/Standard-library/Regex]] | Search and replace by a pattern |
 | `std.unicode` | [[Language/Standard-library/Unicode]] | Text in all scripts: case, width, what a reader sees as one character |
+| `std.normalize` | [[Language/Standard-library/Normalize]] | One form for text that can be written in several ways, to compare and search it |
+| `std.collate` | [[Language/Standard-library/Collate]] | Sort names and titles as people expect |
 | `std.num` | [[Language/Standard-library/Num]] | Text to number and number to text, in any base |
 | `std.data.json` | [[Language/Standard-library/Json]] | JSON, also straight from and to your structs |
 | `std.data.toml` | [[Language/Standard-library/Toml]] | TOML configuration files |

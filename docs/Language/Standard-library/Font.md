@@ -195,6 +195,8 @@ fun main() {
 
 Everything is measured from the top left corner of the layout. Positions in the text count bytes. A cursor never stops inside a character, also when it consists of several, as a flag does.
 
+Characters that show nothing, such as a direction mark, a joiner or a zero-width space, take no room. A soft hyphen (`\u{AD}`) says where a word may be divided: it shows as a hyphen when a line ends at it, and not at all elsewhere.
+
 ## Several fonts
 
 One font rarely has every sign. A `FontSet` tries several in turn:

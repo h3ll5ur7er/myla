@@ -206,6 +206,20 @@ async fun ctrl_moves_and_deletes_by_word() {
     t.expect_eq(a.model().name, " two, ")
 }
 
+// An apostrophe and a decimal point are inside a word, a full stop between
+// two names isn't.
+#test
+async fun ctrl_goes_over_a_whole_word() {
+    var a = app()
+    await a.type_into(by.id("name"), "don't pay 3.14 std.font")
+    for want in ["19,19", "15,15", "10,10", "6,6", "0,0"] {
+        await a.key(Key.Left, ctrl())
+        t.expect_eq(sel(a, "name"), want)
+    }
+    await a.key(Key.Delete, ctrl())
+    t.expect_eq(a.model().name, " pay 3.14 std.font")
+}
+
 #test
 async fun backspace_and_delete_go_by_grapheme_cluster() {
     var a = app()
