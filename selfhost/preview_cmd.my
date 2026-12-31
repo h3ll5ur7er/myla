@@ -12,7 +12,8 @@
 // stays, and code appended that hands the previews to lib/ui's host
 // (`ui.host.serve`). The program is run on this process's standard input
 // and output; its standard error is read and passed on as it comes, and a
-// runtime error, which ends it, is reported as the protocol's `error` line with its file and line.
+// runtime error, which ends it, is reported as the protocol's `error` line
+// with its file and line.
 
 from std.io import eprintln, println, write, Read
 from std.fs import read_to_string, remove_dir_all
@@ -280,15 +281,21 @@ fun run_preview(program: str, file: str, args: [str]) -> int32 {
 // the runtime error that ended it.
 fun pass_on(pipe: ChildStderr) -> str {
     var stream = pipe
-    var tail = ""
+    // (two parts, the older dropped whole: a cut at a byte count could fall
+    // inside a character)
+    var before = ""
+    var last = ""
     while let Ok(chunk) = stream.read(4096) {
         if chunk.len() == 0 { break }
         let text = decode(chunk)
         let shown = write(2, text)
-        tail = tail + text
-        if tail.len() > 2 * KEPT_ERROR { tail = tail[tail.len() - KEPT_ERROR:] }
+        last = last + text
+        if last.len() > KEPT_ERROR {
+            before = last
+            last = ""
+        }
     }
-    return tail
+    return before + last
 }
 
 // How many bytes of a preview's standard error are kept to find the runtime
