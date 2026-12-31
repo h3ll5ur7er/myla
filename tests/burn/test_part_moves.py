@@ -262,7 +262,23 @@ fun kept(k: int) -> (Pic, Pic) {
     return (p, p.with(4))
 }
 
+trait Rows { fun row(self, x: int) -> [int] fun two(self) -> [int] }
+impl Rows for [int] {
+    fun row(self, x: int) -> [int] {
+        var xs = self
+        xs.push(x)
+        return xs
+    }
+    fun two(self) -> [int] { return self.row(1).row(2) }
+}
+fun rows(k: int) -> [int] {
+    var xs = [k]
+    xs = xs.row(3)
+    return xs.two()
+}
+
 fun main() {
+    print(rows(5).len())
     for k in 0..4 {
         let t = turned(k)
         print(f"{t.w} {of(t)}")
@@ -274,12 +290,34 @@ fun main() {
 }
 """
 BUILDERS_OUTPUT = "".join(f"{line}\n" for line in (
-    "0 0 1 3 0 1 2 0", "0 1 0 1 4 0 1 2 3 0 1 0 1",
+    "4", "0 0 1 3 0 1 2 0", "0 1 0 1 4 0 1 2 3 0 1 0 1",
     "1 1 2 3 0 1 2 1", "1 2 1 2 4 1 2 3 4 1 2 1 2",
     "2 2 3 3 0 1 2 2 3 9 2", "2 3 2 3 4 2 3 4 5 2 3 2 3",
     "3 3 4 3 0 1 2 3 4 9 3", "3 4 3 4 4 3 4 5 6 3 4 3 4",
     "abcd abc"))
-BUILT = {"Pic.with$$moved": 0, "Pic.twice$$moved": 0, "Pic.wide$$moved": 1, "Pic.again$$moved": 1, "Lists.and__4.str$$moved": 1, "turned": 0, "kept": 1}
+BUILT = {"Pic.with$$moved": 0, "Pic.twice$$moved": 0, "Pic.wide$$moved": 1, "Pic.again$$moved": 1, "Lists.and__4.str$$moved": 1, "turned": 0, "kept": 1,
+         "__list.row$$moved": 0, "__list.two$$moved": 0, "rows": 0}
+
+# A recursion whose last word is a call on its own `self` (a `return` alone or
+# through another method) runs in one frame: it has no entry that owns `self`,
+# which would keep the receiver of the next call in each frame.
+DEEP = TYPES + """
+impl Pic {
+    fun down(self, n: int) -> Pic {
+        if n == 0 { return self }
+        return self.down(n - 1)
+    }
+    fun even(self, n: int) -> Pic {
+        if n == 0 { return self }
+        return self.odd(n - 1)
+    }
+    fun odd(self, n: int) -> Pic { return self.even(n - 1) }
+}
+fun main() {
+    print(sum(pic(1).down(3000000)))
+    print(sum(pic(2).even(3000000)))
+}
+"""
 
 # The rest of what holds a part: boxed members, function values, maps,
 # options, generic types, `?`, `defer`, async functions and actors.
@@ -619,6 +657,14 @@ class Values(unittest.TestCase):
 
     def test_builders(self) -> None:
         self.same(BUILDERS, BUILDERS_OUTPUT)
+
+    def test_a_recursion_on_self_runs_in_one_frame(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = os.path.join(tmp, "prog")
+            native_build(Program(write_program(tmp, DEEP)), binary)
+            argv, exe = run_argv(binary)
+            p = subprocess.run(argv, executable=exe, capture_output=True, text=True, timeout=120)
+            self.assertEqual((p.stdout, p.stderr, p.returncode), ("112\n223\n", "", 0))
 
     def test_other_holders(self) -> None:
         self.same(OTHERS)

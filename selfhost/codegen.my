@@ -313,10 +313,11 @@ pub struct CodeGen {
     no_owned: [bool],
     // MYLA-1390: the methods that keep their `self` as a whole value, whose
     // calls may hand the receiver over (`Lower.moves_self`); while scanning,
-    // the methods each returns a call of on its `self`, and whether a body
-    // has a `become`
+    // the methods each returns a call of on its `self` (`note_passed`), and
+    // whether a body has a `become`
     takes_self: [str: bool],
     scan_passed: [str],
+    scan_ends: [str],
     scan_becomes: bool,
     // MYLA-128, D87: per function, the parameters a `become` hands a value
     // over to (owned), as the checker found them
@@ -541,7 +542,7 @@ pub fun new_codegen(c: Checker) -> CodeGen {
         dbg_fn_end: "", dbg_mark: "", dbg_n: 0, dbg_script: "",
         keep_ir: false, wants_ftoa: false, inlining: true, inl_bodies: [:], inl_no: [:], ssa: false, ssa_stats: no_ssa_stats(), refused: [], compiling: nobody(), trap_vals: [], ir_texts: [], ir_blocked: [], ir_ready: false,
         pend_store: "", pend_temp: -1, ext_at: -1, temp_uses: [], temp_remat: [], temp_fconst: [:], fconst_labels: [:], temp_src: [], temp_imm: [], temp_frame: [], temp_mem: [], temp_off: [],
-        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, passes_frames: c.passes_frames, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], takes_self: [:], scan_passed: [], scan_becomes: false, handed: handed, second: c.second_entries(), fn_links: c.fn_links, comes_back: [], with_entry: [:], plain_envs: [], composes: [], tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls, objects: object_tables(c),
+        temp_reg: [], slot_reg: [], saved_regs: [], in_frame: false, resume_blocks: [], frames: c.task_line > 0, passes_frames: c.passes_frames, norm: compiler_norm(), save_base: 0, arg_words: 0, frameless: false, kept_params: [:], keeping: [:], scan_kept: [], scan_args: [], owning: [:], no_owned: [], takes_self: [:], scan_passed: [], scan_ends: [], scan_becomes: false, handed: handed, second: c.second_entries(), fn_links: c.fn_links, comes_back: [], with_entry: [:], plain_envs: [], composes: [], tag_enums: [:], vectors: false, bodies: false, simd_path: "", vec_temps: [], kept_xmm: [], vconst_labels: [:], a64: false, wasm: false, wasm_arity: [:], wasm_calls: [:], windows: false, imports: [:], env_records: [], checked: false, unmarked: c.unmarked_std(), op_impls: c.op_impls, objects: object_tables(c),
     }
 }
 
@@ -1381,7 +1382,10 @@ impl CodeGen {
     // parameter a `become` hands a heap value over to is owned (nothing
     // would keep the value alive; D87).
     fun find_kept_params(var self) {
-        var passes: [(str, [str])] = []         // the methods whose last word is another's on their `self`
+        // the methods that return another's result on their own `self`, and
+        // of these which end in that call
+        var passes: [str: [str]] = [:]
+        var ends: [str: [str]] = [:]
         for sig in self.funcs {
             if !sig.has_decl { continue }
             // a body of the standard library that nothing called neither
@@ -1390,6 +1394,7 @@ impl CodeGen {
             if self.unmarked.contains(sig.name) { continue }
             self.scan_kept = []
             self.scan_passed = []
+            self.scan_ends = []
             self.scan_becomes = false
             match sig.decl.body {
                 Some(b) => { self.scan_block(b) },
@@ -1407,18 +1412,23 @@ impl CodeGen {
             // frame owns its `self` as it is)
             if sig.decl.receiver == Some("self") && !sig.decl.is_async && !self.scan_becomes {
                 if list_has_str(self.scan_kept, "self") { self.takes_self[sig.name] = true }
-                else if self.scan_passed.len() > 0 { passes.push((sig.name, self.scan_passed)) }
+                if self.scan_passed.len() > 0 { passes[sig.name] = self.scan_passed }
+                if self.scan_ends.len() > 0 { ends[sig.name] = self.scan_ends }
             }
             self.kept_params[sig.name] = flags
             if any { self.keeping[method_part(sig.name)] = true }
         }
+        // a recursion that ends in such calls runs in one frame, each call a
+        // jump (MYLA-126) while the caller holds the `self` it passes on; in an
+        // entry that owns it, it is in the frame, so these have none
+        for name in ends { if leads_to(ends, name, name) { let _ = self.takes_self.remove(name); let _ = passes.remove(name) } }
         // a method that returns another's result on its own `self` keeps it
         // as that one does
         var more = passes.len() > 0
         while more {
             more = false
-            for (name, callees) in passes {
-                if self.takes_self.contains(name) || !callees.any((c) => self.takes_self.contains(c)) { continue }
+            for name in passes {
+                if self.takes_self.contains(name) || !passes[name].any((c) => self.takes_self.contains(c)) { continue }
                 self.takes_self[name] = true
                 more = true
             }
@@ -1499,7 +1509,7 @@ impl CodeGen {
                 if tail { self.scan_becomes = true }
                 match ov {
                     Some(e) => {
-                        if !tail { self.note_passed(e) }
+                        if !tail { self.note_passed(e, true) }
                         self.keep_name(e)
                         self.scan_expr(e, true)
                     },
@@ -1539,13 +1549,19 @@ impl CodeGen {
     }
 
     // `scan_passed` gets the method that the method calls `e` is made of start
-    // with, when they start from `self`.
-    fun note_passed(var self, e: Expr) {
+    // with, when they start from `self`; `scan_ends` too when that is the only
+    // one of a returned `e` (`ends`).
+    fun note_passed(var self, e: Expr, ends: bool) {
         let ExprKind.Call(callee, _, _) = e.kind else { return }
         let ExprKind.GetField(recv, m) = callee.kind else { return }
         match recv.kind {
-            ExprKind.Name(n) => { if n == "self" { self.scan_passed.push(format("{}.{}", self.type_key(self.type_of(recv.id)), m)) } },
-            _ => { self.note_passed(recv) },
+            ExprKind.Name(n) => {
+                if n != "self" { return }
+                let name = format("{}.{}", self.type_key(self.type_of(recv.id)), m)
+                self.scan_passed.push(name)
+                if ends { self.scan_ends.push(name) }
+            }
+            _ => { self.note_passed(recv, false) }
         }
     }
 
@@ -4736,6 +4752,24 @@ fun is_new_value(e: Expr) -> bool {
         ExprKind.MapLit(entries) => true,
         _ => false,
     }
+}
+
+// Whether going from `start` along `ends` comes to `to`.
+#test(["f": ["g"], "g": ["h", "f"]], "f", "f")[true]
+#test(["f": ["f"]], "f", "f")[true]
+#test(["f": ["g"], "g": ["g"]], "f", "f")[false]
+fun leads_to(ends: [str: [str]], start: str, to: str) -> bool {
+    var seen: [str: bool] = [:]
+    var work = [start]
+    while work.len() > 0 {
+        for next in ends.get_or(work.pop(), []) {
+            if next == to { return true }
+            if seen.contains(next) { continue }
+            seen[next] = true
+            work.push(next)
+        }
+    }
+    return false
 }
 
 // A call the scan found (`find_kept_params`): the function's name (a

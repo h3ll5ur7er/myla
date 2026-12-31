@@ -5188,7 +5188,7 @@ impl Lower {
         }
         // a variable's last use is passed where it is, with one reference more
         // than the variable then lets go of (`part_moves` takes out the two)
-        let gives = if moves && is_aggregate(params[0]) && argv0[0].id == self.last_use { self.lookup(place_root(argv0[0])) } else { -1 }
+        let gives = if moves && argv0[0].id == self.last_use { self.lookup(place_root(argv0[0])) } else { -1 }
         // a method writing its receiver gets a copy of an argument read from
         // the same variable (passed by address or owning heap memory), taken
         // before the call (MYLA-123, MYLA-129): its writes would change or
@@ -5254,7 +5254,7 @@ impl Lower {
                     vals.push(self.slot_addr(cell))
                 } else { vals.push(at) }
             }
-            else if i == 0 && gives >= 0 { vals.push(self.slot_addr(gives)) }
+            else if i == 0 && gives >= 0 { vals.push(self.lent(gives)) }
             else if i == 0 && moves {
                 let staged = self.stage(cg, params[0], argv[0])
                 handed.push(staged.0)
