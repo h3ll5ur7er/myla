@@ -35,4 +35,4 @@ The test now pins its program to 4 workers (`MYLA_THREADS=4`), as it is about `m
 
 **Board audit, 2026-12-03:** moved from `in-progress` to `review`. Lane T fixed the heap-chunk half (idle workers no longer allocate, with MYLA-887) and filed the rest explicitly as MYLA-1030 ("Open: the second box and the test, in MYLA-1030"). Remainder split: MYLA-1030.
 
-Reviewed 2026-12-31 (D975): Idle program: 16 workers 271,732 kB VmSize (501,104 before), 64 workers under 256 MiB still "out of memory"; boxes 2 and 3 are MYLA-1030's (backlog). No test holds that an idle worker maps no chunk.
+Reviewed 2026-12-31 (D975): Idle program: 16 workers 271,732 kB VmSize (501,104 before), 64 workers under 256 MiB still "out of memory"; boxes 2 and 3 are MYLA-1030's (backlog). That an idle worker maps no chunk is held by `test_an_idle_worker_maps_no_heap_chunk` ([[MYLA-2592]]).

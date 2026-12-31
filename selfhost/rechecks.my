@@ -20,6 +20,7 @@
 
 from .ir import IrFunc, IrBlock, Inst, Term, Pos, Slot, successors, is_arithmetic, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
 from .checker import Type
+from .ir_text import ir_of, ir_changes
 from .ir_util import loop_depths, reachable_blocks, written_by
 
 // What is known to be at an address, `off` bytes from the one numbered
@@ -290,4 +291,84 @@ fun rechecked(between: [Inst]) -> bool {
         Inst.Elem(d, c, i, stride, is_str, checked, pos) => checked
         _ => false
     }
+}
+
+// What `drop_rechecks` changes in a loop that runs `body`: $0 is a list, $1
+// and $2 are indexes, $3 a struct, $4 an address, $5 a list of lists.
+#test("%t0 = load $0; %t1 = const int 3; %t2 = elem %t0[%t1] 4; %t3 = const int 3; %t4 = elem %t0[%t3] 4")["L1: %t4 = elem %t0[%t3] 4 @0:0 => %t4 = elem %t0[%t3] 4 unchecked"]
+#test("%t0 = load $0; %t1 = const int 3; %t2 = elem %t0[%t1] 4; %t3 = const int 4; %t4 = elem %t0[%t3] 4")[""] // another index
+#test("%t0 = load $0; %t1 = const int 0; %t2 = elem %t0[%t1] 4; %t3 = const int 0; %t4 = elem %t0[%t3] 4")["L1: %t4 = elem %t0[%t3] 4 @0:0 => %t4 = elem %t0[%t3] 4 unchecked"]
+#test("%t0 = load $0; %t1 = load $1; %t2 = elem %t0[%t1] 4; %t3 = load $2; %t4 = elem %t0[%t3] 4")[""] // $2 may be another
+#test("%t0 = load $0; %t1 = load $1; %t2 = elem %t0[%t1] 4; store $2, %t1; %t3 = load $2; %t4 = elem %t0[%t3] 4")["L1: %t4 = elem %t0[%t3] 4 @0:0 => %t4 = elem %t0[%t3] 4 unchecked"] // $2 is $1 now
+#test("%t0 = load $0; %t1 = load $1; %t2 = elem %t0[%t1] 4; %t5 = load $5; %t6: [int] = load [%t5 + 16]; %t4 = elem %t6[%t1] 4")[""] // another list
+#test("%t0 = load $0; %t1 = load $1; %t2 = elem %t0[%t1] 4 unchecked; %t4 = elem %t0[%t1] 4; %t5 = elem %t0[%t1] 4")["L1: %t5 = elem %t0[%t1] 4 @0:0 => %t5 = elem %t0[%t1] 4 unchecked"] // only a check tells
+#test("%t0 = load $0; %t1 = load $1; %t2 = elem %t0[%t1] 4; %t1 = load $2; %t4 = elem %t0[%t1] 4")[""] // the temporary holds another
+#test("%t0 = load $5; %t1 = load $1; %t2 = elem %t0[%t1] 8; %t3: [int] = load [%t2]; %t4 = load $2; %t5 = elem %t3[%t4] 4; %t6 = load $5; %t7 = elem %t6[%t1] 8; %t8: [int] = load [%t7]; %t9 = elem %t8[%t4] 4")["L1: %t7 = elem %t6[%t1] 8 @0:0; %t8 = load [%t7 + 0]; %t9 = elem %t8[%t4] 4 @0:0 => %t7 = elem %t6[%t1] 8 unchecked; %t8 = load [%t7 + 0]; %t9 = elem %t8[%t4] 4 unchecked"] // a list in a list
+#test("%t0 = load $5; %t1 = load $1; %t2 = elem %t0[%t1] 8; %t3: [int] = load [%t2]; %t4 = load $2; %t5 = elem %t3[%t4] 4; %t9 = load $0; store [%t2], %t9; %t8: [int] = load [%t2]; %t9 = elem %t8[%t4] 4")[""] // another put there
+#test("%t0 = load $0; %t1 = load $1; %t2 = elem %t0[%t1] 4; %t3 = addr $5; %t4 = append [%t3] %t0 4; %t5 = load $0; %t6 = elem %t5[%t1] 4")["L1: %t6 = elem %t5[%t1] 4 @0:0 => %t6 = elem %t5[%t1] 4 unchecked"] // it is longer
+#test("%t0 = load $0; %t1 = load $1; %t2 = elem %t0[%t1] 4; %t3 = pop %t0 4; %t6 = elem %t0[%t1] 4")[""] // it is shorter
+#test("%t0 = load $5; %t9 = addr $5; %t1 = load $1; %t2 = elem %t0[%t1] 8; %t3: [[int]] = cow [[int]] [%t9]; %t6 = elem %t3[%t1] 8")["L1: %t6 = elem %t3[%t1] 8 @0:0 => %t6 = elem %t3[%t1] 8 unchecked"] // a copy is as long
+#test("%t9 = addr $5; %t1 = load $1; %t3: [[int]] = cow [[int]] [%t9]; %t2 = elem %t3[%t1] 8; %t0 = load $5; %t6 = elem %t0[%t1] 8")["L1: %t6 = elem %t0[%t1] 8 @0:0 => %t6 = elem %t0[%t1] 8 unchecked"] // and it is what the variable holds
+#test("%t0 = load $0; %t1 = load $1; %t2 = + int %t1, %t1; %t3 = - int %t1, %t1; %t4 = elem %t0[%t2] 4; %t5 = elem %t0[%t3] 4; %t6 = elem %t0[%t2] 4")["L1: %t6 = elem %t0[%t2] 4 @0:0 => %t6 = elem %t0[%t2] 4 unchecked"] // computed indexes, each its own
+#test("%t0 = load $0; %t1: ptr = call f(); %t2: ptr = call f(); %t3 = load [%t1]; %t4 = load [%t2]; %t5 = elem %t0[%t3] 4; %t6 = elem %t0[%t4] 4; %t7 = load [%t1]; %t8 = elem %t0[%t7] 4")["L1: %t8 = elem %t0[%t7] 4 @0:0 => %t8 = elem %t0[%t7] 4 unchecked"] // at two addresses, one of them twice
+#test("%t0 = load $0; %t1 = load $4; %t3 = load [%t1]; %t1: ptr = call f(); %t4 = load [%t1]; %t5 = elem %t0[%t3] 4; %t6 = elem %t0[%t4] 4")[""]
+#test("%t0 = load $0; %t1 = load $4; %t1: ptr = call f(); %t3 = load [%t1]; %t4 = load [%t1]; %t5 = elem %t0[%t3] 4; %t6 = elem %t0[%t4] 4")[""] // (not followed when written twice)
+fun loop_rechecks(body: str) -> str {
+    let f = ir_of(f"$0 [int]; $1 int; $2 int; $3 P size 32; $4 ptr; $5 [[int]]; L0: jmp L1; L1: {body}; br %t19, L1, L2; L2: ret")
+    return ir_changes(f, drop_rechecks(f))
+}
+
+// Whether the index at [%t1 + 0], an `int64` in the struct $3, is checked
+// again after `between` when it is read from `again`.
+#test("", "%t1 + 0")[false]
+#test("", "%t1 + 8")[true] // the member beside it
+#test("%t9 = %t1 + -8", "%t9 + 8")[false] // the same place by another way
+#test("%t9 = %t1 + 8", "%t9 + 0")[true]
+#test("%t9 = %t1 + 8; store $4, %t9; %t8 = load $4", "%t8 + 0")[true] // an address on from it isn't it
+#test("store $4, %t1; %t8 = load $4", "%t8 + 0")[false] // it is, by way of a variable
+#test("store [%t1 + 8], %t2", "%t1 + 0")[true] // (what a store writes isn't followed)
+#test("store $1, %t2", "%t1 + 0")[false] // a variable whose address nothing takes isn't memory
+#test("store $0, %t2; %t9 = addr $0", "%t1 + 0")[true]
+#test("copy 32 [%t1], [%t1]", "%t1 + 0")[true]
+#test("call f(%t1)", "%t1 + 0")[true]
+#test("call f() sret %t1", "%t1 + 0")[true]
+#test("rt __free(%t0)", "%t1 + 0")[true]
+#test("intr store_rel64(%t1, %t2)", "%t1 + 0")[true]
+#test("%t9 = intr sqrt(%t8)", "%t1 + 0")[false]
+#test("retain [int] %t0; check %t2 shift; loc 1 1; %t9 = + int %t2, %t2; %t8 = cmp < int %t2, %t2; %t7 = - int %t2; %t6 = cast int -> int64 %t2; %t4 = load8 [%t1]", "%t1 + 0")[false] // none of them writes
+fun reread(between: str, again: str) -> bool {
+    let more = if between == "" { "" } else { between + "; " }
+    let f = drop_rechecks(ir_of(f"$0 [int]; $1 int; $2 int; $3 P size 32; $4 ptr; L0: jmp L1; L1: %t0 = load $0; %t1 = addr $3; %t2 = load [%t1 + 0]; %t3 = elem %t0[%t2] 4; {more}%t11 = load [{again}]; %t12 = elem %t0[%t11] 4; br %t19, L1, L2; L2: ret"))
+    return match f.blocks[1].insts[^1] { Inst.Elem(d, c, i, stride, is_str, checked, pos) => checked, _ => false }
+}
+
+// And over blocks: L1 checks $0 at $1, and L2 does again.
+#test("L1: CHECK; br %t9, L2, L3; L2: AGAIN; jmp L3; L3: br %t9, L1, L4; L4: ret")["L2: %t5 = elem %t3[%t4] 4 @0:0 => %t5 = elem %t3[%t4] 4 unchecked"] // L1 alone leads there
+#test("L1: CHECK; br %t9, L2, L3; L2: AGAIN; br %t9, L2, L3; L3: br %t9, L1, L4; L4: ret")[""] // so does L2 itself
+#test("L1: CHECK; br %t9, L2, L3; L3: jmp L2; L2: AGAIN; br %t9, L1, L4; L4: ret")[""] // and two ways, both by L1
+#test("L1: CHECK; br %t9, L2, L3; L2: AGAIN; br %t9, L1, L3; L3: ret; L4: jmp L2")["L2: %t5 = elem %t3[%t4] 4 @0:0 => %t5 = elem %t3[%t4] 4 unchecked"] // nothing leads to L4
+#test("L1: CHECK; store $1, %t9; jmp L2; L2: AGAIN; br %t9, L1, L3; L3: ret")[""] // another index by then
+#test("L1: AGAIN; CHECK; br %t9, L1, L2; L2: ret")["L1: %t2 = elem %t0[%t1] 4 @0:0 => %t2 = elem %t0[%t1] 4 unchecked"] // the turn's first stays: the one before may have had another
+#test("L1: CHECK; br %t9, L1, L2; L2: AGAIN; ret")[""] // one check in the loop: too few to look
+#test("frame; L1: CHECK; AGAIN; br %t9, L1, L2; L2: ret")[""] // others reach a frame's variables
+fun over_blocks(src: str) -> str {
+    let full = src.replace("CHECK", "%t0 = load $0; %t1 = load $1; %t2 = elem %t0[%t1] 4").replace("AGAIN", "%t3 = load $0; %t4 = load $1; %t5 = elem %t3[%t4] 4")
+    let f = ir_of(f"$0 [int]; $1 int; L0: jmp L1; {full}")
+    return ir_changes(f, drop_rechecks(f))
+}
+
+// How many of `n` facts are kept, and the oldest and the newest of them.
+#test(MAX_FACTS)[(64, 0, 63)]
+#test(MAX_FACTS + 1)[(32, 33, 64)]
+fun kept_facts(n: int32) -> (int32, int32, int32) {
+    let kept = recent([for i in 0..n { i }])
+    return (kept.len(), kept[0], kept[^1])
+}
+
+#test([Held { base: 5, off: 8, n: 3 }], 5, 8)[1]
+#test([Held { base: 5, off: 8, n: 3 }], 5, 0)[2]
+#test([Held { base: 5, off: 8, n: 3 }], 4, 8)[2]
+fun held_after(xs: [Held], base: int64, off: int64) -> int32 {
+    let out = put(xs, base, off, 7)
+    return if held(out, base, off) == 7 { out.len() } else { 0 }
 }

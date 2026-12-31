@@ -30,6 +30,7 @@
 
 from .checker import Type, subst_type, type_name
 from .codegen import CodeGen, codegen_on
+from .ir_text import ir_of, ir_changes
 from .ir import IrFunc, IrBlock, Inst, Term, Slot, inst_uses, inst_defs, term_uses, successors, is_ptr, is_word, plain_scalar, ir_func_of, test_slot
 
 // Where a temporary leads: `kind` NOWHERE known, ADDR (the address `lo` bytes
@@ -948,4 +949,60 @@ fun payload_taken(tags: [(int32, int32)]) -> Taken {
     c.hi = 16
     c.tags = tags
     return c
+}
+
+// What `part_moves` changes: $0 is a `Pair`, $1 a string that owns, $2 one
+// that borrows, $3 the caller's `Pair`, $4 a `Nest` and $5 an `Either`, which
+// own; TAKE puts the pair's first string into $1.
+#test("L0: TAKE; END; ret")["L0: retain str %t1; store $1, %t1; drop Pair $0 => store $1, %t1; %t10 = addr $0; %t11 = %t10 + 8; drop str [%t11]; moved $0"]
+#test("L0: %t0 = addr $0; %t1: str = load [%t0 + 8]; retain str %t1; store $1, %t1; END; ret")["L0: retain str %t1; store $1, %t1; drop Pair $0 => store $1, %t1; %t10 = addr $0; %t11 = %t10 + 0; drop str [%t11]; moved $0"] // the other one
+#test("L0: TAKE; %t2 = load [%t0 + 8]; END; ret")["L0: retain str %t1; store $1, %t1; %t2 = load [%t0 + 8]; drop Pair $0 => store $1, %t1; %t2 = load [%t0 + 8]; %t10 = addr $0; %t11 = %t10 + 8; drop str [%t11]; moved $0"] // what stays is read
+#test("L0: TAKE; %t2 = load8 [%t1]; END; ret")[""] // the string has three readers
+#test("L0: %t0 = addr $0; %t1: str = load [%t0 + 0]; %t2: str = load [%t0 + 0]; retain str %t1; store $1, %t1; call f(%t2); END; ret")[""] // read by another name
+#test("L0: TAKE; %t2 = %t0 + 0; %t3 = load [%t2 + 0]; END; ret")[""]
+#test("L0: TAKE; %t2 = %t0 + 8; %t3 = load [%t2 + 0]; END; ret")["L0: retain str %t1; store $1, %t1; %t2 = %t0 + 8; %t3 = load [%t2 + 0]; drop Pair $0 => store $1, %t1; %t2 = %t0 + 8; %t3 = load [%t2 + 0]; %t10 = addr $0; %t11 = %t10 + 8; drop str [%t11]; moved $0"]
+#test("L0: TAKE; call f(%t0); END; ret")[""]
+#test("L0: TAKE; store [%t0 + 0], %t9; END; ret")[""]
+#test("L0: TAKE; copy 16 [%t8], [%t0]; END; ret")[""]
+#test("L0: TAKE; store $1, %t9; END; ret")["L0: retain str %t1; store $1, %t1; store $1, %t9; drop Pair $0 => store $1, %t1; store $1, %t9; %t10 = addr $0; %t11 = %t10 + 8; drop str [%t11]; moved $0"] // the copy may change: it is its own
+#test("L0: TAKE; br %t9, L1, L2; L1: END; ret; L2: END; ret")["L0: retain str %t1 => \nL1: drop Pair $0 => %t12 = addr $0; %t13 = %t12 + 8; drop str [%t13]; moved $0\nL2: drop Pair $0 => %t10 = addr $0; %t11 = %t10 + 8; drop str [%t11]; moved $0"] // each path drops it
+#test("L0: TAKE; br %t9, L1, L2; L1: END; ret; L2: %t2 = load [%t0 + 0]; END; ret")[""] // one reads it
+#test("L0: TAKE; br %t9, L1, L1; L1: jmp L2; L2: END; ret")["L0: retain str %t1 => \nL2: drop Pair $0 => %t10 = addr $0; %t11 = %t10 + 8; drop str [%t11]; moved $0"] // three blocks on
+#test("L0: br %t9, L1, L2; L1: TAKE; jmp L3; L2: store $1, %t9; jmp L3; L3: END; ret")["L1: retain str %t1; store $1, %t1 => store $1, %t1; %t10 = addr $0; %t11 = %t10 + 8; drop str [%t11]; moved $0\nL2:  => drop Pair $0\nL3: drop Pair $0 => "] // one path keeps it: the drop goes into both
+#test("L0: br %t9, L1, L3; L1: TAKE; jmp L3; L3: END; ret")[""] // it has nowhere to go
+#test("L0: br %t9, L1, L2; L1: TAKE; jmp L3; L2: store $1, %t9; jmp L3; L3: call g(); END; ret")[""] // the call would go with it
+#test("L0: jmp L1; L1: TAKE; br %t9, L1, L2; L2: END; ret")[""] // taken once a turn
+#test("L0: TAKE; call f(%t9); drop str $1; %t2 = load [%t0 + 0]; drop Pair $0; ret")["L0: retain str %t1; store $1, %t1; call myla_f(%t9); drop str $1 => store $1, %t1; call myla_f(%t9); moved $1"] // the copy only borrows it
+#test("L0: TAKE; store $1, %t9; drop str $1; %t2 = load [%t0 + 0]; drop Pair $0; ret")[""] // it was changed
+#test("L0: TAKE; %t2 = addr $1; call f(%t2); drop str $1; %t2 = load [%t0 + 0]; drop Pair $0; ret")[""] // it could be
+#test("L0: TAKE; store $2, %t1; END; ret")[""]
+#test("L0: %t0 = addr $0; %t2: str = load [%t0 + 0]; store $2, %t2; %t1: str = load [%t0 + 0]; retain str %t1; store $1, %t1; %t3 = load $2; call f(%t3); END; ret")[""] // $2 borrows it
+#test("L0: %t0 = addr $0; %t2: str = load [%t0 + 8]; store $2, %t2; %t1: str = load [%t0 + 0]; retain str %t1; store $1, %t1; %t3 = load $2; call f(%t3); END; ret")["L0: retain str %t1; store $1, %t1; %t3 = load $2; call myla_f(%t3); drop Pair $0 => store $1, %t1; %t3 = load $2; call myla_f(%t3); %t10 = addr $0; %t11 = %t10 + 8; drop str [%t11]; moved $0"] // $2 borrows the other
+#test("L0: %t5 = addr $0; store [%t8], %t5; TAKE; END; ret")[""] // its address is kept somewhere
+#test("L0: %t5 = addr $0; %t6: ptr = call f(%t5); TAKE; %t7 = load [%t6]; END; ret")[""] // the call may give a place in it
+#test("L0: %t5 = addr $0; %t6: int64 = call f(%t5); TAKE; %t7 = + int64 %t6, %t6; END; ret")["L0: retain str %t1; store $1, %t1; %t7 = + int64 %t6, %t6; drop Pair $0 => store $1, %t1; %t7 = + int64 %t6, %t6; %t10 = addr $0; %t11 = %t10 + 8; drop str [%t11]; moved $0"] // or a number
+#test("L0: %t5 = addr $0; %t6: int64 = rt __mput_int(%t5); TAKE; %t7 = load [%t6]; END; ret")[""]
+#test("L0: %t0 = load $3; %t1: str = load [%t0 + 0]; retain str %t1; store $1, %t1; drop str [%t0]; store [%t0 + 0], %t9; drop str $1; ret")["L0: retain str %t1; store $1, %t1; drop str [%t0] => store $1, %t1"] // the caller's, put back whole
+#test("L0: %t0 = load $3; %t1: str = load [%t0 + 0]; retain str %t1; store $1, %t1; drop str $1; ret")[""] // not put back
+#test("L0: %t0 = addr $4; %t2 = addr $0; %t3 = %t0 + 8; copy 16 [%t2], [%t3]; retain Pair [%t2]; drop Nest $4; drop Pair $0; ret")["L0: retain Pair [%t2]; drop Nest $4 => moved $4"] // a struct in a struct
+#test("L0: %t0 = addr $4; %t1: str = load [%t0 + 16]; retain str %t1; store $1, %t1; drop Nest $4; drop str $1; ret")["L0: retain str %t1; store $1, %t1; drop Nest $4 => store $1, %t1; %t10 = addr $4; %t11 = %t10 + 8; drop str [%t11]; moved $4"] // a string two deep
+#test("L0: %t0 = addr $4; %t2 = addr $0; %t3 = %t0 + 8; copy 16 [%t2], [%t3]; retain Pair [%t2]; %t4 = load [%t0 + 8]; drop Nest $4; drop Pair $0; ret")[""]
+#test("L0: ONE; br %t4, L1, L2; L1: PAYLOAD; ret; L2: drop enum.Either $5; ret")["L1: retain str %t1; store $1, %t1; drop Either $5 => store $1, %t1; moved $5"] // the variant with one string
+#test("L0: ONE; br %t4, L2, L1; L1: PAYLOAD; ret; L2: drop enum.Either $5; ret")[""] // where the test failed
+#test("L0: ONE; br %t4, L1, L2; L1: jmp L3; L3: PAYLOAD; ret; L2: drop enum.Either $5; ret")["L3: retain str %t1; store $1, %t1; drop Either $5 => store $1, %t1; moved $5"]
+#test("L0: ONE; call g() sret %t0; br %t4, L1, L2; L1: PAYLOAD; ret; L2: drop enum.Either $5; ret")[""] // another value since
+#test("L0: ONE; br %t4, L1, L2; L1: jmp L3; L2: jmp L3; L3: PAYLOAD; ret")[""] // either variant
+#test("L0: %t0 = addr $5; call g() sret %t0; %t2 = load [%t0 + 0]; %t3 = const int64 1; %t4 = cmp == int64 %t2, %t3; br %t4, L1, L2; L1: PAYLOAD; ret; L2: drop enum.Either $5; ret")["L1: retain str %t1; store $1, %t1; drop Either $5 => store $1, %t1; %t10 = addr $5; %t11 = %t10 + 16; drop str [%t11]; moved $5"] // the one with two
+#test("L0: %t0 = addr $5; call g() sret %t0; %t2 = load [%t0 + 0]; %t3 = const int64 0; %t4 = cmp != int64 %t2, %t3; br %t4, L1, L2; L1: PAYLOAD; ret; L2: drop enum.Either $5; ret")[""]
+#test("L0: %t5 = addr $2; %t5 = addr $1; %t0 = addr $0; %t2: str = load [%t0 + 0]; store [%t5 + 0], %t2; %t1: str = load [%t0 + 0]; retain str %t1; store $1, %t1; END; ret")[""] // borrowed by one of two
+#test("L0: %t5 = addr $0; %t0: ptr = call myla_[%t8](%t5); %t2 = addr $0; %t1: str = load [%t2 + 0]; retain str %t1; store $1, %t1; %t7 = load [%t0]; END; ret")[""] // what a function value gives, too
+#test("L0: %t0 = addr $0; call g() sret %t0; jmp L1; L1: drop Pair $0; call g() sret %t0; %t1: str = load [%t0 + 0]; retain str %t1; store $1, %t1; moved $1; br %t9, L1, L2; L2: drop Pair $0; ret")[""] // the drop is before it, in the next turn, and in the first
+#test("L0: %t0 = addr $0; %t1: str = load [%t0 + 8]; retain str %t1; store $1, %t1; retain str [%t0]; END; ret")["L0: retain str %t1; store $1, %t1; retain str [%t0]; drop Pair $0 => store $1, %t1; retain str [%t0]; %t10 = addr $0; %t11 = %t10 + 0; drop str [%t11]; moved $0"] // the member before it is counted
+#test("L0: %t0 = addr $0; %t1: str = load [%t0 + 8]; retain str %t1; store $1, %t1; retain Pair [%t0]; END; ret")[""]
+fun moved_parts(src: str) -> str {
+    let full = src.replace("TAKE", "%t0 = addr $0; %t1: str = load [%t0 + 0]; retain str %t1; store $1, %t1").replace("END", "drop Pair $0; drop str $1")
+        .replace("ONE", "%t0 = addr $5; call g() sret %t0; %t2 = load [%t0 + 0]; %t3 = const int64 0; %t4 = cmp == int64 %t2, %t3")
+        .replace("PAYLOAD", "%t1: str = load [%t0 + 8]; retain str %t1; store $1, %t1; drop enum.Either $5; drop str $1")
+    let f = ir_of("$0 Pair size 16 owns; $1 str owns; $2 str; $3 Pair arg 0; $4 Nest size 24 owns; $5 enum.Either size 24 owns; %t8: ptr; %t9: str; " + full)
+    return ir_changes(f, part_moves(codegen_on("struct Pair { a: str, b: str }\nstruct Nest { n: int64, p: Pair }\nenum Either { One(str), Two(str, str) }\nfun f() {}"), f))
 }
