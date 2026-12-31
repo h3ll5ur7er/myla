@@ -3367,6 +3367,24 @@ impl Window {
         return self.lacks
     }
 
+    // Makes a window that `lacks_frame` larger, by so many points: room for the
+    // title bar you draw, so that what is below it has the size you opened the
+    // window with. Call it before you show the first picture; the size comes
+    // as a `Resize`. Nothing happens in any other window, nor where the
+    // system chose the size (a tiled or maximised window).
+    fun make_room(var self, width: int, height: int) {
+        if self.closed || !self.lacks {
+            return
+        }
+        if let Wayland(ww) = self.backend {
+            if !ON_LINUX { unreachable() }
+            var st = ww
+            st.conn.make_room(width, height)
+            st.absorb()
+            self.backend = Backend.Wayland(st)
+        }
+    }
+
     // Says which rectangles of the window, in pixels, are its title bar.
     // Where they overlap the last one counts, and what is in none is the
     // program's. Windows needs them to move the window and to show its

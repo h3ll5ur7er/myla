@@ -845,8 +845,7 @@ impl Conn {
             self.width = self.floating.0
             self.height = self.floating.1
         }
-        // (maximised, fullscreen, tiled at an edge)
-        if !states.any((s) => s == 1 || s == 2 || (s >= 5 && s <= 8)) {
+        if !holds_size(states) {
             self.floating = (self.width, self.height)
         }
         self.to_ack = serial
@@ -858,6 +857,23 @@ impl Conn {
             // the picture shown has the size already
             self.answer()
             self.call(self.surface, 6, [])
+        }
+    }
+
+    // The window `w` by `h` points larger than was asked for, while nothing of
+    // it has been shown and unless the compositor said a size; then only the
+    // one it goes back to.
+    fun make_room(var self, w: int, h: int) {
+        let (said_w, said_h, states) = self.said
+        let free = said_w <= 0 || said_h <= 0
+        if self.front >= 0 || !(free || holds_size(states)) {
+            return
+        }
+        self.floating = (self.floating.0 + w, self.floating.1 + h)
+        if free {
+            self.width += w
+            self.height += h
+            self.resized()
         }
     }
 
@@ -1626,6 +1642,15 @@ impl Conn {
 // How far a touchpad moves for a step of `Scroll`, in points: what lib/ui
 // scrolls for one, so that what is under the fingers stays there.
 const WAY_OF_A_STEP: float = 40.0
+
+// Whether a window in these states has a size that isn't its own: maximised,
+// fullscreen, tiled at an edge.
+#test([4])[false]
+#test([4, 1])[true]
+#test([8])[true]
+fun holds_size(states: [int]) -> bool {
+    return states.any((s) => s == 1 || s == 2 || (s >= 5 && s <= 8))
+}
 
 // An array of 32-bit numbers.
 #test([1u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8])[[1, 4]]

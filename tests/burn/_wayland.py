@@ -196,7 +196,8 @@ class Fake(Peer):
     a sync, the first configure, a released buffer, a frame) and keeps the
     rest in `log`; the test says what else happens with `send`."""
 
-    def __init__(self, directory: str, keymap: str = "", offers: dict[str, int] | None = None, scale: int = 1) -> None:
+    def __init__(self, directory: str, keymap: str = "", offers: dict[str, int] | None = None, scale: int = 1,
+                 configure: tuple[int, int, bytes] = (0, 0, b"")) -> None:
         self.path = os.path.join(directory, "wayland-test")
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.listener.bind(self.path)
@@ -215,7 +216,7 @@ class Fake(Peer):
         self.frames = True              # whether frame callbacks are answered at once
         self.frame = 0
         self.serial = 100
-        self.configure = (0, 0, b"")
+        self.configure = configure      # the first, while the window opens
         self.acked: list[int] = []
         self.shape = (0, 0)
 

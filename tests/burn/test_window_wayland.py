@@ -687,6 +687,31 @@ class LibUi(AgainstAFake):
             c.pointer("button", c.next_serial(), 0, 272, down)
         self.assertEqual(out.proc.wait(20), 0)
 
+    def test_a_window_with_it_is_as_much_taller(self) -> None:
+        bodies = []
+        for scale in (1, 2):
+            with self.subTest(scale=scale):
+                c, _, w = self.shown(scale=scale)
+                self.assertEqual(c.size, (240 * scale, 180 * scale))
+                body = c.picture
+                c, _, w = self.shown(offers=self.without("zxdg_decoration_manager_v1"), scale=scale)
+                self.assertEqual(c.size, (242 * scale, 222 * scale), "a line around it and a bar of 40")
+                shown = {b[1:3] for b in c.buffers.values()}
+                self.assertEqual(shown, {(242 * scale, 222 * scale)}, "from its first picture on")
+                rows = range(41 * scale, 221 * scale)
+                inside = b"".join(c.picture[(y * w + scale) * 4:(y * w + scale + 240 * scale) * 4] for y in rows)
+                # (a soft edge may round otherwise at another place)
+                self.assertLessEqual(max(abs(a - b) for a, b in zip(inside, body, strict=True)), 1, "the body is the one without the bar")
+
+    def test_a_size_the_compositor_chose_holds_with_it(self) -> None:
+        for states in (b"", MAXIMIZED):
+            with self.subTest(maximized=bool(states)):
+                c, _, _ = self.shown(offers=self.without("zxdg_decoration_manager_v1"), configure=(300, 200, states))
+                self.assertEqual(c.size, (300, 200))
+        # no longer maximised: the program's own size, with the bar
+        c.resize(0, 0)
+        c.until(lambda: c.size == (242, 222), "its own size")
+
     def test_none_where_the_compositor_has_one(self) -> None:
         c, out, w = self.shown()
         # the closing cross's place is the window's own ground
@@ -910,7 +935,7 @@ class UnderCompositors(_Program):
         me.key(56, 68)                      # alt and F10: Mutter's own for maximise
         recorded("resize 800 600 1", "move 300 20")
         me.click(2)                         # on the bar: back again
-        recorded("state can-minimize can-maximize", "resize 240 180 1")
+        recorded("state can-minimize can-maximize", "resize 242 222 1")
         me.key(56, 68)
         recorded("resize 800 600 1", "move 300 20")
         me.move(475, 0)

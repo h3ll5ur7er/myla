@@ -75,7 +75,7 @@ Not read: includes (a compositor sends none), several symbols at one level.
 
 So a window that asked for a frame may have none: `lacks_frame()`. lib/ui then draws its own bar ([[Architecture/UI/Title-bar]]) around every program, without the program asking (`BarPlan.else_make`): 12 KB in each lib/ui program for Linux. A program over the bare window has nothing to be moved or closed by; it asks `lacks_frame()` and draws something, or is closed by the desktop.
 
-The bar takes its 40 points from the size the program asked for ([[MYLA-1948]]).
+The size a program asks for is its body's ([[MYLA-1948]]): lib/ui asks for 2 by 42 points more (`roomy`, `Window.make_room`; the bar and the line around both) before the first picture, which a client that hasn't been given a size may. Where the first `configure` names one, it holds; a window that opens maximised or tiled has the room in the size it goes back to. A bar the program asked for (`.Drawn`) is part of its size, as on every other system.
 
 ## The clipboard
 

@@ -239,6 +239,7 @@ async fun main() {
 | `request(r: WindowRequest)` | asks. The answer comes later, as a `State` or `Resize` event |
 | `state() -> WindowState` | how the window stands: `maximized`; `framed`, when the system draws a frame after all; `can_minimize` and `can_maximize`, whether that works here |
 | `lacks_frame() -> bool` | you asked for the system's title bar, and it has none |
+| `make_room(width: int, height: int)` | makes such a window larger by so many points, before its first picture, so that your title bar takes nothing from the size you asked for. The size comes as a `Resize`. Other windows stay as they are |
 | `set_parts(parts: [(WindowPart, Rect)])`, `parts()` | tells Windows where your title bar is: rectangles in pixels that are `Caption`, `MaximizeButton` or `Content`, the last one winning. Windows then moves the window itself, and offers its layouts over the maximise button. Other systems ignore it |
 | `requested() -> [WindowRequest]` | what a headless window was asked |
 

@@ -33,7 +33,7 @@ from .access import AccessHub, AccessPort, no_hub, bridges_off
 from .mirror import with_mirror
 import .atspi as atspi
 import .uia as uia
-from .titlebar import TitleBar, BarPlan, system_bar, bar_plan, framed_body
+from .titlebar import TitleBar, BarPlan, system_bar, bar_plan, framed_body, roomy
 import .ibus as ibus
 from .lang import Lang, Label, Labelled, lang_of
 from .view import env_inside
@@ -1176,7 +1176,7 @@ pub async fun run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first:
     rt.speak(o)
     rt.reduce_motion(motion_reduced(o.motion, win))
     // every post wakes the window's wait (MYLA-1190)
-    var w = win
+    var w = roomy(win, o.bar)
     rt.cx.waker = Some(w.waker())
     rt.tint = !o.system_frame
     rt.frame_of(w, o.bar)
@@ -1446,7 +1446,7 @@ pub async fun run_titled<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, fi
     rt.reduce_motion(motion_reduced(o.motion, win))
     rt.said_title = None
     rt.title = Some(title)
-    var w = win
+    var w = roomy(win, o.bar)
     w.set_title(title(rt.model))
     rt.cx.waker = Some(w.waker())
     rt.tint = !o.system_frame
