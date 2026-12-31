@@ -695,6 +695,18 @@ class ProjectScenarios(LspRequestHelpers):
         [msg] = got[self.geo_file("shapes.my")]
         self.assertIn("return type mismatch", msg)
 
+    def test_a_name_a_module_passes_on_completes_as_what_it_is(self):
+        # MYLA-2180: it was a constant without a signature
+        self.write_in(self.geo, "src/parts.my", "pub from .shapes import Square, square_area as area_of\npub from .geo import area\npub const SIDES: int = 4\n")
+        self.write_in(self.root, "src/all.my", "pub from geo.parts import area_of as measure, Square, SIDES\npub from nowhere import gone\n")
+        uri = self.open_src("src/main.my", "from geo.parts import \nfrom all import \n")
+        def given(line, typed):
+            return {i["label"]: (i["kind"], i.get("detail")) for i in self.at("textDocument/completion", uri, line, len(typed))["items"]}
+        area_of = (3, "pub fun square_area(s: Square) -> int")
+        self.assertEqual(given(0, "from geo.parts import "), {"Square": (22, "pub struct Square"), "area_of": area_of,
+                                                              "area": (3, "pub fun area(n: int) -> int"), "SIDES": (21, "int")})
+        self.assertEqual(given(1, "from all import "), {"measure": area_of, "Square": (22, "pub struct Square"), "SIDES": (21, "int"), "gone": (21, None)})
+
     def test_a_file_of_tests_imports_from_src(self):
         # `myla test` loads the files of tests/ with src/ as the root too
         self.write_in(self.root, "src/deep/part.my", "pub struct Part { size: int }\npub fun part() -> Part { return Part { size: 1 } }\n")

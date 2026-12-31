@@ -10,8 +10,9 @@
 from ...selfhost.lexer import lex, lex_lazy
 from ...selfhost.parser import parse_ids_with, parse_source_lazy, type_expr_of
 from ...selfhost.tokens import Token, TokenKind, no_span
-from ...selfhost.ast import Decl, DeclKind, FunData, TypeExpr, TypeKind, Field, Variant, Program, TypeParam, Attribute, ExprKind
-from .text import lines_of, to_lsp, code_points, Pos
+from ...selfhost.ast import Decl, DeclKind, FunData, TypeExpr, TypeKind, Field, Variant, Program, TypeParam, Param, Attribute, ExprKind
+from .types import literal_end
+from .text import lines_of, to_lsp, code_points, columns, Pos
 
 pub enum SymKind {
     Struct,
@@ -206,11 +207,11 @@ impl Builder {
                 // helpers its members, its body nothing (D419)
                 let role = view_part(fd.attributes, 0)
                 if role == "view" {
-                    self.add(fd.line, fd.col, fd.name, SymKind.Function, view_signature(fd), fd.name, false, -1, true)
+                    self.add(fd.line, fd.col, fd.name, SymKind.Function, view_signature(self.lines, fd), fd.name, false, -1, true)
                 } else if role == "helper" {
                     let parent = self.view_symbol(view_part(fd.attributes, 1))
                     let own = helper_name(fd.name)
-                    self.add(fd.line, fd.col, own, SymKind.Function, helper_signature(fd, own), own, false, parent, false)
+                    self.add(fd.line, fd.col, own, SymKind.Function, helper_signature(self.lines, fd, own), own, false, parent, false)
                 } else if role != "body" {
                     self.fun_symbol(fd, -1)
                 }
@@ -231,7 +232,7 @@ impl Builder {
             Some(r) => { kind = SymKind.Method },
             None => {},
         }
-        let k = self.add(fd.line, fd.col, fd.name, kind, signature(fd), fd.name, false, parent, false)
+        let k = self.add(fd.line, fd.col, fd.name, kind, signature(self.lines, fd), fd.name, false, parent, false)
         for p in fd.params {
             self.out[k].params.push(p.line)
             self.out[k].params.push(p.col)
@@ -519,64 +520,74 @@ pub fun state_detail(f: Field) -> str {
 }
 
 // `pub view counter(label: str, start: int = 0)`: a view as it was written.
-pub fun view_signature(fd: FunData) -> str {
-    var sb = StringBuilder()
-    if fd.is_pub { sb.append("pub ") }
-    sb.append("view " + fd.name + "(")
-    var first = true
-    for p in fd.params {
-        if !first { sb.append(", ") }
-        sb.append(p.name + ": ")
-        match p.ty {
-            Some(t) => { sb.append(type_str(t)) },
-            None => { sb.append("?") },
-        }
-        first = false
-    }
-    sb.append(")")
-    return sb.build()
+fun view_signature(lines: [str], fd: FunData) -> str {
+    let params = [for p in fd.params { param_str(lines, p) }]
+    return (if fd.is_pub { "pub " } else { "" }) + "view " + fd.name + "(" + params.join(", ") + ")"
 }
 
 // A view's helper as it was written: `fun bump(by: int) -> Action`, without
 // what the lowering passes it first (the view's parameters, its state).
-fun helper_signature(fd: FunData, own: str) -> str {
+fun helper_signature(lines: [str], fd: FunData, own: str) -> str {
     var g = fd
     g.name = own
     var ps = fd.params
     ps = []
     for p in fd.params { if !p.name.starts_with("%") { ps.push(p) } }
     g.params = ps
-    return signature(g)
+    return signature(lines, g)
 }
 
-// `fun name(self, a: T) -> R`
-pub fun signature(fd: FunData) -> str {
+// `fun name(self, a: T, b: int = 2) -> R`
+fun signature(lines: [str], fd: FunData) -> str {
     var sb = StringBuilder()
     if fd.is_pub { sb.append("pub ") }
     if fd.is_priv { sb.append("priv ") }
     sb.append(async_str(fd.is_async))
     sb.append("fun " + fd.name + type_params_str(fd.type_params) + "(")
-    var first = true
+    var params: [str] = []
     match fd.receiver {
-        Some(r) => {
-            sb.append(r)
-            first = false
-        },
+        Some(r) => { params.push(r) },
         None => {},
     }
-    for p in fd.params {
-        if !first { sb.append(", ") }
-        sb.append(p.name + ": ")
-        match p.ty {
-            Some(t) => { sb.append(type_str(t)) },
-            None => { sb.append("?") },
-        }
-        first = false
-    }
-    sb.append(")")
+    for p in fd.params { params.push(param_str(lines, p)) }
+    sb.append(params.join(", ") + ")")
     match fd.ret_type {
         Some(t) => { sb.append(" -> " + type_str(t)) },
         None => {},
     }
     return sb.build()
+}
+
+// A parameter of the source `lines`: its name, its type, and its default as
+// it is written there (MYLA-1090), on one line and without comments.
+fun param_str(lines: [str], p: Param) -> str {
+    let ty = match p.ty {
+        Some(t) => type_str(t)
+        None => "?"
+    }
+    if p.default.is_none() { return p.name + ": " + ty }
+    var written: [str] = []
+    for l in p.sp.sline..p.sp.eline + 1 {
+        if l < 1 || l > lines.len() { continue }
+        let start = if l == p.sp.sline { p.sp.scol } else { 1 }
+        let end = if l == p.sp.eline { p.sp.ecol } else { lines[l - 1].len() + 1 }
+        written.push(without_comment(columns(lines[l - 1], start, end)).trim())
+    }
+    // (no name or type has a `=`)
+    let text = written.filter((x) => x != "").join(" ")
+    let at = text.find("=").unwrap_or(text.len() - 1)
+    return p.name + ": " + ty + " = " + text[at + 1:].trim()
+}
+
+// `line` without the comment that ends it.
+#test("x: str = \"//\", // a url")["x: str = \"//\", "]
+#test("x")["x"]
+fun without_comment(line: str) -> str {
+    var i = 0
+    while i < line.len() {
+        i = literal_end(line, i)
+        if i + 1 < line.len() && line[i] == '/' && line[i + 1] == '/' { return line[:i] }
+        i += 1
+    }
+    return line
 }

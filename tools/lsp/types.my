@@ -342,23 +342,45 @@ pub fun impl_target(header: str) -> str {
     return if j + 2 < header.len() { header[j + 2:] } else { "" }
 }
 
-// Where the bracket opened at `i` of `s` closes, past the brackets inside
-// it (the `>` of an arrow isn't one); `s.len()` when it doesn't.
+// How the byte at `i` of a type's or a signature's text nests: 1 where a
+// bracket opens, -1 where one closes, 0 else. A `<` or `>` with a space
+// before it is an operator of a parameter's default (`k: int = 1 << 4`), and
+// the `>` of an arrow no bracket.
+fun nesting(s: str, i: int32) -> int32 {
+    let c = s[i]
+    if c == '(' || c == '[' || c == '{' { return 1 }
+    if c == ')' || c == ']' || c == '}' { return -1 }
+    if (c != '<' && c != '>') || (i > 0 && (s[i - 1] == ' ' || s[i - 1] == '-' || s[i - 1] == '<')) { return 0 }
+    return if c == '<' { 1 } else { -1 }
+}
+
+// Where the string or char that starts at `i` of `s` ends (its last quote),
+// `i` where none starts.
+#test("f(\"a\\\")\", b", 2)[7]
+#test("f('(')", 2)[4]
+#test("f(a)", 2)[2]
+pub fun literal_end(s: str, i: int32) -> int32 {
+    if s[i] != '"' && s[i] != '\'' { return i }
+    var j = i + 1
+    while j < s.len() && s[j] != s[i] { j += if s[j] == '\\' { 2 } else { 1 } }
+    return j
+}
+
+// Where the bracket opened at `i` of `s` closes, past the brackets and the
+// literals inside it; `s.len()` when it doesn't.
 #test("<S: Model<M, ()>, M>(x)", 0)[19]
 #test("f(g: (int) -> int) -> P", 1)[17]
 #test("(a", 0)[2]
+#test("(sep: str = \")\", k: int = 1 << 4) -> P", 0)[32]
 fun closing(s: str, i: int32) -> int32 {
     var depth = 0
     var j = i
     while j < s.len() {
-        let c = s[j]
-        if c == '(' || c == '[' || c == '<' {
-            depth = depth + 1
-        } else if c == ')' || c == ']' || (c == '>' && !(j > 0 && s[j - 1] == '-')) {
-            depth = depth - 1
-            if depth == 0 { return j }
-        }
-        j = j + 1
+        j = literal_end(s, j)
+        if j >= s.len() { break }
+        depth += nesting(s, j)
+        if depth == 0 { return j }
+        j += 1
     }
     return s.len()
 }
@@ -380,22 +402,30 @@ fun params_open(sig: str) -> int32 {
     return i
 }
 
-// The parameters of a function's signature, each its name and its type (a
-// receiver is none).
-#test("fun sum<T: Add>(xs: [T], zero: T) -> T")[[("xs", "[T]"), ("zero", "T")]]
-#test("fun get(self, f: (int) -> int) -> int")[[("f", "(int) -> int")]]
+// The parameters of a function's signature as written, without the
+// receiver.
+#test("fun f(a: int, b: [str: int]) -> int")[["a: int", "b: [str: int]"]]
+#test("pub fun g<A, B>(self, h: (A, B) -> int)")[["h: (A, B) -> int"]]
+#test("fun cut(var self, sep: str = \", )\", k: int = 1 << 4)")[["sep: str = \", )\"", "k: int = 1 << 4"]]
 #test("fun none()")[[]]
-#test("async fun sized<S: Model<M, ()>, M>(start: TestApp<S, M, ()>, w: int) -> int")[[("start", "TestApp<S, M, ()>"), ("w", "int")]]
-pub fun sig_params(sig: str) -> [(str, str)] {
+pub fun param_labels(sig: str) -> [str] {
     let i = params_open(sig)
     let j = closing(sig, i)
-    var out: [(str, str)] = []
-    if j >= sig.len() || j <= i + 1 { return out }
-    for p in split_top(part(sig, i + 1, j), ',') {
+    if j >= sig.len() || j <= i + 1 { return [] }
+    return split_top(part(sig, i + 1, j), ',').filter((p) => p != "" && p != "self" && p != "var self")
+}
+
+// The parameters of a function's signature, each its name and its type.
+#test("fun sum<T: Add>(xs: [T], zero: T) -> T")[[("xs", "[T]"), ("zero", "T")]]
+#test("fun get(self, f: (int) -> int) -> int")[[("f", "(int) -> int")]]
+#test("async fun sized<S: Model<M, ()>, M>(start: TestApp<S, M, ()>, w: int = 1) -> int")[[("start", "TestApp<S, M, ()>"), ("w", "int")]]
+pub fun sig_params(sig: str) -> [(str, str)] {
+    return param_labels(sig).map((p) => {
         let (name, ty) = named_part(p)
-        if ty != "" { out.push((name, ty)) }
-    }
-    return out
+        // (no type has a `=`: what follows is the default)
+        let end = ty.find(" = ").unwrap_or(ty.len())
+        return (name, ty[:end])
+    })
 }
 
 // `bound` (what each of the type parameters `names` is, "" while unknown)
@@ -462,12 +492,10 @@ fun split_top(s: str, sep: uint8) -> [str] {
     var start = 0
     var i = 0
     while i < s.len() {
-        let c = s[i]
-        if c == '(' || c == '[' || c == '<' {
-            depth = depth + 1
-        } else if c == ')' || c == ']' || (c == '>' && !(i > 0 && s[i - 1] == '-')) {
-            depth = depth - 1
-        } else if c == sep && depth == 0 {
+        i = literal_end(s, i)
+        if i >= s.len() { break }
+        depth += nesting(s, i)
+        if s[i] == sep && depth == 0 {
             out.push(trim(part(s, start, i)))
             start = i + 1
         }

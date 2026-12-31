@@ -153,7 +153,7 @@ class RobustnessScenarios(LspRequestHelpers):
         self.assertIn("get", labels)
 
     def test_completion_triggers_on_a_dot(self):
-        self.assertEqual(self.capabilities["completionProvider"].get("triggerCharacters"), ["."])
+        self.assertEqual(self.capabilities["completionProvider"].get("triggerCharacters"), [".", "#"])
 
     def test_added_workspace_folders_are_searched(self):
         self.assertTrue(self.capabilities["workspace"]["workspaceFolders"]["changeNotifications"])
@@ -1400,6 +1400,25 @@ class TypeScenarios(LspRequestHelpers):
         self.assertEqual(self.hover(uri, len(lines) - 2, 8), "let small: (int, int)")
         self.assertEqual(self.hover(uri, len(lines) - 3, 8), "let last")
 
+    def test_completion_in_an_attribute(self):
+        # MYLA-1296: the names the checker knows, and nothing else
+        self.assertIn("#", self.capabilities["completionProvider"]["triggerCharacters"])
+        text = "\n#main\nfun start() {\n    print(1)\n}\n"
+        uri = self.open(text)
+        for typed, expected in (("#", ["allow", "derive", "main", "preview", "test", "track_caller"]),
+                                ("#pre", ["allow", "derive", "main", "preview", "test", "track_caller"]),
+                                ("#derive(Eq, ", ["Eq", "Hash", "Json", "Toml"]),
+                                ("#allow(", ["early_defer", "primitive", "reentrancy", "unused_result"])):
+            with self.subTest(typed=typed):
+                self.change(uri, typed + text)
+                self.assertEqual(self.labels(uri, 0, len(typed)), expected)
+        items = self.at("textDocument/completion", uri, 0, 1)["items"]
+        self.assertIn("#test(args)[expected]", [i["detail"] for i in items if i["label"] == "test"][0])
+        # a `#` typed in a comment brings up nothing
+        self.change(uri, text + "// #")
+        typed = self.at("textDocument/completion", uri, 5, 4, context={"triggerKind": 2, "triggerCharacter": "#"})
+        self.assertEqual(typed["items"], [])
+
     def test_completion_on_a_lambda_s_parameter(self):
         text = ("struct Card { size: int, name: str }\nstruct Other { owner: str }\nfun main() {\n    let cards = [Card { size: 1, name: \"\" }]\n"
                 "    print(cards.any((c) => c.size > 1))\n}\n")
@@ -1460,6 +1479,24 @@ class TypeScenarios(LspRequestHelpers):
         self.assertEqual(impl[-1]["children"][0]["detail"], "fun show(self) -> str")
         self.assertEqual(self.hover(uri, 0, 8), "pub fun first<T: Eq>(xs: [T]) -> T")
         self.assertEqual(self.hover(uri, 3, 11), "pub struct Box<T>")
+
+    def test_a_parameter_s_default_is_in_its_signature(self):
+        # MYLA-1090: as the source writes it, on one line
+        text = ("const TWO: int = 2\n"
+                "pub fun area(n: int, k: int = TWO, sep: str = \", )\", up: bool = 1 < 2) -> int {\n    return n * k\n}\n"
+                "struct P { x: int }\nimpl P {\n    fun at(\n        self,\n        by: (int, int) = (1, 2),   // where, = here\n"
+                "        url: str = \"a//b\",\n    ) -> P {\n        return self\n    }\n}\n"
+                "fun main() {\n    print(area(1))\n    let p = P { x: 1 }.at()\n    print(p.x)\n}\n")
+        uri = self.open(text)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        area = "pub fun area(n: int, k: int = TWO, sep: str = \", )\", up: bool = 1 < 2) -> int"
+        self.assertEqual(self.hover(uri, 1, 9), area)
+        self.assertEqual(self.hover(uri, 15, 11), area)
+        self.assertEqual(self.hover(uri, 6, 9), 'fun at(self, by: (int, int) = (1, 2), url: str = "a//b") -> P')
+        self.assertEqual(self.hover(uri, 16, 8), "let p: P")
+        help = self.at("textDocument/signatureHelp", uri, 15, 15)
+        self.assertEqual([p["label"] for p in help["signatures"][0]["parameters"]],
+                         ["n: int", "k: int = TWO", "sep: str = \", )\"", "up: bool = 1 < 2"])
 
     def test_literals_and_index_results_are_typed(self):
         # MYLA-710's follow-up (the review of 2026-11-17): a float literal's
@@ -2152,9 +2189,9 @@ class TestMylaLspCalls(LspRequestHelpers, unittest.TestCase):
         line = self.TEXT.splitlines()[5]
         help = self.at("textDocument/signatureHelp", uri, 5, len(line) - 1)
         self.assertEqual(help["signatures"][0]["label"],
-                         "fun slider(value: float, lo: float, to: float, step: float) -> float")
+                         "fun slider(value: float, lo: float = 0.0, to: float = 1.0, step: float = 0.0) -> float")
         self.assertEqual([p["label"] for p in help["signatures"][0]["parameters"]],
-                         ["value: float", "lo: float", "to: float", "step: float"])
+                         ["value: float", "lo: float = 0.0", "to: float = 1.0", "step: float = 0.0"])
         self.assertEqual(help["activeParameter"], 2)
         # a named argument is its parameter's
         help = self.at("textDocument/signatureHelp", uri, 5, line.index("1.0"))
@@ -2372,6 +2409,41 @@ class TestMylaLspRenameAcid(RenameAcidScenarios, unittest.TestCase):
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestCommandLine(unittest.TestCase):
+    """What `myla-lsp` says when it isn't started as a server (MYLA-2605): it
+    waited on standard input whatever it was given."""
+
+    def run_lsp(self, *args: str) -> subprocess.CompletedProcess:
+        # (the input stays open: a server would wait on it)
+        r, w = os.pipe()
+        try:
+            return subprocess.run([myla_tool("tools/lsp/main.my", "lsp"), *args], stdin=r, capture_output=True, text=True, timeout=30)
+        finally:
+            os.close(r)
+            os.close(w)
+
+    def test_version(self) -> None:
+        with open(os.path.join(STDLIB_ROOT, "std", "myla.toml"), encoding="utf-8") as fh:
+            version = re.search(r'^version = "(.*)"', fh.read(), re.M).group(1)
+        got = self.run_lsp("--version")
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (0, f"myla-lsp {version}\n", ""))
+
+    def test_help(self) -> None:
+        got = self.run_lsp("--help")
+        self.assertEqual((got.returncode, got.stderr), (0, ""))
+        for option in ("--stdlib <dir>", "--resolve <file>", "--version", "--help"):
+            self.assertIn(option, got.stdout)
+
+    def test_what_it_does_not_know(self) -> None:
+        for args, says in ((["--verison"], "myla-lsp: unknown option '--verison'"), (["file.my"], "myla-lsp: unexpected argument 'file.my'"),
+                           (["--stdlib"], "myla-lsp: '--stdlib' needs a directory"), (["--resolve"], "myla-lsp: '--resolve' needs a file")):
+            with self.subTest(args=args):
+                got = self.run_lsp(*args)
+                self.assertEqual((got.returncode, got.stdout), (2, ""))
+                self.assertEqual(got.stderr.splitlines()[0], says)
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class TestOneServer(unittest.TestCase):
     def test_the_compiler_and_the_one_it_builds_write_the_same_server(self) -> None:
         """The scenarios run once, against the cached tool build: the server
@@ -2387,10 +2459,12 @@ class TestOneServer(unittest.TestCase):
 
 class TestOwnTests(unittest.TestCase):
     def test_the_server_s_own_tests_pass(self) -> None:
-        # server.my imports every other module of tools/lsp (and std.data.json, std.num)
-        proc = subprocess.run([selfhost_tool("main"), "test", os.path.join(_REPO, "tools", "lsp", "server.my"),
-                               "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        # (each module named: `myla test` runs the cases of the files it is
+        # given, not those of the modules they import)
+        files = sorted(glob.glob(os.path.join(_REPO, "tools", "lsp", "*.my")))
+        proc = subprocess.run([selfhost_tool("main"), "test", *files, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(f" passed in {len(files)} files.", proc.stdout)
 
 
 if __name__ == "__main__":
