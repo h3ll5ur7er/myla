@@ -490,13 +490,11 @@ impl ScrollWorld {
         return self.move_to(self.drag, x, st.y, k)
     }
 
-    // A press at the pointer on a bar of the innermost scroll view under it
-    // that shows one: the thumb is held, the track pages toward the press.
-    // Whether a bar took it.
-    priv fun press_bar(var self, nodes: [Node], k: float) -> bool {
-        for i in scrolls_under(nodes, self.px, self.py) {
-            let eid = nodes[i].eid
-            let Some(st) = self.states.get(eid) else {
+    // The bar at `(x, y)` points: of the innermost scroll view there that
+    // shows one (its node), whether it is the one along y, and its thumb.
+    priv fun bar_at(self, nodes: [Node], x: float, y: float) -> Option<(int, bool, Rect)> {
+        for i in scrolls_under(nodes, x, y) {
+            let Some(st) = self.states.get(nodes[i].eid) else {
                 continue
             }
             for vertical in [true, false] {
@@ -509,24 +507,36 @@ impl ScrollWorld {
                 }
                 // a bar is easier to hit than it is to see
                 let zone = if vertical { rect(track.x - 3.0, track.y, track.width + 5.0, track.height) } else { rect(track.x, track.y - 3.0, track.width, track.height + 5.0) }
-                if !zone.contains(self.px, self.py) {
-                    continue
+                if zone.contains(x, y) {
+                    return Some((i, vertical, thumb))
                 }
-                let on_thumb = if vertical { self.py >= thumb.y && self.py < thumb.max_y() } else { self.px >= thumb.x && self.px < thumb.max_x() }
-                if on_thumb {
-                    self.drag = eid
-                    self.drag_y = vertical
-                    self.grab = if vertical { self.py } else { self.px }
-                    self.grab_offset = if vertical { st.y } else { st.x }
-                    return true
-                }
-                let page = (if vertical { st.view.height } else { st.view.width } - (LINE as float)).max(LINE as float)
-                let toward = if vertical { if self.py < thumb.y { -page } else { page } } else { if self.px < thumb.x { -page } else { page } }
-                if vertical { self.move_by(eid, 0.0, toward, k) } else { self.move_by(eid, toward, 0.0, k) }
-                return true
             }
         }
-        return false
+        return None
+    }
+
+    // A press at the pointer on a bar (`bar_at`): the thumb is held, the
+    // track pages toward the press. Whether a bar took it.
+    priv fun press_bar(var self, nodes: [Node], k: float) -> bool {
+        let Some((i, vertical, thumb)) = self.bar_at(nodes, self.px, self.py) else {
+            return false
+        }
+        let eid = nodes[i].eid
+        let Some(st) = self.states.get(eid) else {
+            return false
+        }
+        let on_thumb = if vertical { self.py >= thumb.y && self.py < thumb.max_y() } else { self.px >= thumb.x && self.px < thumb.max_x() }
+        if on_thumb {
+            self.drag = eid
+            self.drag_y = vertical
+            self.grab = if vertical { self.py } else { self.px }
+            self.grab_offset = if vertical { st.y } else { st.x }
+            return true
+        }
+        let page = (if vertical { st.view.height } else { st.view.width } - (LINE as float)).max(LINE as float)
+        let toward = if vertical { if self.py < thumb.y { -page } else { page } } else { if self.px < thumb.x { -page } else { page } }
+        if vertical { self.move_by(eid, 0.0, toward, k) } else { self.move_by(eid, toward, 0.0, k) }
+        return true
     }
 }
 

@@ -12,7 +12,7 @@ from ui.view import Env, env, env_for
 from ui.layout import layout_of, Node
 from ui.theme import light, dark
 from std.window import Event
-from app.headless import test_font
+from ui.test import test_face
 from views.card import CardInfo, CardSize, card, card_size, PAD_V
 from views.column import ROW_PAD
 import views.column as column
@@ -21,7 +21,7 @@ from views.previews import sample_cards, sample_column, column_shown
 from views.host import Still
 
 fun fonts() -> [(str, Env)] {
-    return [("test font", env(light(), 2.0, test_font())), ("carried font", env_for(light(), 2.0, ui.carried()))]
+    return [("test font", env(light(), 2.0, test_face())), ("carried font", env_for(light(), 2.0, ui.carried()))]
 }
 
 // The lowest and highest edges of what the card at `nodes[0]` shows (its
@@ -86,8 +86,6 @@ async fun column_in(carried: bool) -> TestApp<Still, int, ()> {
     var t = ui.test(Still { view: column_shown(sample_column(5)) }, ())
     if carried {
         t = t.typeface(ui.carried())
-    } else {
-        t.face = test_font()
     }
     t = t.size(260, 600).scale(2.0)
     return t

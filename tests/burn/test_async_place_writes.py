@@ -22,9 +22,10 @@ import os
 import tempfile
 import unittest
 
-from ._native import (CAN_BUILD_NATIVE, HOST_TARGET, SKIP_REASON, TEST_TARGET, Program, build_and_run_full, native_build,
+from ._native import (CAN_BUILD_NATIVE, HOST_TARGET, READS_X86, SKIP_REASON, TEST_TARGET, Program, build_and_run_full, native_build,
                       selfhost_run, write_program)
 from .test_check_cost import COUNTER, instructions
+from .test_generated_objects import cells_left
 
 _DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 
@@ -144,6 +145,110 @@ async fun asval(s: str) -> str {
 }
 '''
 
+# awaited `var self` methods on a map's element in an actor's state: a struct,
+# an object with an async method and one with a plain one, under a string, a
+# number and a struct as the key, the key removed, replaced and the map grown
+# while the methods wait at the gate
+IN_A_MAP = """import std.task as task
+trait Source {
+    async fun read(var self, n: int) -> int
+    fun text(self) -> str
+}
+// a method says that it has begun, and waits until it may go on
+struct Gate { began: task.Channel<int>, go: task.Channel<int> }
+struct Nums { xs: [str], n: int, gate: Gate }
+impl Source for Nums {
+    async fun read(var self, n: int) -> int {
+        self.xs.push(f"r{n}")
+        let said = await self.gate.began.send(n)
+        let may = await self.gate.go.recv()
+        self.n += n
+        return self.n
+    }
+    fun text(self) -> str { return self.xs.join("+") + f"={self.n}" }
+}
+struct Plain { t: str }
+impl Source for Plain {
+    fun read(var self, n: int) -> int {
+        self.t += f"p{n}"
+        return n
+    }
+    fun text(self) -> str { return self.t }
+}
+#derive(Eq, Hash)
+struct Key { a: str, b: int }
+struct Slot { s: Nums }
+fun nums(x: str, gate: Gate) -> Nums { return Nums { xs: [x], n: 1, gate: gate } }
+fun gate() -> Gate { return Gate { began: task.channel(4), go: task.channel(4) } }
+
+actor Hub { nums: [str: Nums], any_of: [int: any Source], keyed: [[Key: Nums]], slots: [str: Slot], gate: Gate }
+#allow(reentrancy)
+impl Hub {
+    async fun of_nums(var self, k: str, n: int) -> int { return await self.nums[k + ""].read(n) }
+    async fun of_any(var self, k: int, n: int) -> int { return await self.any_of[k].read(n) }
+    async fun of_keyed(var self, k: Key, n: int) -> int { return await self.keyed[^1][k].read(n) }
+    async fun of_slots(var self, k: str, n: int) -> int { return await self.slots[k].s.read(n) }
+    fun forget(var self) {
+        self.nums.remove("a")
+        self.any_of.remove(1)
+        self.keyed[0].remove(Key { a: "k", b: 1 })
+    }
+    fun grow(var self) {
+        for i in 0..100 {
+            self.nums[f"g{i}"] = nums("g", self.gate)
+            self.any_of[i + 10] = nums("g", self.gate)
+            self.keyed[0][Key { a: "g", b: i }] = nums("g", self.gate)
+            self.slots[f"g{i}"] = Slot { s: nums("g", self.gate) }
+        }
+    }
+    fun replace(var self) {
+        self.nums["a"] = nums("new", self.gate)
+        self.any_of[1] = Plain { t: "new" }
+        self.keyed[0][Key { a: "k", b: 1 }] = nums("new", self.gate)
+        self.slots["a"] = Slot { s: nums("new", self.gate) }
+    }
+    fun text(self) -> str {
+        return f"{self.nums.len()} {self.any_of.len()} {self.keyed[0].len()} {self.slots.len()}: " +
+            self.nums["a"].text() + " " + self.any_of[1].text() + " " + self.keyed[0][Key { a: "k", b: 1 }].text() + " " + self.slots["a"].s.text()
+    }
+}
+async fun all(h: Hub, g: Gate, n: int, meanwhile: int) -> str {
+    async let a = h.of_nums("a", n)
+    async let b = h.of_any(1, n)
+    async let c = h.of_keyed(Key { a: "k", b: 1 }, n)
+    async let d = h.of_slots("a", n)
+    for i in 0..4 { let begun = await g.began.recv() }
+    if meanwhile == 1 { await h.forget() }
+    if meanwhile == 2 { await h.grow() }
+    if meanwhile == 3 { await h.replace() }
+    for i in 0..4 { let sent = await g.go.send(1) }
+    return f"{await a} {await b} {await c} {await d}"
+}
+async fun main() {
+    let g = gate()
+    let kept = nums("k", g)
+    let h = Hub { nums: ["a": kept, "b": kept], any_of: [1: kept, 2: Plain { t: "t" }], keyed: [[Key { a: "k", b: 1 }: kept]], slots: ["a": Slot { s: kept }], gate: g }
+    for meanwhile in 0..4 {
+        print(await all(h, g, meanwhile + 1, meanwhile))
+        print(await h.text())
+    }
+    print(await h.of_any(2, 7))
+    print(kept.text())
+}
+"""
+# (the write-back wins over what another call put there, D99)
+IN_A_MAP_SAYS = """2 2 2 2
+2 2 1 1: k+r1=2 k+r1=2 k+r1=2 k+r1=2
+4 4 4 4
+2 2 1 1: k+r1+r2=4 k+r1+r2=4 k+r1+r2=4 k+r1+r2=4
+7 7 7 7
+102 102 101 101: k+r1+r2+r3=7 k+r1+r2+r3=7 k+r1+r2+r3=7 k+r1+r2+r3=7
+11 11 11 11
+102 102 101 101: k+r1+r2+r3+r4=11 k+r1+r2+r3+r4=11 k+r1+r2+r3+r4=11 k+r1+r2+r3+r4=11
+7
+k=1
+"""
+
 TWINS = (
     ('sync', dict(i0='at(0)', i1='at(1)', v='val(9)', s='sval("x")')),
     ('async', dict(i0='await aat(0)', i1='await aat(1)', v='await aval(9)', s='await asval("x")')),
@@ -235,6 +340,46 @@ class AsyncPlaceWrites(unittest.TestCase):
         self.assertEqual(selfhost_run(path), (want, "", 0))
         for _ in range(5):
             self.assertEqual(build_and_run_full(Program(path)), (want, "", 0))
+
+    def test_a_map_s_element_in_an_actor_s_state(self):
+        # MYLA-2539: `myla build` said `internal error`. Written back as
+        # `m[k] = v` writes, whatever became of the map while the method ran
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_program(tmp, IN_A_MAP)
+            self.assertEqual(selfhost_run(path), (IN_A_MAP_SAYS, "", 0))
+            self.assertEqual(build_and_run_full(Program(path)), (IN_A_MAP_SAYS, "", 0))
+        if READS_X86:
+            # nothing left of the values put back, or of those they replace:
+            # the same after three times the rounds
+            more = IN_A_MAP.replace("for meanwhile in 0..4", "for round in 0..12").replace("meanwhile + 1, meanwhile))", "round + 1, round % 4))")
+            self.assertNotEqual(more, IN_A_MAP)
+            self.assertEqual(cells_left(more), cells_left(IN_A_MAP))
+
+    def test_a_key_that_isn_t_there(self):
+        # before the method, and for a place inside the element after it, as
+        # `m[k].s = v` would say
+        for call, spoil in (('self.nums["q"]', ""), ('self.slots["a"].s', "self.slots.remove(\"a\")")):
+            src = IN_A_MAP[:IN_A_MAP.index("actor Hub")] + f"""actor Hub {{ nums: [str: Nums], slots: [str: Slot] }}
+#allow(reentrancy)
+impl Hub {{
+    async fun go(var self) -> int {{ return await {call}.read(1) }}
+    fun spoil(var self) {{ {spoil} }}
+}}
+async fun main() {{
+    let g = gate()
+    let h = Hub {{ nums: [:], slots: ["a": Slot {{ s: nums("s", g) }}] }}
+    async let got = h.go()
+    let begun = await g.began.recv()
+    await h.spoil()
+    let sent = await g.go.send(1)
+    print(await got)
+}}
+"""
+            with self.subTest(call=call), tempfile.TemporaryDirectory() as tmp:
+                path = write_program(tmp, src)
+                for out, err, code in (selfhost_run(path), build_and_run_full(Program(path))):
+                    self.assertEqual((out, code), ("", 1))
+                    self.assertIn(f"runtime error: map key '{'q' if 'q' in call else 'a'}' not found", err)
 
     @unittest.skipUnless(COUNTER and TEST_TARGET in ("", HOST_TARGET), "no instruction counter (valgrind or perf) here")
     def test_a_call_costs_the_same_however_long_the_receiver(self):

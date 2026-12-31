@@ -16,14 +16,14 @@
 // the person waited for. A query is `by.id` where the element has one,
 // else `by.message_key` where its label came from a message (it replays
 // in any language), else `by.label`, else `by.payload` (a drag source's),
-// else one of those or its role within
-// the nearest element
-// around it that has a query of its own; each is checked to match that
-// element alone in the tree of the moment. An element no query finds
-// alone is pressed where the person pressed (protocol 1's `pointer`),
-// which replays only at the recording's size. The file is JSON lines, a
-// request each: `RemoteApp.replay` sends them through `ui.launch`'s
-// connection, `test_source` prints them as a Myla test.
+// else one of those or its role within the nearest element around it that
+// has a query of its own; each is checked to match that element alone in
+// the tree of the moment. An element no query finds alone, or whose centre
+// the pointer doesn't reach (ui/aim.my), is pressed where the person
+// pressed (protocol 1's `pointer`), which replays only at the recording's
+// size. The file is JSON lines, a request each: `RemoteApp.replay` sends
+// them through `ui.launch`'s connection, `test_source` prints them as a
+// Myla test.
 
 import std.fs as fs
 import std.io as io
@@ -35,6 +35,7 @@ from std.data.json import Json
 from std.window import Event, Key, Button, Modifiers, key_name, key_of_name, Composition
 import .by as by
 from .by import Query, matches, query_json, query_of, role_name
+from .aim import reached
 from .events import Semantic, hit, CLICK_NS, CLICK_SLOP, interrupts
 from .layout import Node
 from .view import Role
@@ -194,12 +195,15 @@ fun elements_at(ns: [Semantic], nodes: [Node], x: float, y: float) -> [int] {
 
 // The query of what a press at `(x, y)` presses: the element on top
 // there, else the next one out, up to the element that takes the press
-// (`hit`'s); None when none has a query.
-fun press_query(ns: [Semantic], nodes: [Node], x: float, y: float) -> Option<Query> {
+// (`hit`'s); None when none has a query that a replay's press at the
+// element's centre reaches.
+pub fun press_query(ns: [Semantic], nodes: [Node], x: float, y: float) -> Option<Query> {
     let h = hit(nodes, x, y)
     for i in elements_at(ns, nodes, x, y) {
-        if let Some(q) = query_for(ns, i) {
-            return Some(q)
+        if reached(nodes, ns[i].node) {
+            if let Some(q) = query_for(ns, i) {
+                return Some(q)
+            }
         }
         let n = ns[i].node
         if h >= 0 && n <= h && h <= nodes[n].end {
@@ -209,12 +213,14 @@ fun press_query(ns: [Semantic], nodes: [Node], x: float, y: float) -> Option<Que
     return None
 }
 
-// The query of the element on top at `(x, y)`, else of the next one out:
-// where a drag drops or a wheel turns.
-fun point_query(ns: [Semantic], nodes: [Node], x: float, y: float) -> Option<Query> {
+// The query of the element on top at `(x, y)`, else of the next one out,
+// that a replay reaches at its centre: where a drag drops or a wheel turns.
+pub fun point_query(ns: [Semantic], nodes: [Node], x: float, y: float) -> Option<Query> {
     for i in elements_at(ns, nodes, x, y) {
-        if let Some(q) = query_for(ns, i) {
-            return Some(q)
+        if reached(nodes, ns[i].node) {
+            if let Some(q) = query_for(ns, i) {
+                return Some(q)
+            }
         }
     }
     return None

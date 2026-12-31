@@ -105,11 +105,15 @@ async fun pressing_an_item_fires_it_and_closes_the_menu() {
 #test
 async fun the_button_again_or_a_press_outside_closes_it() {
     var app = ui.test(doc(), ())
+    let file = app.find(by.label("File")).rect.center()
+    let other = app.find(by.id("other")).rect.center()
     await app.press(by.label("File"))
-    await app.press(by.label("File"))
+    t.expect(app.exists(by.role(Role.Menu)))
+    await app.press_at(file.x, file.y)
     t.expect(!app.exists(by.role(Role.Menu)))
     await app.press(by.label("File"))
-    await app.press(by.id("other"))
+    t.expect(app.exists(by.role(Role.Menu)))
+    await app.press_at(other.x, other.y)
     t.expect(!app.exists(by.role(Role.Menu)))
     // the press that closed it did nothing else
     t.expect_eq(app.model().did.len(), 0)

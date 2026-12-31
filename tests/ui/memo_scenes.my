@@ -8,6 +8,7 @@
 // memo_pictures_test.my).
 
 import std.num as num
+import std.test as test
 import std.i18n as i18n
 from std.i18n import Message, Catalog, Source
 import std.locale.en_gb as en_gb
@@ -540,12 +541,14 @@ fun whole_again(t: Twin<Folder, str, ()>, what: str) {
 }
 
 pub async fun slots_scene(pictures: bool) {
-    var t = twin("slots", () => ui.test(Folder { count: 0 }, ()), pictures)
+    // high enough for the last button once the disclosure is open
+    var t = twin("slots", () => ui.test(Folder { count: 0 }, ()).size(320, 320), pictures)
     await t.press(by.id("more"))
     if pictures { whole_again(t, "the disclosure opened") }
     await t.type_into(by.id("draft"), "words")
     if pictures { whole_again(t, "typing") }
     await t.press(by.id("big"))
+    test.expect(t.on.local<bool>(by.id("big"), "big") == Some(true), "the font is the slot's")
     if pictures { whole_again(t, "a font from a slot") }
     await t.press(by.id("add"))
     await t.press(by.id("more"))
