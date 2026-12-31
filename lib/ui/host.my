@@ -439,6 +439,9 @@ fun cursor_name(c: Cursor) -> str {
         Wait => "wait"
         Progress => "progress"
         Crosshair => "crosshair"
+        Hidden => "none"
+        // (the protocol has no pictures of the pointer)
+        Picture(_) => "default"
     }
 }
 

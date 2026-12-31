@@ -60,7 +60,7 @@ Not read: includes (a compositor sends none), several symbols at one level.
 
 ## The pointer
 
-- `wp_cursor_shape_v1` where there is one. Else (GNOME before 47, Weston) the window shows a picture of its own: the theme's (`XCURSOR_THEME`, `XCURSOR_SIZE`, `XCURSOR_PATH`, the folders all programs look in, `index.theme`'s `Inherits`), its first one for a pointer that moves; a plain arrow where there is no theme.
+- `wp_cursor_shape_v1` where there is one. Else (GNOME before 47, Weston) the window shows a picture of its own: the theme's (`XCURSOR_THEME`, `XCURSOR_SIZE`, `XCURSOR_PATH`, the folders all programs look in, `index.theme`'s `Inherits`), its first one for a pointer that moves; a plain arrow where there is no theme. A program's own picture ([[MYLA-1436]]) is shown in the same way, also where there are shapes; it has a whole number of pixels a point, so at a fractional scale it is smaller than on X11. No pointer is `set_cursor` without a surface.
 - The wheel's steps are the compositor's (`axis_value120`, `axis_discrete`). A touchpad's way is a step each 40 points, which is what lib/ui scrolls for one: what is under the fingers stays there.
 - The pointer leaving is `PointerMove(-1, -1)`, for every window.
 
@@ -90,7 +90,7 @@ The size a program asks for is its body's ([[MYLA-1948]]): lib/ui asks for 2 by 
 
 ## The clipboard
 
-`wl_data_device`, and the primary selection where there is one (else the program's own, as on Windows). Another program's text comes through a pipe, read while the task sleeps in between, given up after two seconds without a byte. A text this window has goes into the other's pipe as far as that takes it, and on every 4 ms: a slow reader doesn't hold the window up.
+`wl_data_device`, and the primary selection where there is one (else the program's own, as on Windows). Another program's text comes through a pipe, read while the task sleeps in between, given up after two seconds without a byte in which the program listened. Formats other than text ([[MYLA-1435]]) are offered and asked for by their MIME names in the same way. A text this window has goes into the other's pipe as far as that takes it, and on every 4 ms: a slow reader doesn't hold the window up.
 
 ## Input methods
 

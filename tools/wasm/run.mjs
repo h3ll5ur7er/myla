@@ -88,7 +88,7 @@ try {
 if (canvas && process.env.MYLA_CANVAS_FRAMES) {
   const dir = process.env.MYLA_CANVAS_FRAMES;
   canvas.frames.forEach((f, i) => writeFileSync(`${dir}/page-${i + 1}.rgba`, f));
-  writeFileSync(`${dir}/page.json`, JSON.stringify({ title: canvas.titleText, cursor: canvas.cursorName,
+  writeFileSync(`${dir}/page.json`, JSON.stringify({ title: canvas.titleText, cursor: canvas.cursorName, cursorPicture: canvas.cursorPicture && [...canvas.cursorPicture],
     clipboard: canvas.clipboardText, textPlace: canvas.textPlace, width: canvas.width, height: canvas.height, presented: canvas.presented }));
 }
 if (canvas && canvas.mirror && process.env.MYLA_CANVAS_MIRROR) {

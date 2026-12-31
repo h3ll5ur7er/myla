@@ -31,6 +31,9 @@
 //   frame()                         one FRAME event at the next animation
 //                                   frame
 //   cursor(shape)                   std.window's `Cursor` number: CURSORS
+//   cursor_picture(ptr, width, height, x, y)  the RGBA picture at ptr as the
+//                                   pointer, which points with its pixel
+//                                   (x, y), until the next cursor()
 //   clipboard_set(ptr, len)         the clipboard's text (ENOTSUP when the
 //                                   browser refuses)
 //   clipboard_get(buf, cap, out)    the clipboard's text at buf, its whole
@@ -75,7 +78,7 @@ export const NAMED_KEYS = ["Enter", "Tab", "Backspace", "Escape", "ArrowUp", "Ar
   "End", "PageUp", "PageDown", "Insert", "Delete", "Shift", "Control", "Alt", "Meta", "CapsLock"];
 // std.window's cursors, in `Cursor`'s order, as CSS cursors
 export const CURSORS = ["default", "text", "pointer", "ew-resize", "ns-resize", "nwse-resize", "nesw-resize", "move",
-  "not-allowed", "wait", "progress", "crosshair"];
+  "not-allowed", "wait", "progress", "crosshair", "none"];
 // a FakeCanvas script's pause until a picture is shown
 export const WAIT = 0;
 export const NAMED = 0x110000;
@@ -112,7 +115,8 @@ export function mods(e) {
 // and `height` set), `draw(rgba, x, y, w, h)` (the rectangle's pixels,
 // copied out of the program's memory), `pixels()` the whole picture, and
 // may give
-// `requestFrame()`, `showTitle(text)`, `showCursor(css)`, `writeClipboard(text)`
+// `requestFrame()`, `showTitle(text)`, `showCursor(css)`, `showCursorPicture(rgba,
+// width, height, x, y)`, `writeClipboard(text)`
 // and `readClipboard()` (a page's are promises: JSPI suspends the program
 // for them), `closed()`.
 export class WindowImports {
@@ -259,6 +263,11 @@ export class WindowImports {
           this.showCursor(this.cursorName);
           return 0;
         },
+        cursor_picture: (ptr, width, height, x, y) => {
+          this.cursorName = `picture ${width}x${height} ${x},${y}`;
+          this.showCursorPicture(new Uint8ClampedArray(this.memory.buffer, ptr, width * height * 4).slice(), width, height, x, y);
+          return 0;
+        },
         clipboard_set: (ptr, len) => {
           this.writeClipboard(this.dec.decode(new Uint8Array(this.memory.buffer, ptr, len).slice()));
           return 0;
@@ -325,6 +334,7 @@ export class WindowImports {
   dropComposition() {}
   showTitle(_text) {}
   showCursor(_css) {}
+  showCursorPicture(_rgba, _width, _height, _x, _y) {}
   writeClipboard(_text) {}
   readClipboard() { return ""; }
   closed() {}
@@ -347,6 +357,7 @@ export class FakeCanvas extends WindowImports {
     this.keepFrames = keepFrames;
     this.frames = [];
     this.clipboardText = "";
+    this.cursorPicture = null;
   }
 
   makeCanvas(width, height) {
@@ -396,6 +407,7 @@ export class FakeCanvas extends WindowImports {
     this.height = height;
   }
 
+  showCursorPicture(rgba) { this.cursorPicture = rgba; }
   writeClipboard(text) { this.clipboardText = text; }
   readClipboard() { return this.clipboardText; }
 }
