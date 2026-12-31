@@ -261,8 +261,10 @@ class TestPathDependency(_Layout):
         # `src/` as the project's commands do, from any directory
         nested = os.path.join("src", "util", "caller.my")
         _write(os.path.join(self.app, nested),
-               "import geo\nimport util.strings as strings\n\n#test(2)[\"4!\"]\n"
-               "fun area(n: int) -> str {\n    return strings.shout(f\"{geo.area(n, n)}\")\n}\n\n"
+               # (one module by both of its names: with a whole path beside a
+               # root from the working directory it was two)
+               "import geo\nimport util.strings as strings\nfrom .strings import shout\n\n#test(2)[\"4!\"]\n"
+               "fun area(n: int) -> str {\n    return if n > 0 { shout(f\"{geo.area(n, n)}\") } else { strings.shout(\"\") }\n}\n\n"
                "fun main() {\n    print(area(3))\n}\n")
         checks = os.path.join("tests", "area_test.my")
         _write(os.path.join(self.app, checks), "import util.strings as strings\n\n#test\nfun shouts() {\n"

@@ -359,7 +359,7 @@ pub fun is_commit_id(s: str) -> bool {
 // MYLA-931); a verbatim path (`\\?\C:\w`) as it is, as `/` is a name's byte
 // in one. As it is elsewhere.
 #test("/a/b")["/a/b"]
-fun slashed(p: str) -> str {
+pub fun slashed(p: str) -> str {
     if !WINDOWS || p.starts_with("\\\\?\\") { return p }
     return p.replace("\\", "/")
 }
