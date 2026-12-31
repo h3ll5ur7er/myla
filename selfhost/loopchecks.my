@@ -46,6 +46,9 @@ from .codegen import CodeGen, codegen_on
 from .ir import IrFunc, IrBlock, Inst, Term, Pos, Slot, Intrinsic, successors, inst_uses, term_uses, plain_scalar, is_arithmetic, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
 from .hoist import by_address
 from .ir_util import reachable_blocks, int_in
+from .hoist import hoist_cows  // this and the next two: for #test cases (MYLA-2592)
+from .ir import moves
+from .lower import lower_function
 from .vector_ops import VECTOR_BYTES
 from .ssa import rename_uses, rename_term
 
@@ -2461,4 +2464,264 @@ fun both_versions() -> IrFunc {
     ], term: Term.Br(29, 6, 2) })
     f.order = [0, 3, 4, 5, 6, 1, 2]
     return f
+}
+
+// What `fun f(<params>) -> int { var s = 0; <body>; return s }` tests before its loops and what it reads and
+// writes in each unchecked one: `if <tests> { <elements> }`, a test in the
+// order the code makes it, an element as an address. An access still checked
+// there says so (`checked`).
+#test("xs: [int], n: int", "for i in 0..n { s += xs[i] }")["if len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int]", "for i in 0..xs.len() { s += xs[i] }")[""] // the lowering has seen to it
+#test("xs: [int], a: int, b: int", "for i in a..b { s += xs[i] }")["if a >= 0 && len(xs) u<= MAX && b u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int], n: int, k: int", "for i in 0..n { s += xs[i + k] }")["if k >= 0 && len(xs) u<= MAX && (n + k) u<= len(xs) { xs + k * 4 + 16 + i * 4 + 16 - 16 read }"]
+#test("xs: [int], n: int", "for i in 0..n { s += xs[i - 1] + xs[i + 1] }")["if len(xs) u<= MAX && (n + 1) u<= len(xs) { xs[(i - 1)] checked, xs + (i - 1) * 4 + 16 read, xs + i * 4 + 16 + 4 read }"] // the first turn is always out of bounds
+#test("xs: [int], n: int", "for i in 1..n { s += xs[i - 1] + xs[i] }")["if len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 - 4 read, xs + i * 4 + 16 read }"]
+#test("xs: [int], n: int", "for i in 0..n { s += xs[n - 1 - i] }")["if len(xs) u<= MAX && n u<= len(xs) { xs + ((n - 1) - i) * 4 + 16 read }"] // the last turn is the least
+#test("xs: [int], n: int", "for i in 0..n { s += xs[2 * i + 1] }")["if len(xs) u<= MAX && (n * 2) u<= len(xs) { xs + i * 8 + 16 + 4 read }"]
+#test("xs: [int], n: int", "for i in 0..n { s += xs[i << 2] }")["if len(xs) u<= MAX && ((n * 4) - 3) u<= len(xs) { xs + (i << 2) * 4 + 16 read }"]
+#test("xs: [int], n: int", "for i in 0..n { s += xs[3] + xs[i] }")["if len(xs) u<= MAX && 3 u< len(xs) && n u<= len(xs) { xs + 28 read, xs + i * 4 + 16 read }"]
+#test("xs: [int], n: int", "for i in 0..n { let k = i + 1; s += xs[k] }")["if len(xs) u<= MAX && (n + 1) u<= len(xs) { xs + i * 4 + 16 + 4 read }"]
+#test("xs: [int], n: int, a: int, b: int", "for i in 0..n { s += xs[a * b + i] }")["if (a * b) >= 0 && len(xs) u<= MAX && (n + (a * b)) u<= len(xs) { xs + (a * b) * 4 + 16 + i * 4 + 16 - 16 read }"]
+#test("xs: [int], n: int, a: int, b: int", "for i in 0..n { s += xs[i * a + b * 3] }")["if (b * 3) >= 0 && len(xs) u<= MAX && ((((b * 3) + (n * a)) - a) + 1) u<= len(xs) && a >= 0 { xs + (b * 3) * 4 + 16 + __paced * 4 + 16 - 16 read }"] // up, once a is 0 or more
+#test("xs: [int], n: int, a: int, b: int", "for i in 0..n { s += xs[i * a * b] }")["if len(xs) u<= MAX && (((n * (a * b)) - (a * b)) + 1) u<= len(xs) && (a * b) >= 0 && (a * b) <= MAX { xs + __paced * 4 + 16 read }"] // what a * b is as an int32
+#test("xs: [int], n: int, a: int", "for i in 0..n { s += xs[a - i * a] }")[""] // down, mostly
+#test("xs: [int], n: int64, a: int64", "var i = 0i64; while i < n { s += xs[i * a]; i += 1 }")[""] // could be too large
+#test("xs: [int], n: int", "for i in 0..n { s += xs[i * 4097] }")[""] // so could this
+#test("xs: [int], n: int", "for i in 0..n { s += xs[i * i] }")[""]
+#test("xs: [int], n: int", "for i in 0..n { s += xs[i / 2] }")[""]
+#test("xs: [int], n: int", "var i = 0; while i < n { s += xs[i]; i += 2 }")["if (n + 1) <= MAX && len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read }"] // the last step must fit
+#test("xs: [int], n: int, k: int", "var i = 0; while i < n { s += xs[i]; i += k }")["if k >= 0 && ((n + k) - 1) <= MAX && len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int], n: int", "var i = 0; while i <= n { s += xs[i]; i += 1 }")["if (n + 1) <= MAX && len(xs) u<= MAX && (n + 1) u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int], n: int", "var i = n; while i > 0 { i -= 1; s += xs[i] }")["if len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int], n: int", "var i = n; while i >= 0 { s += xs[i]; i -= 1 }")["if len(xs) u<= MAX && (n + 1) u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int], n: int", "var i = 5; while i > -5 { s += xs[i + 5]; i -= 1 }")["if len(xs) u<= MAX && 11 u<= len(xs) { xs + i * 4 + 16 + 20 read }"]
+#test("xs: [int], n: int", "var i = 0; while i + 4 <= n { s += xs[i + 3]; i += 4 }")["if (n + 4) <= MAX && 0 <= (n - 4) && len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 + 12 read }"] // compared ahead
+#test("xs: [int], n: int", "var i = 0; while i - 2 < n { s += xs[i]; i += 1 }")["if (n + 2) <= MAX && 0 <= (n + 1) && len(xs) u<= MAX && (n + 2) u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int], n: int, m: int", "var i = 0; while i < n + m { s += xs[i]; i += 1 }")["if 0 <= (int32((n + m)) - 1) && len(xs) u<= MAX && int32((n + m)) u<= len(xs) { xs + i * 4 + 16 read }"] // the end wraps as it did
+#test("xs: [int], n: int64", "var i = 0i64; while i < n { s += xs[i]; i += 1 }")["if (n - 1) u< FAR && len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int], n: int64", "var i = n; while i > 0 { s += xs[i]; i -= 1 }")["if n u< FAR && len(xs) u<= MAX && (n + 1) u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int], n: uint32", "var i = 0u32; while i < n { s += xs[i]; i += 1 }")["if len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int], n: uint64", "var i = n; while i > 3 { s += xs[i]; i -= 5 }")[""] // below 0 it is large
+#test("xs: [int], n: uint64", "var i = n; while i > 0 { s += xs[i]; i -= 1 }")["if n u< FAR && len(xs) u<= MAX && (n + 1) u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int], n: uint8", "var i = 0u8; while i < n { s += xs[i]; i += 1 }")["if len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int], n: int", "var i = 0; while i < n { i += 1; s += xs[i] }")["if len(xs) u<= MAX && (n + 1) u<= len(xs) { xs + i * 4 + 16 read }"] // read behind the step
+#test("xs: [int], n: int", "var i = 0; while n > i { s += xs[i]; i += 1 }")["if len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int], n: int", "var i = 0; while !(i >= n) { s += xs[i]; i += 1 }")["if len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int], n: int", "var i = 0; while i != n { s += xs[i]; i += 1 }")[""] // it may start behind n
+#test("xs: [int], n: int", "var i = 0; while i < n { s += xs[i]; i -= 1 }")[""] // the wrong way
+#test("xs: [int], n: int", "var i = n; while i > 0 { s += xs[i]; i += 1 }")[""]
+#test("xs: [int], n: int", "var i = 0; while i < n { s += xs[i]; i *= 2 }")[""]
+#test("xs: [int], n: int", "var i = 0; while i * 2 < n { s += xs[i]; i += 1 }")[""]
+#test("xs: [int], n: int", "var i = 0; while i < n { if s > 3 { i += 1 }; s += xs[i] }")[""] // not in every turn
+#test("xs: [int], n: int", "var i = 0; while i < n { s += xs[i]; if s > 3 { i += 1 } else { i += 2 } }")[""]
+#test("xs: [int], n: int", "var i = 0; var m = n; while i < m { s += xs[i]; i += 1; m = s }")[""] // the end moves
+#test("xs: [int], n: int, m: int", "var i = 0; while i < n && i < m { s += xs[i]; i += 1 }")["if len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read }"] // either end holds
+#test("xs: [int], n: int", "var i = 0; while i < n && xs[i] != 0 { i += 1 }")["if len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int], ys: [int], n: int, j0: int", "var j = j0; for i in 0..n { s += xs[i] + ys[j]; j += 1 }")["if len(xs) u<= MAX && n u<= len(xs) && j0 >= 0 && len(ys) u<= MAX && (j0 + n) u<= len(ys) { xs + i * 4 + 16 read, ys + j0 * 4 + 16 + i * 4 + 16 - 16 read }"] // two that step
+#test("xs: [int], ys: [int], n: int, j0: int", "var j = j0; for i in 0..n { s += xs[i] + ys[j]; j -= 3 }")["if len(xs) u<= MAX && n u<= len(xs) && ((j0 - (n * 3)) + 3) >= 0 && len(ys) u<= MAX && (j0 + 1) u<= len(ys) { xs + i * 4 + 16 read, ys + j * 4 + 16 read }"]
+#test("xs: [int], ys: [int], n: int, j0: int", "var j = j0; for i in 0..n { j += 1; s += xs[i] + ys[j] }")["if len(xs) u<= MAX && n u<= len(xs) && (j0 + 1) >= 0 && len(ys) u<= MAX && ((j0 + n) + 1) u<= len(ys) { xs + i * 4 + 16 read, ys + j0 * 4 + 16 + i * 4 + 16 - 12 read }"]
+#test("xs: [int], n: int", "for i in 0..n { var k = i; if s > 3 { k = 2 }; s += xs[k] }")[""] // of two values
+#test("xs: [int], n: int", "for i in 0..n { if i > 0 { s += xs[i - 1] } }")["if len(xs) u<= MAX && (n - 1) u<= len(xs) { xs + i * 4 + 16 - 4 read }"] // reached in no first turn
+#test("xs: [int], n: int", "for i in 0..n { if 0 < i { s += xs[i - 1] } }")["if len(xs) u<= MAX && (n - 1) u<= len(xs) { xs + i * 4 + 16 - 4 read }"]
+#test("xs: [int], n: int", "for i in 0..n { if i != 0 { s += xs[i - 1] } }")["if len(xs) u<= MAX && (n - 1) u<= len(xs) { xs + i * 4 + 16 - 4 read }"]
+#test("xs: [int], n: int", "for i in 0..n { if i - 1 >= 0 { s += xs[i - 1] } }")["if len(xs) u<= MAX && (n - 1) u<= len(xs) && (n - 2) <= MAX { xs + i * 4 + 16 - 4 read }"]
+#test("xs: [int], n: int", "for i in 0..n { if i > 0 { s += 1 }; s += xs[i - 1] }")[""] // reached in the first too
+#test("xs: [int], n: int", "for i in 0..n { if i > 0 || s == 3 { s += xs[i - 1] } }")[""]
+#test("xs: [int], n: int", "for i in 0..n { if i < 10 { s += 1 } else { s += xs[i - 10] } }")["if len(xs) u<= MAX && (n - 10) u<= len(xs) { xs + i * 4 + 16 - 40 read }"]
+#test("xs: [int], n: int", "for i in 0..n { if i != n - 1 { s += xs[i + 1] } }")["if len(xs) u<= MAX && n u<= len(xs) && (n - 1) >= -2147483648 && (n - 1) <= MAX { xs + i * 4 + 16 + 4 read }"] // nor in the last
+#test("xs: [int], n: int", "for i in 0..n { if i < xs.len() { s += xs[i] } }")["if len(xs) u<= MAX { xs read, xs + i * 4 + 16 read }"] // in bounds by the test itself
+#test("xs: [int], n: int", "for i in 0..n { if i + 1 < xs.len() { s += xs[i + 1] } }")["if len(xs) u<= MAX { xs read, xs + i * 4 + 16 + 4 read }"]
+#test("xs: [int], n: int, k: int", "for i in 0..n { if i + k >= 0 && i + k < xs.len() { s += xs[i + k] } }")["if len(xs) u<= MAX && ((n + k) - 1) <= MAX { xs read, xs + k * 4 + 16 + i * 4 + 16 - 16 read }"] // once i + k can't wrap
+#test("xs: [int], n: int, k: int", "for i in 0..n { if i >= k { s += xs[i - k] } }")["if len(xs) u<= MAX && (n - k) u<= len(xs) { xs + (0 - k) * 4 + 16 + i * 4 + 16 - 16 read }"]
+#test("xs: [int], n: int, k: int", "for i in 0..n { if i != k { s += xs[i] } }")["if len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read }"] // which turn isn't known
+#test("xs: [int], n: int", "for i in 0..n { if xs[i] == 3 { continue }; s += xs[i + 1] }")["if len(xs) u<= MAX && (n + 1) u<= len(xs) { xs + i * 4 + 16 read, xs + i * 4 + 16 + 4 read }"]
+#test("xs: [int], n: int", "for i in 0..n { s += xs[i]; if xs[i] == 3 { break } }")["if len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read, xs + i * 4 + 16 read }"]
+#test("xs: [int], n: int", "for i in 0..n { s += xs[i]; g() }")[""] // a call may do anything
+#test("xs: [int], n: int", "for i in 0..n { s += xs[i as uint8] }")[""] // it wraps at 256
+#test("xs: [int], n: int, a: int", "for i in 0..n { s += xs[(i + a) as int64 + 1] }")[""] // of a sum that may have wrapped
+#test("xs: [int], n: int, a: int", "for i in 0..n { s += xs[(i + a) as int16] }")[""]
+#test("xs: [int], n: int", "for i in 0..n { s += xs[i as int64] }")["if len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read }"]
+#test("xs: [int], n: int, k: uint8", "for i in 0..n { s += xs[i + k as int] }")["if k >= 0 && len(xs) u<= MAX && (n + k) u<= len(xs) { xs + k * 4 + 16 + i * 4 + 16 - 16 read }"]
+#test("xs: [int], n: int, a: uint32", "for i in 0..n { s += xs[i as uint32 - a] }")["if (0 - a) >= 0 && len(xs) u<= MAX && (n - a) u<= len(xs) { xs + (0 - a) * 4 + 16 + i * 4 + 16 - 16 read }"]
+#test("xs: [int]", "for i in 0..4 { s += xs[i - 9] }")[""] // never in bounds
+#test("xs: [int], ys: [int], n: int", "for i in 0..n { s += xs[ys[i]] }")["if len(ys) u<= MAX && n u<= len(ys) { ys + i * 4 + 16 read, xs[[ys + i * 4 + 16]] checked, xs + [ys + i * 4 + 16] * 4 + 16 read }"] // the one whose index is known
+#test("xs: [int], n: int", "for i in 0..n { for j in 0..i { s += xs[j] + xs[i] } }")["if len(xs) u<= MAX && i u<= len(xs) && i u< len(xs) { xs + j * 4 + 16 read, xs + i * 4 + 16 read }"] // the inner loop
+#test("g: [[int]], n: int, y: int", "for i in 0..n { s += g[y][i] }")["if len(g) u<= MAX && y u< len(g) && len([g + y * 8 + 16]) u<= MAX && n u<= len([g + y * 8 + 16]) { [g + y * 8 + 16] + i * 4 + 16 read }"] // a list in a list
+#test("n: int, y: int", "var g = [[1]]; for i in 0..n { g[y][i] = i }")["if len(unique(&g)) u<= MAX && y u< len(unique(&g)) && unique(unique(&g) + y * 8 + 16) && len(unique(unique(&g) + y * 8 + 16)) u<= MAX && n u<= len(unique(unique(&g) + y * 8 + 16)) { unique(unique(&g) + y * 8 + 16) + i * 4 + 16 written }"] // made the only one's before
+#test("n: int, y: int", "var g = [[1]]; for i in 0..n { s += g[y][i]; g[i] = [2] }")[""] // which it may put another in
+#test("n: int, y: int", "var g = [[1]]; for i in 0..n { g[y][i] = i; s += g[i][y] }")["if len(unique(&g)) u<= MAX && y u< len(unique(&g)) && unique(unique(&g) + y * 8 + 16) && len(unique(unique(&g) + y * 8 + 16)) u<= MAX && n u<= len(unique(unique(&g) + y * 8 + 16)) && n u<= len(unique(&g)) { unique(unique(&g) + y * 8 + 16) + i * 4 + 16 written, unique(&g) + i * 8 + 16 read, [unique(&g) + i * 8 + 16][y] checked, [unique(&g) + i * 8 + 16] + y * 4 + 16 read }"]
+#test("n: int", "var xs = [1]; for i in 0..n { xs[i] = i }")["if len(unique(&xs)) u<= MAX && n u<= len(unique(&xs)) { unique(&xs) + i * 4 + 16 written }"]
+#test("n: int", "var xs = [1]; for i in 0..n { s += xs[i]; xs.push(i) }")[""] // it grows
+#test("ys: [int], n: int", "var xs = [1]; for i in 0..n { s += xs[i]; xs = ys }")[""] // another list
+#test("ys: [int], n: int", "var xs = [1]; for i in 0..n { xs.push(ys[i]) }")["if len(ys) u<= MAX && n u<= len(ys) { ys + i * 4 + 16 read, &xs made unique }"] // what grows isn't what is read
+#test("p: P, n: int", "for i in 0..p.n { s += p.xs[i] }")["if len([p + 8]) u<= MAX && [p] u<= len([p + 8]) { [p + 8] + i * 4 + 16 read }"] // a struct's list
+#test("n: int, ys: [int]", "var p = P { n: 1, xs: [1], ys: ys }; for i in 0..n { s += p.xs[i]; p.xs = ys }")[""]
+#test("p: Q, n: int", "for i in 0..n { s += p.xs[i] }")[""] // (none of a type with an enum in it)
+#test("ps: [P], n: int, k: int", "for i in 0..n { s += ps[i].xs[k] }")["if len(ps) u<= MAX && n u<= len(ps) { ps + i * 24 + 16 + 8 read, [ps + i * 24 + 16 + 8][k] checked, [ps + i * 24 + 16 + 8] + k * 4 + 16 read }"] // another list each turn
+#test("ps: [P], n: int, k: int", "for i in 0..n { s += ps[k].xs[i] }")["if len(ps) u<= MAX && k u< len(ps) && len([ps + k * 24 + 16 + 8]) u<= MAX && n u<= len([ps + k * 24 + 16 + 8]) { [ps + k * 24 + 16 + 8] + i * 4 + 16 read }"]
+#test("qs: [Q], n: int, k: int", "for i in 0..n { s += qs[k].xs[i] }")["if len(qs) u<= MAX && k u< len(qs) { qs + k * 24 + 16 + 16 read, [qs + k * 24 + 16 + 16][i] checked, [qs + k * 24 + 16 + 16] + i * 4 + 16 read }"]
+#test("xs: [int], a: int, b: int, c: int, d: int, e: int, n: int", "for i in 0..n { s += xs[i + a] + xs[i + b] + xs[i + c] + xs[i + d] + xs[i + e] + xs[i + a + b] + xs[i + a + c] + xs[i + a + d] + xs[i + a + e] }")[""] // too many to test
+fun told(params: str, body: str) -> str { return told_by(told_cg(params, body), "f") }
+
+// The same in a build with overflow checks, for aarch64 (`a64`), or in the
+// method `f` of the type `on`, whose value is in `self`.
+#test("xs: [int], n: int", "for i in 0..n { s += xs[i] }")["if len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read, overflow checked }"] // the step's check goes, the sum's can't
+#test("xs: [int], n: int, k: int", "for i in 0..n { s ^= xs[i + k] }")["if k >= 0 && len(xs) u<= MAX && (n + k) u<= len(xs) { xs + k * 4 + 16 + i * 4 + 16 - 16 read }"] // in bounds is in range
+#test("xs: [int], n: int, k: int", "for i in 0..n { s ^= xs[i * k + 1] }")["if len(xs) u<= MAX && (((n * k) - k) + 2) u<= len(xs) && k >= 0 && ((n * k) - k) <= MAX { xs + __paced * 4 + 16 + 4 read }"] // the product by itself
+#test("xs: [int], n: int, k: int", "for i in 0..n { s ^= xs[i + k - 7] }")["if (k - 7) >= 0 && len(xs) u<= MAX && ((n + k) - 7) u<= len(xs) && ((n + k) - 1) <= MAX { xs + k * 4 + 16 + i * 4 + 16 - 44 read }"]
+#test("xs: [int], n: int, k: int", "for i in 0..n { s ^= i + k }")[""] // no element: nothing to gain
+#test("xs: [int], n: int, k: int", "for i in 0..n { s ^= xs[i] ^ (i + k) }")["if len(xs) u<= MAX && n u<= len(xs) && ((n + k) - 1) <= MAX { xs + i * 4 + 16 read }"]
+#test("xs: [int], n: int, j0: int", "var j = j0; for i in 0..n { s ^= xs[i] ^ xs[j]; j += 2 }")["if len(xs) u<= MAX && n u<= len(xs) && j0 >= 0 && ((j0 + (n * 2)) - 1) u<= len(xs) && (j0 + 2) >= -2147483648 && (j0 + (n * 2)) <= MAX { xs + i * 4 + 16 read, xs + j0 * 4 + 16 + i * 8 + 16 - 16 read }"]
+#test("xs: [int], n: int, j0: int", "var j = j0; for i in 0..n { s ^= xs[i]; j += s }")["if len(xs) u<= MAX && n u<= len(xs) { xs + i * 4 + 16 read, overflow checked }"]
+#test("xs: [int], n: int64", "var i = 0i64; while i < n { s ^= xs[i + 1]; i += 1 }")["if (n - 1) u< FAR && len(xs) u<= MAX && (n + 1) u<= len(xs) { overflow checked, xs + i * 4 + 16 + 4 read, overflow checked }"] // 64 bits aren't narrowed
+#test("xs: [int], n: int, k: uint32", "for i in 0..n { s ^= xs[i as uint32 + k] }")["if k >= 0 && len(xs) u<= MAX && (n + k) u<= len(xs) { overflow checked, xs + k * 4 + 16 + i * 4 + 16 - 16 read }"]
+#test("xs: [int], n: int, k: int", "for i in 0..n { if i + k > 3 { s ^= xs[i] } }")["if len(xs) u<= MAX && n u<= len(xs) && ((n + k) - 1) <= MAX { xs + i * 4 + 16 read }"]
+fun told_checked(params: str, body: str) -> str {
+    var cg = told_cg(params, body)
+    cg.checked = true
+    return told_by(cg, "f")
+}
+
+#test("xs: [int], n: int", "for i in 0..n { s ^= xs[i] }")["if len(xs) u<= MAX && n u<= len(xs) { xs + 0 * 4 + 16 + i * 4 + 16 - 16 read }"]
+#test("n: int", "var xs = [1]; for i in 0..n { xs[i + 1] += 1 }")["if len(unique(&xs)) u<= MAX && (n + 1) u<= len(unique(&xs)) { unique(&xs) + 0 * 4 + 16 + i * 4 + 16 - 12 read, unique(&xs) + 0 * 4 + 16 + i * 4 + 16 - 12 written }"] // an address for both
+#test("xs: [P], n: int", "for i in 0..n { s += xs[i].n }")["if len(xs) u<= MAX && n u<= len(xs) { xs + 0 * 24 + 16 + i * 24 + 16 - 16 read }"]
+#test("xs: [int], n: int", "for i in 0..n { s ^= xs[i * 2] }")["if len(xs) u<= MAX && ((n * 2) - 1) u<= len(xs) { xs + 0 * 4 + 16 + i * 8 + 16 - 16 read }"]
+fun told_a64(params: str, body: str) -> str {
+    var cg = told_cg(params, body)
+    cg.a64 = true
+    return told_by(cg, "f")
+}
+
+#test("P", "for i in 0..n { self.xs[i] = i }")["if len(unique(self + 8)) u<= MAX && n u<= len(unique(self + 8)) { unique(self + 8) + i * 4 + 16 written }"]
+#test("P", "for i in 0..self.n { self.xs[i] = i }")["if len(unique(self + 8)) u<= MAX && [self] u<= len(unique(self + 8)) { unique(self + 8) + i * 4 + 16 written }"]
+#test("P", "for i in 0..n { self.xs[i] = i; self.n = i }")["if len(unique(self + 8)) u<= MAX && n u<= len(unique(self + 8)) { unique(self + 8) + i * 4 + 16 written }"] // the number beside it
+#test("P", "for i in 0..n { s += self.xs[i]; self.xs = ys }")[""] // another list
+#test("P", "for i in 0..n { s += self.xs[i]; self.ys = ys }")["if len([self + 8]) u<= MAX && n u<= len([self + 8]) { [self + 8] + i * 4 + 16 read }"]
+#test("P", "for i in 0..n { s += self.xs[i]; self.ys.push(i) }")["if len([self + 8]) u<= MAX && n u<= len([self + 8]) { [self + 8] + i * 4 + 16 read, self + 16 made unique }"] // the other list grows
+#test("P", "for i in 0..n { s += self.xs[i]; self.xs.push(i) }")[""]
+#test("P", "let k = self.n; for i in 0..n { s += ys[i + k] }")["if [self] >= 0 && len(ys) u<= MAX && ([self] + n) u<= len(ys) { ys + [self] * 4 + 16 + i * 4 + 16 - 16 read }"] // what a variable holds before the loop
+#test("P", "let k = self.n; self.n = 3; for i in 0..n { s += ys[i + k] }")["if k >= 0 && len(ys) u<= MAX && (n + k) u<= len(ys) { ys + k * 4 + 16 + i * 4 + 16 - 16 read }"] // no longer what is there
+#test("P", "let k = self.n; g(); for i in 0..n { s += ys[i + k] }")["if k >= 0 && len(ys) u<= MAX && (n + k) u<= len(ys) { ys + k * 4 + 16 + i * 4 + 16 - 16 read }"] // nor after a call, perhaps
+#test("P", "let k = n; g(); for i in 0..n { s += ys[i + k] }")["if n >= 0 && len(ys) u<= MAX && (n * 2) u<= len(ys) { ys + n * 4 + 16 + i * 4 + 16 - 16 read }"] // nothing reaches n
+#test("P", "var k = n; if n > 3 { k = 4 }; for i in 0..n { s += ys[i + k] }")["if k >= 0 && len(ys) u<= MAX && (n + k) u<= len(ys) { ys + k * 4 + 16 + i * 4 + 16 - 16 read }"]
+#test("P", "let zs = ys; for i in 0..n { s += zs[i] }")["if len(ys) u<= MAX && n u<= len(ys) { ys + i * 4 + 16 read }"]
+#test("[int]", "for i in 0..n { self[i] = i }")["if len(unique(self)) u<= MAX && n u<= len(unique(self)) { unique(self) + i * 4 + 16 written }"]
+#test("[int]", "for i in 0..n { s += self[i]; self.push(i) }")[""] // it grows
+#test("[int]", "for i in 0..n { s += self[i]; self = ys }")[""]
+#test("[[int]]", "for i in 0..n { self[2][i] = self[3][i] }")["if len(unique(self)) u<= MAX && 2 u< len(unique(self)) && unique(unique(self) + 2 * 8 + 16) && 4 u<= len(unique(self)) && 3 u< len(unique(self)) && len([unique(self) + 3 * 8 + 16]) u<= MAX && n u<= len([unique(self) + 3 * 8 + 16]) && len(unique(unique(self) + 2 * 8 + 16)) u<= MAX && n u<= len(unique(unique(self) + 2 * 8 + 16)) { [unique(self) + 3 * 8 + 16] + i * 4 + 16 read, unique(unique(self) + 2 * 8 + 16) + i * 4 + 16 written }"] // read again once it is made unique
+#test("[[int]]", "for i in 0..n { s += self[2][i]; self[3] = ys }")["if len(unique(self)) u<= MAX && 4 u<= len(unique(self)) { unique(self) + 32 read, [unique(self) + 32][i] checked, [unique(self) + 32] + i * 4 + 16 read, unique(self) + 40 written }"] // 3 may be 2
+#test("[[int]]", "for i in 0..n { self[2][i] = i; self[3] = ys }")["if len(unique(self)) u<= MAX && 4 u<= len(unique(self)) { unique(self) + 32 made unique, unique(unique(self) + 32)[i] checked, unique(unique(self) + 32) + i * 4 + 16 written, unique(self) + 40 written }"]
+fun told_self(on: str, body: str) -> str {
+    return told_by(codegen_on(f"{TOLD_TYPES}impl {on} {{ fun f(var self, ys: [int], n: int) -> int {{ var s = 0; {body}; return s }} }}"), if on == "P" { "P.f" } else { "__list.f" })
+}
+
+const TOLD_TYPES: str = "struct P { n: int, xs: [int], ys: [int] }\nstruct Q { e: E, xs: [int] }\nenum E { A(int), B }\nfun g() {}\n"
+
+fun told_cg(params: str, body: str) -> CodeGen { return codegen_on(f"{TOLD_TYPES}fun f({params}) -> int {{ var s = 0; {body}; return s }}") }
+
+fun told_by(cg0: CodeGen, name: str) -> str {
+    var cg = cg0
+    let l = match lower_function(cg, cg.sig_of(name).decl, name) {
+        Ok(x) => x
+        Err(e) => { return "can't be lowered: " + e.why }
+    }
+    let before = hoist_cows(moves(l.f))
+    let after = loop_checks(cg, before)
+    let t = Teller { f: after, defs: only_defs(after) }
+    var out: [str] = []
+    var tests: [str] = []
+    var elements: [str] = []
+    // the blocks before a loop end in a jump to its unchecked version
+    let old = before.blocks.len()
+    var inside = false
+    for b in after.order {
+        if b < old {
+            if inside { out.push(f"if {tests.join(" && ")} {{ {elements.join(", ")} }}") }
+            inside = false
+            tests = []
+            elements = []
+            continue
+        }
+        for inst in after.blocks[b].insts {
+            match inst {
+                Inst.LoadAt(d, p, off, w) => { if inside && t.reaches_element(p) { elements.push(f"{t.place(p, off)} read") } },
+                Inst.StoreAt(p, off, v, w) => { if inside && t.reaches_element(p) { elements.push(f"{t.place(p, off)} written") } },
+                Inst.Elem(d, c, i, stride, is_str, checked, pos) => { if checked { elements.push(f"{t.temp(c)}[{t.temp(i)}] checked") } },
+                Inst.Check(v, kind, pos) => { elements.push(f"{kind} checked") },
+                Inst.Cow(d, ty, h) => { if inside { elements.push(f"{t.temp(h)} made unique") } else { tests.push(t.temp(d)) } },
+                _ => {},
+            }
+        }
+        match after.blocks[b].term {
+            Term.Br(c, yes, no) => { if !inside { tests.push(t.temp(c)) } },
+            Term.Jmp(to) => { inside = true },
+            _ => {},
+        }
+    }
+    return out.join("; ")
+}
+
+struct Teller { f: IrFunc, defs: [Option<Inst>] }
+
+// The instruction that alone writes each temporary.
+fun only_defs(f: IrFunc) -> [Option<Inst>] {
+    var out: [Option<Inst>] = []
+    var written: [bool] = []
+    for t in f.temps {
+        out.push(None)
+        written.push(false)
+    }
+    for b in f.blocks {
+        for inst in b.insts {
+            let d = result(inst)
+            if d < 0 { continue }
+            out[d] = if written[d] { None } else { Some(inst) }
+            written[d] = true
+        }
+    }
+    return out
+}
+
+impl Teller {
+    // Whether `p` is an element's address, or that of a list or string whose
+    // element is always the same one.
+    fun reaches_element(self, p: int32) -> bool {
+        return self.is_list(p) || match self.defs[p] {
+            Some(inst) => match inst {
+                Inst.Elem(d, c, i, stride, is_str, checked, pos) => true
+                Inst.Offset(d, q, off) => self.reaches_element(q)
+                Inst.Mov(d, q) => self.reaches_element(q)
+                _ => false
+            }
+            None => false
+        }
+    }
+
+    fun is_list(self, p: int32) -> bool {
+        if is_cell(self.f.temps[p]) { return true }
+        return match self.defs[p] { Some(inst) => match inst { Inst.Cow(d, t, h) => true, _ => false }, None => false }
+    }
+
+    fun place(self, p: int32, off: int32) -> str {
+        return self.temp(p) + (if off == 0 { "" } else if off > 0 { f" + {off}" } else { f" - {-off}" })
+    }
+
+    // What the temporary `t` is, as an expression of variables.
+    fun temp(self, t: int32) -> str {
+        let Some(inst) = self.defs[t] else { return "?" }
+        return match inst {
+            Inst.Const(d, ty, v) => if v == LONGEST { "MAX" } else if v == FAR { "FAR" } else { f"{v}" }
+            Inst.Load(d, s) => self.f.slots[s].name
+            Inst.Addr(d, s) => "&" + self.f.slots[s].name
+            Inst.Offset(d, p, off) => self.place(p, off)
+            Inst.Mov(d, a) => self.temp(a)
+            Inst.LoadAt(d, p, off, w) => if off == 0 && w == 8 && self.is_list(p) { f"len({self.temp(p)})" } else { f"[{self.place(p, off)}]" }
+            Inst.Bin(d, op, lt, rt, a, b, pos) => f"({self.temp(a)} {op} {self.temp(b)})"
+            Inst.Cmp(d, op, ty, a, b) => self.temp(a) + (if type_name(ty).starts_with("u") { " u" } else { " " }) + f"{op} {self.temp(b)}"
+            Inst.Cast(d, from_t, to_t, a) => f"{type_name(to_t)}({self.temp(a)})"
+            Inst.Elem(d, c, i, stride, is_str, checked, pos) => f"{self.temp(c)} + {self.temp(i)} * {stride} + " + (if is_str { "8" } else { "16" })
+            Inst.Cow(d, ty, h) => f"unique({self.temp(h)})"
+            _ => "?"
+        }
+    }
 }
