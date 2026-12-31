@@ -59,6 +59,7 @@ async fun headers_are_headings_and_no_rows() {
     var app = post_app(post(3))
     t.expect_eq(app.find(by.text("Today")).level, 2)
     let rows = app.nodes().filter((n) => n.role == Role.Row)
+    t.expect(app.nodes().all((n) => n.can(.Select) == (n.role == Role.Row)))
     t.expect_eq(rows.map((n) => f"{n.index}/{n.count}").join(" "), "1/8 2/8 3/8 4/8")
     await app.key(.Tab)
     await app.key(.End)

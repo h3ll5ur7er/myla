@@ -36,14 +36,14 @@
 
 import std.task as task
 from std.window import Event, Key, Modifiers
-from .geometry import Rect, Point, Size, Proposal, INFINITY, rect, size, num
+from .geometry import Rect, Size, Proposal, INFINITY, rect, size, num
 from .theme import Color
 from .view import View, Kind, Env, Role, Action, Axis, view_of, no_action, vstack, hstack, text, rectangle, empty, divider, spacer, AccessState, state_bit
 from .binding import Binding
 from .layout import Engine, Node, Handler, Op, Outline
 from .element import Matcher, flatten
 from .events import Interaction, find
-from .controls import Part, part
+from .controls import Part, part, corner_points
 from .list import ListSpec, list_spec
 from .lang import Label, Labelled, plain_of
 from .view import Mod
@@ -650,14 +650,7 @@ impl Engine {
             Disclosure(k, open) => {
                 var out = part(Role.Group, k, "", Handler.Inert, false).with_state(AccessState.Expandable, true).with_state(AccessState.Expanded, open)
                 if !e.hidden {
-                    let c = r.center()
-                    let d = (r.width.min(r.height)) * 0.22
-                    let pts = if open {
-                        [Point { x: c.x - d * 1.4, y: c.y - d * 0.7 }, Point { x: c.x, y: c.y + d * 0.7 }, Point { x: c.x + d * 1.4, y: c.y - d * 0.7 }]
-                    } else {
-                        [Point { x: c.x - d * 0.7, y: c.y - d * 1.4 }, Point { x: c.x + d * 0.7, y: c.y }, Point { x: c.x - d * 0.7, y: c.y + d * 1.4 }]
-                    }
-                    out.ops.push(Op.Lines(pts, 1.5, th.color(Color.SecondaryText)))
+                    out.ops.push(Op.Lines(corner_points(r, open), 1.5, th.color(Color.SecondaryText)))
                 }
                 return out
             }

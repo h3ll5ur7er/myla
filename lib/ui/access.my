@@ -108,9 +108,6 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             Select => {
                 if let Row(r) = n.handler {
                     if let Some(info) = ui.scroll.lists.get(r.list) {
-                        if r.head {
-                            return "a section's header isn't selected"
-                        }
                         ui.mark(m.pressed, m.hovered, r.list)
                         acts = ui.pick_row(r.list, info, r.index, false, false)
                     }
@@ -613,6 +610,10 @@ impl Interaction {
                 return self.toggle(r.list, info.key_at(r.index), open)
             }
             return []
+        }
+        if let Tap(act) = n.handler {
+            // a disclosure's button: what a press does
+            return [act]
         }
         // a disclosure mark: its tree is the nearest list around it that is one
         var p = n.parent

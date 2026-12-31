@@ -1,0 +1,135 @@
+// A disclosure (MYLA-1490): opened and closed by a press, the keys and
+// assistive technology, its flag the view's own or a binding's; its role,
+// name and state in the semantic tree; its look a style. Trees, on both
+// runners.
+
+import std.test as t
+from std.window import Key
+import ui
+from ui import by, Model, Context, Job, View, Role, AccessState, AccessAction, DisclosureState, vstack, hstack, text, button, text_field, disclosure, disclosure_view, mark, constant
+
+enum Msg { Add, Open(bool) }
+
+struct Settings {
+    count: int,
+    open: bool,
+    styled: bool,
+}
+
+fun words(s: DisclosureState) -> View {
+    return hstack {
+        text(if s.open { "hide" } else { "show" })
+        s.label
+    }
+}
+
+impl Model<Msg, ()> for Settings {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Add => { self.count += 1 }
+            Open(b) => { self.open = b }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let v = vstack(alignment: .Leading) {
+            button("Add", cx.send(.Add))
+            disclosure("Details") {
+                text(f"count {self.count}")
+                text("more")
+            }
+            disclosure("Notes", open: true) {
+                text_field("Note", constant(""))
+            }
+            disclosure_view(hstack {
+                mark(.Plus)
+                text("Advanced")
+            }, cx.bind(self.open, Msg.Open)) { text("danger") }
+            disclosure("Off") { text("never") }.disabled()
+        }
+        return if self.styled { v.disclosure_style(words) } else { v }
+    }
+}
+
+fun app_of(s: Settings) -> ui.TestApp<Settings, Msg, ()> {
+    return ui.test(s, ()).size(300, 400)
+}
+
+fun settings() -> Settings {
+    return Settings { count: 0, open: false, styled: false }
+}
+
+#test
+async fun a_press_shows_and_hides_what_is_under_the_title() {
+    var app = app_of(settings())
+    t.expect(!app.exists(by.text("more")))
+    t.expect(app.exists(by.label("Note")))
+    let title = app.find(by.label("Details")).rect
+    await app.press(by.label("Details"))
+    t.expect(app.find(by.text("count 0")).rect.y >= title.max_y())
+    t.expect(app.find(by.text("more")).rect.y > app.find(by.text("count 0")).rect.y)
+    // the flag is the view's own: another body leaves it, and the other's
+    await app.press(by.label("Add"))
+    t.expect(app.exists(by.text("count 1")))
+    t.expect_eq(app.model().open, false)
+    await app.press(by.label("Details"))
+    t.expect(!app.exists(by.text("more")))
+    t.expect(app.exists(by.label("Note")))
+    t.expect_eq(app.find(by.label("Details")).rect.y, title.y)
+}
+
+#test
+async fun the_keys_open_it_and_a_disabled_one_stays() {
+    var app = app_of(settings())
+    await app.key(.Tab)
+    await app.key(.Tab)
+    t.expect(app.find(by.label("Details")).focused)
+    await app.key(.Enter)
+    t.expect(app.exists(by.text("more")))
+    await app.key(.Char(' '))
+    t.expect(!app.exists(by.text("more")))
+    let off = app.find(by.label("Off")).rect.center()
+    await app.press_at(off.x, off.y)
+    t.expect(!app.exists(by.text("never")))
+}
+
+#test
+async fun a_binding_says_whether_it_is_open() {
+    var app = app_of(settings())
+    await app.press(by.label("Advanced"))
+    t.expect(app.model().open)
+    t.expect(app.exists(by.text("danger")))
+    app.post(.Open(false))
+    app.fresh()
+    t.expect(!app.exists(by.text("danger")))
+}
+
+#test
+async fun assistive_technology_reads_and_moves_it() {
+    var app = app_of(settings())
+    let shut = app.find(by.label("Details"))
+    t.expect(shut.role == Role.Button)
+    t.expect(shut.has(.Expandable) && !shut.has(.Expanded))
+    t.expect(shut.can(.Expand) && !shut.can(.Collapse) && !shut.can(.ShowMenu))
+    await app.act(by.label("Details"), .Expand)
+    t.expect(app.exists(by.text("more")))
+    let open = app.find(by.label("Details"))
+    t.expect(open.has(.Expanded) && open.can(.Collapse) && !open.can(.Expand))
+    await app.act(by.label("Details"), .Collapse)
+    t.expect(!app.exists(by.text("more")))
+}
+
+#test
+async fun a_style_draws_it_from_its_state() {
+    var s = settings()
+    s.styled = true
+    var app = app_of(s)
+    // (a look is no part of the semantic tree: its nodes)
+    let shown = (a: ui.TestApp<Settings, Msg, ()>) => a.rt.nodes.filter((n) => n.label == "show" || n.label == "hide").map((n) => n.label).join(" ")
+    app.fresh()
+    t.expect_eq(shown(app), "show hide show show")
+    await app.press(by.label("Details"))
+    app.fresh()
+    t.expect_eq(shown(app), "hide hide show show")
+}
