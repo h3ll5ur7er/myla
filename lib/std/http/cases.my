@@ -116,6 +116,8 @@ fun response_shown(read: Result<Response, HttpError>) -> str {
 #test("POST / HTTP/1.1\r\nTransfer-Encoding: chunked, identity\r\n\r\n0\r\n\r\n")["error: malformed header"]
 #test("POST / HTTP/1.1\r\nTransfer-Encoding: chunked, chunked\r\n\r\n0\r\n\r\n")["error: malformed header"] // chunked twice (MYLA-2675)
 #test("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")["error: malformed header"]
+#test("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nT: 1\r\n 2\r\n\r\n")["POST / HTTP/1.1 [Transfer-Encoding=chunked] body= trailer[T=1 2]"] // a trailer folded, not the last header
+#test("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n T: 1\r\n\r\n")["error: malformed header"]
 fun request_cases(text: str) -> str {
     return shown_request(text)
 }
