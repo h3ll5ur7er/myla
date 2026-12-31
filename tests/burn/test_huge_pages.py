@@ -7,6 +7,7 @@ language server call it at their start; a program `myla build` builds
 doesn't, and asks for none. Measured in minor page faults (`ru_minflt`), which
 huge pages make a hundred times fewer; skipped where the kernel has no
 transparent huge pages, or gives them to every program anyway (`always`)."""
+import glob
 import os
 import tempfile
 import unittest
@@ -27,6 +28,18 @@ def _thp_mode() -> str:
 
 
 _THP = _thp_mode()
+
+
+def _fault_kb() -> int:
+    """The memory a page fault brings a program that asked for nothing, in KB:
+    a page, or a piece of the largest size the kernel gives to all
+    (`hugepages-16kB/enabled` on `always`, Linux 6.8 and later)."""
+    sizes = [os.sysconf("SC_PAGE_SIZE") // 1024]
+    for path in glob.glob("/sys/kernel/mm/transparent_hugepage/hugepages-*kB/enabled"):
+        with open(path, encoding="ascii") as fh:
+            if "[always]" in fh.read():
+                sizes.append(int(path.split("hugepages-")[1].split("kB")[0]))
+    return max(sizes)
 
 # about 12 MB of small cells, with the opt-in when it has an argument; with
 # tasks (`#main async`) its chunks are mapped aligned, else as they come
@@ -77,9 +90,9 @@ class HugePages(unittest.TestCase):
             plain_out, plain = _faults([exe], env)
             huge_out, huge = _faults([exe, "huge"], env)
             self.assertEqual((plain_out, huge_out), ("200000\n", "200000\n"))
-            # a program that doesn't ask faults each 4 KB page of its heap:
-            # it pays nothing at its start
-            self.assertGreater(plain, 2000)
+            # a program that doesn't ask faults its heap page by page, as it
+            # comes to it: it pays nothing at its start
+            self.assertGreater(plain, 2000 * 4 // _fault_kb())
             self.assertLess(huge * 10, plain, f"{huge} faults with huge pages, {plain} without")
 
     def test_a_check_takes_few_faults(self):
