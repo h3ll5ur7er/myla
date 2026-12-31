@@ -97,11 +97,13 @@ impl Lower {
     // word `word`: an aggregate comes by its address and moves into a local. With
     // another `name` it is that variable from the start (`self_renamed`).
     fun moved_self(var self, cg: CodeGen, t: Type, word: int32, name: str) {
-        var s = self.new_slot("self", t, 8, word, !is_aggregate(t))
-        if is_aggregate(t) {
-            let came = self.slot_addr(s)
-            s = self.value_slot(cg, "self", t, true)
-            self.add(Inst.Copy(self.slot_addr(s), came, cg.size(t)))
+        // (a parameter is no variable to write, as `own_params` has it)
+        let stays = !is_aggregate(t) && name == "self"
+        var s = self.new_slot("self", t, 8, word, stays)
+        if !stays {
+            let came = self.lent(s)
+            s = self.value_slot(cg, name, t, true)
+            if is_aggregate(t) { self.add(Inst.Copy(self.slot_addr(s), came, cg.size(t))) } else { self.add(Inst.Store(s, came)) }
         }
         self.declare_as(name, s, name == "self")
         self.own(s)

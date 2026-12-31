@@ -212,6 +212,75 @@ fun main() {
 STAYS_OUTPUT = "3\n394\n9\n9\n344\n9\n344\n4\n394\n9\n9\n"
 STAYED = {"Canvas.borrowed": 1, "Canvas.kept": 1, "Canvas.sometimes": 2, "Canvas.called": 1, "repeated": 1}
 
+# Builder methods (MYLA-1390): each keeps its `self`, which a receiver that
+# nobody reads afterwards is handed over to (the entry `$$moved`); what is left
+# to hold takes its reference.
+BUILDERS = TYPES + """
+struct Lists<T> { xs: [T], n: int }
+
+impl Pic {
+    fun with(self, k: int) -> Pic {
+        var p = self
+        p.data.push(k)
+        return p
+    }
+    fun twice(self, k: int) -> Pic { return self.with(k).with(k + 1) }
+    fun wide(self) -> Pic {
+        if self.w > 3 { return self }
+        var p = self
+        p.w += self.data.len()
+        return p.with(p.w)
+    }
+    // the list goes along with the picture, and is read by the call that gets it
+    fun again(self) -> Pic {
+        let d = self.data
+        return self.added(d)
+    }
+    fun added(self, d: [int]) -> Pic {
+        var p = self
+        for x in d { p.data.push(x) }
+        return p
+    }
+}
+impl<T> Lists<T> {
+    fun and(self, x: T) -> Lists<T> {
+        var l = self
+        l.xs.push(x)
+        return l
+    }
+}
+
+fun of(p: Pic) -> str { return p.data.map((x) => f"{x}").join(" ") }
+fun turned(k: int) -> Pic {
+    var p = pic(k).with(3)
+    for i in 0..3 { p = p.with(i) }
+    if k > 1 { p = p.twice(k).with(9) }
+    return p.with(k)
+}
+fun kept(k: int) -> (Pic, Pic) {
+    let p = pic(k)
+    return (p, p.with(4))
+}
+
+fun main() {
+    for k in 0..4 {
+        let t = turned(k)
+        print(f"{t.w} {of(t)}")
+        let (a, b) = kept(k)
+        print(f"{of(a)} {of(b)} {of(a.wide())} {kept(k).1.wide().w} {of(pic(k).again())}")
+    }
+    let l = Lists { xs: ["a"], n: 1 }.and("b").and("c")
+    print(f"{l.and("d").xs.join("")} {l.xs.join("")}")
+}
+"""
+BUILDERS_OUTPUT = "".join(f"{line}\n" for line in (
+    "0 0 1 3 0 1 2 0", "0 1 0 1 4 0 1 2 3 0 1 0 1",
+    "1 1 2 3 0 1 2 1", "1 2 1 2 4 1 2 3 4 1 2 1 2",
+    "2 2 3 3 0 1 2 2 3 9 2", "2 3 2 3 4 2 3 4 5 2 3 2 3",
+    "3 3 4 3 0 1 2 3 4 9 3", "3 4 3 4 4 3 4 5 6 3 4 3 4",
+    "abcd abc"))
+BUILT = {"Pic.with$$moved": 0, "Pic.twice$$moved": 0, "Pic.wide$$moved": 1, "Pic.again$$moved": 1, "Lists.and__4.str$$moved": 1, "turned": 0, "kept": 1}
+
 # The rest of what holds a part: boxed members, function values, maps,
 # options, generic types, `?`, `defer`, async functions and actors.
 OTHERS = TYPES + """
@@ -436,6 +505,14 @@ BIG = """import std.process as process
 import std.num as num
 
 struct Pic { w: int, data: [uint8] }
+impl Pic {
+    fun marked(self, i: int) -> Pic {
+        var p = self
+        p.data[i] = 9u8
+        return p
+    }
+    fun marked_twice(self, i: int) -> Pic { return self.marked(i).marked(i + 1) }
+}
 struct Layer { parent: Pic, n: int }
 enum Backend { Shown(Pic, int), Gone }
 struct Canvas { image: Pic, layers: [Layer], back: Backend, n: int }
@@ -478,6 +555,13 @@ fun main() {
         c.back = Backend.Shown(c.image, 0)
         c.image = Pic { w: 0, data: [] }
     }
+    if args[2] == "build" {
+        var p = c.image
+        c.image = Pic { w: 0, data: [] }
+        for i in 0..n { p = p.marked_twice(i).marked(i + 2) }
+        print(p.data.len())
+        return
+    }
     for i in 0..n {
         if args[2] == "match" { c.present() } else {
             c.layer()
@@ -501,7 +585,7 @@ def references(tmp: str, source: str) -> dict[str, int]:
 class References(unittest.TestCase):
     def test_references_taken(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            for source, want in ((MOVES, MOVED), (STAYS, STAYED)):
+            for source, want in ((MOVES, MOVED), (STAYS, STAYED), (BUILDERS, BUILT)):
                 got = references(tmp, source)
                 self.assertEqual({name: got[name] for name in want}, want)
 
@@ -533,6 +617,9 @@ class Values(unittest.TestCase):
     def test_parts_that_stay(self) -> None:
         self.same(STAYS, STAYS_OUTPUT)
 
+    def test_builders(self) -> None:
+        self.same(BUILDERS, BUILDERS_OUTPUT)
+
     def test_other_holders(self) -> None:
         self.same(OTHERS)
 
@@ -552,7 +639,7 @@ class Copies(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             binary = os.path.join(tmp, "big")
             native_build(Program(write_program(tmp, BIG)), binary)
-            for what in ("layer", "match"):
+            for what in ("layer", "match", "build"):
                 with self.subTest(what=what):
                     few, many = self.faults(binary, 2, what), self.faults(binary, 12, what)
                     # one copy of the picture is 5120 pages
