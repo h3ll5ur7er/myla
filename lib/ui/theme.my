@@ -313,6 +313,8 @@ fun a_theme_without_weights_and_families() {
     let end = text.find("[spacing]").expect("the spacing")
     let short = text[:at] + text[end:]
     assert(!short.contains("headline = 700") && theme_from_toml(short) == Ok(dark()))
+    let read = decoded(short).expect("a theme")
+    assert(read.weight == weights() && read.family == families())
     // a table that is there has all its keys, and so do the others
     assert(theme_from_toml(short + "\n[family]\ntext = \"Inter\"\n").is_err())
     assert(theme_from_toml(text[:end]).is_err())

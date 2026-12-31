@@ -21,8 +21,8 @@ from std.linalg.matrix32 import Mat3, mat3, translation2d, scaling2d
 import std.unicode as unicode
 import std.list as list_m
 from .geometry import Rect, Size, Proposal, rect, size, num
-from .theme import Color, Font
-from .view import View, Kind, Env, Role, Action, no_action, view_of, zstack, on_tint
+from .theme import Color, Font, light
+from .view import View, Kind, Env, Role, Action, no_action, view_of, zstack, on_tint, env
 from std.window import Event, Key
 from .layout import Engine, Node, Op, Outline, Handler, bitmap_scale
 from .element import Matcher
@@ -36,7 +36,7 @@ from .local import slot_write
 from std.data.json import Json, ToJson, FromJson
 from .markdown import PageTree
 from .events import Interaction, hit, find, EditCommand
-from .fonts import Typeface, is_monospaced
+from .fonts import Typeface, is_monospaced, typeface
 
 // Glyphs laid out by std.font, drawn with their layout's top left corner at
 // `(x, y)` points (internal; `Op.Glyphs`). `layout` is at the device's
@@ -437,6 +437,22 @@ fun is_strong(sp: Span, e: Env) -> bool {
 // The family the span `sp` is drawn with: code's, or text's.
 fun family_of(sp: Span, e: Env) -> Typeface {
     return if sp.code || sp.mono { e.code } else { e.faces }
+}
+
+#test
+fun a_span_s_weight_and_family() {
+    var t = light()
+    t.family.code = "Code"
+    var e = env(t, 1.0, None)
+    var code = typeface(None)
+    code.asked = "code"
+    e = e.with_families([typeface(None), code])
+    assert(is_strong(span("a").bold(), e) && !is_strong(span("a"), e) && is_strong(span("a").font(.Headline), e))
+    e.font = Font.Headline
+    assert(is_strong(span("a"), e) && !is_strong(span("a").font(.Body), e))
+    e.bold = Some(false)
+    assert(!is_strong(span("a"), e) && is_strong(span("a").bold(), e))
+    assert(family_of(span("a"), e).asked == "" && family_of(span("a").code(), e).asked == "code" && family_of(span("a").monospaced(), e).asked == "code")
 }
 
 // What identifies a paragraph's layout: its spans, the width, the theme's

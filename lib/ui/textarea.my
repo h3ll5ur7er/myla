@@ -27,6 +27,7 @@
 // `Engine.place_area`.
 
 import std.font as font
+import std.fs as fs
 import std.task as task
 from std.font import TextLine, CaretStop, Placed, TextLayout
 import std.image as image
@@ -35,7 +36,7 @@ import std.list as list_m
 from std.window import Event, Key, Button, Modifiers, Cursor, Composition
 from .geometry import Rect, Size, Proposal, rect, size, num
 from .theme import Color, Theme
-from .fonts import Typeface, Drawn
+from .fonts import Typeface, Drawn, carried_regular
 from .view import View, Kind, Env, Action, Role, view_of, no_action, zstack, AccessState, state_bit, labelled
 from .lang import Labelled
 from .binding import Binding
@@ -1438,6 +1439,16 @@ fun behind(f: font.Font, c: char) -> (int, int) {
         }
     }
     return (0, 0)
+}
+
+// The editor's grid asks the fonts behind its own for a character.
+#test
+fun the_font_behind_has_the_character() {
+    let own = carried_regular()
+    let test = font.parse(fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("the test font"), 0).expect("a font")
+    let f = test.with_fallback([test, own])
+    assert(behind(f, '█') == (2, own.glyph('█')) && behind(f, '\u{5D0}') == (0, 0) && behind(test, '█') == (0, 0))
+    assert(missed_in(test, "a█b█é") == ['█'] && missed_in(f, "a█") == [] && missed_in(f, "\u{5D0}") == ['\u{5D0}'])
 }
 
 // A soft hyphen, which shows only where a line ends at it.
