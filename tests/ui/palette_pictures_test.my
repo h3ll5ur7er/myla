@@ -59,7 +59,7 @@ fun same_as_whole(a: TestApp<Editor, Msg, ()>) -> bool {
 #test
 async fun a_query_and_a_row_picked() {
     for (name, k) in [("light", 1.0), ("light", 2.0), ("dark", 1.0), ("dark", 2.0)] {
-        var a = ui.test(Editor { palette: false, title: "" }, ()).size(480, 300).scale(k).theme(if name == "dark" { dark() } else { light() })
+        var a = ui.test(Editor { palette: false, title: "" }, ()).typeface(ui.carried()).size(480, 300).scale(k).theme(if name == "dark" { dark() } else { light() })
         let first = a.picture()
         await a.key(.Char('p'), modifiers(true, true, false, false))
         await a.send(Event.Text("sa"))

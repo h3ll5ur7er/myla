@@ -5,7 +5,7 @@
 // painted here, which takes minutes interpreted.
 
 from std.test import expect, expect_eq
-from ui import by
+from ui import by, carried
 from ui.test import test as driver
 from ...examples.ui_todo import todo
 from .todo_launch import started
@@ -21,7 +21,7 @@ async fun the_screenshot_is_the_in_process_picture() {
     await app.press(by.label("Add"))
     let remote = await app.picture()
     expect_eq(f"{remote.width}x{remote.height}", "400x300")
-    var local = driver(todo(), ()).size(400, 300)
+    var local = driver(todo(), ()).typeface(carried()).size(400, 300)
     await local.type_into(by.id("draft"), "Tea")
     await local.press(by.label("Add"))
     expect(remote == local.picture(), "the screenshot is the in-process driver's picture")

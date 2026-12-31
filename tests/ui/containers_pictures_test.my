@@ -14,9 +14,9 @@ from .containers_model import Panes, SMsg, panes, panes_app, Tabbed, TMsg, Page,
 async fun pictures_of_three_panes() {
     var p = panes(SplitKeep.Leading, 140.0)
     p.three = true
-    var app = panes_app(p).scale(2.0)
+    var app = panes_app(p).typeface(ui.carried()).scale(2.0)
     app.expect_picture("pictures/split-three-2x.png")
-    var d = panes_app(p).scale(2.0).theme(dark())
+    var d = panes_app(p).typeface(ui.carried()).scale(2.0).theme(dark())
     // the inner divider focused
     await d.press(by.within(by.id("inner"), by.role(Role.Separator)))
     d.expect_picture("pictures/split-three-dark-2x.png")
@@ -24,7 +24,7 @@ async fun pictures_of_three_panes() {
 
 #test
 async fun a_dragged_divider_repaints_what_a_full_repaint_paints() {
-    var app = panes_app(panes(SplitKeep.Ratio, 0.5)).scale(2.0)
+    var app = panes_app(panes(SplitKeep.Ratio, 0.5)).typeface(ui.carried()).scale(2.0)
     let first = app.picture()
     let g = app.find(by.role(Role.Separator)).rect.center()
     await app.pointer_to(g.x, g.y)
@@ -39,9 +39,9 @@ async fun a_dragged_divider_repaints_what_a_full_repaint_paints() {
 
 #test
 async fun pictures_of_tabs() {
-    var app = tabs_app().scale(2.0)
+    var app = tabs_app().typeface(ui.carried()).scale(2.0)
     app.expect_picture("pictures/tabs-2x.png")
-    var d = tabs_app().scale(2.0).theme(dark())
+    var d = tabs_app().typeface(ui.carried()).scale(2.0).theme(dark())
     await d.key(.Tab)
     await d.key(.Right)
     d.expect_picture("pictures/tabs-dark-2x.png")
@@ -49,12 +49,12 @@ async fun pictures_of_tabs() {
 
 #test
 async fun pictures_of_a_tree() {
-    var app = files_app(false).scale(2.0)
+    var app = files_app(false).typeface(ui.carried()).scale(2.0)
     await app.press(by.label("/docs"))
     await app.press(by.label("/docs/Architecture"))
     await app.press(by.text("UI"))
     app.expect_picture("pictures/tree-2x.png")
-    var d = files_app(false).scale(2.0).theme(dark())
+    var d = files_app(false).typeface(ui.carried()).scale(2.0).theme(dark())
     await d.press(by.label("/tasks"))
     await d.press(by.label("/tasks/GUI"))
     d.expect_picture("pictures/tree-dark-2x.png")

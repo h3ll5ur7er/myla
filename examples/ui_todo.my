@@ -209,7 +209,7 @@ async fun passes_the_accessibility_audit() {
 #main
 async fun main() {
     let args = process.args()
-    let o = options().title("To do").size(400, 300).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
+    let o = options().title("To do").size(400, 300)
     if args.len() > 1 && args[1] == "show" {
         match await run_with(todo(), (), o, []) {
             Ok(t) => print(f"ended with {t.items.len()} items")

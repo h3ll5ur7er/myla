@@ -346,7 +346,7 @@ async fun main() {
     let args = process.args()
     let shelf = Shelf { notes: [], writes: 0 }
     let store = Store { shelf: shelf, delay: 100 }
-    let o = options().title("Notes").size(420, 260).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
+    let o = options().title("Notes").size(420, 260)
     if args.len() > 1 && args[1] == "show" {
         match await run_with(sample(), store, o, []) {
             Ok(m) => print(f"ended with {m.notes.len()} notes, {await shelf.count()} saved")
