@@ -1,0 +1,74 @@
+// Pictures whose list doesn't hold what their size says, shown in a window:
+// what `Window.present` answers is the same on every system
+// (tests/burn/test_window.py's `MISFITS_OUT`), and the window goes on
+// showing what it did.
+import std.window as window
+from std.window import Window, Event
+import std.image as image
+from std.image import Image, Image8, Layout, Rect
+import std.list as list
+
+const HUGE: int = 2147483647
+const LOWEST: int = -2147483648
+
+fun samples(n: int) -> [uint8] {
+    return list.filled(n, 90u8)
+}
+
+// `n` samples said to be a picture of `w` by `h`.
+fun claimed(w: int, h: int, layout: Layout, n: int) -> Image8 {
+    return Image { width: w, height: h, layout: layout, data: samples(n) }
+}
+
+fun tried(given: Window, what: str, img: Image8, damage: [Rect]) -> Window {
+    var w = given
+    print(match w.present(img, damage) {
+        Ok(()) => f"{what}: shown"
+        Err(e) => f"{what}: {e}"
+    })
+    return w
+}
+
+#main
+async fun main() {
+    var w = match window.open("misfits", 40, 30) {
+        Ok(w) => w
+        Err(e) => {
+            print(f"{e}")
+            return
+        }
+    }
+    while let Some(e) = await w.next_event() {
+        if let Resize(_, _, _) = e {
+            break
+        }
+    }
+    let (x, y) = w.size()
+    let n = x * y * 4
+    let all = image.rect(0, 0, x, y)
+    let one = image.rect(3, 2, 1, 1)
+    var good = image.new<uint8>(x, y, Layout.Rgba, 255u8)
+    for i in 0..n {
+        if i % 4 != 3 {
+            good.data[i] = (i % 251) as uint8
+        }
+    }
+    print(f"window {x}x{y}")
+    w = tried(w, "whole", good, [])
+    w = tried(w, "nothing", claimed(x, y, Layout.Rgba, 0), [])
+    w = tried(w, "a sample short", claimed(x, y, Layout.Rgba, n - 1), [])
+    w = tried(w, "short, a part it has", claimed(x, y, Layout.Rgba, n / 2), [one])
+    w = tried(w, "a sample long", claimed(x, y, Layout.Rgba, n + 1), [all])
+    w = tried(w, "rgb, short", claimed(x, y, Layout.Rgb, x * y * 3 - 3), [])
+    w = tried(w, "rgb, long", claimed(x, y, Layout.Rgb, n), [])
+    // parts that reach past the picture, or lie outside it
+    for r in [image.rect(-5, -5, HUGE, HUGE), image.rect(x - 1, y - 1, HUGE, HUGE), image.rect(LOWEST, 0, HUGE, HUGE), image.rect(HUGE, HUGE, HUGE, HUGE),
+              image.rect(0, 0, -1, -1), image.rect(5, 5, LOWEST, 3)] {
+        w = tried(w, f"part {r.x},{r.y} {r.w}x{r.h}", good, [r])
+    }
+    match w.screenshot() {
+        Ok(p) => print(f"shows the whole one: {p.data == good.data}")
+        Err(e) => print(f"screenshot: {e}")
+    }
+    w.close()
+}

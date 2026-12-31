@@ -2,7 +2,7 @@
 id: MYLA-272
 title: "D119 and what the backends do: one internal convention, or each platform's C convention"
 type: chore
-status: review
+status: done
 priority: medium
 labels: [ir, backend, design, ffi]
 ---
@@ -46,3 +46,5 @@ The two follow-ups of [[MYLA-250]] stay open (performance and a latent bug, not 
 ## Evidence
 
 **Board audit, 2026-12-03:** moved from `backlog` to `review`. The decision is made and built: D130, D131 (2026-11-05), wasm's environment as a parameter, the pages updated; every box but one ticked. Left: MYLA-250's follow-up "a parameter kept in the register it came in" (performance). Split the leftover into a small backlog task (or fold into MYLA-257); title no longer matches what is open.
+
+Reviewed 2026-12-31 (D975): D130/D131 recorded; test_wasm closure_gets_its_environment and test_register_args generic_become OK. Box 3 not built: a leaf function's objdump still starts mov %rdi,%r10; mov %rsi,%r11. What is left is [[MYLA-2604]].
