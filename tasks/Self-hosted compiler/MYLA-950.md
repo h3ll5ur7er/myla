@@ -2,7 +2,7 @@
 id: MYLA-950
 title: "Native float32 arithmetic goes through float64 and back on every operation"
 type: improvement
-status: review
+status: done
 priority: medium
 labels: [performance, native, numerics, images]
 ---
@@ -30,3 +30,5 @@ Round 8, lane S (2026-12-02).
 **Left: box 2, now [[MYLA-1020]].** What remains of the gap to `float64` (4× in the dot product, 2.7× in the convolution) is the rounding pair `cvtsd2ss`/`cvtss2sd` after each operation, about 8 cycles on a sum's dependency chain. Removing it means a `float32` temporary holds a single's bits instead of the double it converts to. The IR's contract fixes that representation for all three backends, the lowering's constants, float keys' hashes, printing, derived `==`, struct fields and DWARF, so the change goes in one piece, not in the float paths of one backend. This lane did not do it in this round.
 
 **Board audit, 2026-12-03:** moved from `in-progress` to `review`. Lane S's first step built (`movss` loads, `benchmarks/float32_std.my`: dot product 51 → 17.8 ms); its open box was moved explicitly to MYLA-1020. Remainder split: MYLA-1020.
+
+Reviewed 2026-12-31 (D975): benchmarks/float32_std.my; float32 program gives the same digits both ways; test_float_registers 4/4; box 2 done by MYLA-1020 (movss, mulss, addss pinned).

@@ -68,9 +68,10 @@ pub fun convert(src: int64, src_stride: int64, to: int64, to_stride: int64, w: i
 }
 
 // Fails unless the rectangle lies in the picture of `len` samples whose
-// rows are `stride` pixels: what a loop would find at its first bad index.
+// rows are `stride` pixels: what a loop would find at its first bad index. For
+// a caller that goes on with addresses.
 #track_caller
-fun check(len: int, stride: int, x: int, y: int, w: int, h: int) {
+pub fun check(len: int, stride: int, x: int, y: int, w: int, h: int) {
     let rows = (y as int64) + (h as int64)
     if x < 0 || y < 0 || w > stride - x || rows * (stride as int64) * 4 > (len as int64) {
         panic(f"the rectangle {w}x{h} at {x},{y} isn't in a picture of {len} samples, {stride} pixels a row")

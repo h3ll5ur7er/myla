@@ -34,3 +34,7 @@ The script refuses (exits with a message, changing nothing) a row without four c
 ### Same-day decisions (the second box): a proposal for the owner
 
 Proposed: a decision is numbered when it is accepted, and one that is changed again on the day it was made (D94 → D96 → D97) is edited in place, with "(revised the same day)" after its date, instead of taking a new number; from the next day on, a change is a new decision as now. Not applied to the page: it needs the owner's word, and it doesn't renumber the past ones.
+
+Reviewed 2026-12-31 (D975), waits for the owner: test_decisions_page 6 OK, decisions_to_headings.py --check 0; the page has headings and an index. Only the convention for same-day decisions is undecided (D934/D945 of one day show today's way: both kept, "replaced by").
+
+Question: Decisions changed on the day they were made: keep both numbers with "replaced by" (today's practice, recommended) or edit in place as the task proposes?
