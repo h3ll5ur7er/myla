@@ -4187,9 +4187,7 @@ pub fun parse_source_with(src: str, first_id: int32, skip_tests: bool) -> Result
     }
 }
 
-// `parse_source_with` for text the toolchain made of a file, a test harness:
-// it names what other modules declare as the checker does
-// (`std$fs$IoError`), so that it reaches a type its module doesn't export.
+// The first error of `src` parsed as `parse_generated` does, "" for none.
 #test("fun f(x: m$T) -> n$E { return n$E.A }", 0, false)[""]
 #test("fun f( {", 0, false)["1:8 expected parameter name, found '{'"]
 fun generated_error(src: str, first_id: int32, skip_tests: bool) -> str {
@@ -4199,6 +4197,10 @@ fun generated_error(src: str, first_id: int32, skip_tests: bool) -> str {
     }
 }
 
+// `parse_source_with` for text the toolchain made of a file, a test harness:
+// it names what other modules declare as the checker does
+// (`std$fs$IoError`), so that it reaches a type its module doesn't export.
+#test("fun f( {", 0, false)[Err([Diag { kind: "parse error", line: 1, col: 8, sp: SrcSpan { sline: 1, scol: 8, eline: 1, ecol: 9 }, msg: "expected parameter name, found '{'" }])]
 pub fun parse_generated(src: str, first_id: int32, skip_tests: bool) -> Result<Parsed, [Diag]> {
     return match lex_qualified(src, skip_tests) {
         Ok(toks) => parse_ids_with(toks, first_id, skip_tests),

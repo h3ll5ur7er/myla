@@ -1,0 +1,2 @@
+(import (ipath 0 ["std" "collections" "cache"]) nil "cache" false)
+(fun "main" [] nil (block [(vardecl "var" "m" nil (call (getfield (name "cache") "recursive") [(binary "%block" (hole) (lambda [] nil (block [(exprstmt (lambda [(param "n" nil) (param "known" nil)] nil (call (name "Ok") [(name "n")])))])))]))]) [] [] nil false)

@@ -2614,12 +2614,26 @@ fun block_lambda(b: Block) -> Option<Expr> {
     }
 }
 
-// The names of `lambda_params`, for its cases.
-#test(expr_of("(x, y) => x"))[["x", "y"]]
-#test(last_arg("f(1) { (x) => x }"))[["x"]]
-#test(last_arg("f(1) { 2 }"))[[]]
-fun lambda_names(e: Expr) -> [str] {
-    return lambda_params(e).map((p) => p.name)
+#test
+fun a_trailing_blocks_parameters() {
+    let names = (src: str) => lambda_params(last_arg(src)).map((p) => p.name)
+    assert(names("f((x, y) => x)") == ["x", "y"], "a lambda's")
+    assert(names("f(1) { (x) => x }") == ["x"], "a block's that is a lambda")
+    assert(names("f(1) { 2 }") == [], "a block's that is a value")
+    assert(names("f(1) { g()\n(x) => x }") == [], "a block's of two statements")
+    assert(block_lambda(block_of("{ 2 }")).is_none() && block_lambda(block_of("{ (x) => x }")).is_some(), "only a lambda is one")
+}
+
+#test
+fun annotated_parameters_solve_a_functions() {
+    var c = checker_on("")
+    let pt = Type.TFunc([Type.TParam("K"), Type.TList(Type.TParam("V"))], None)
+    let known = [Subst { name: "K", ty: Type.TStr }]
+    let solved = (r: Result<[Subst], CheckErr>) => type_name(subst_type(pt, r.unwrap_or([])))
+    assert(solved(c.annotated(expr_of("(n: int, s: [bool]) => n"), pt, [])) == "(int32, [bool]) -> ()", "both")
+    assert(solved(c.annotated(expr_of("(n, s: [bool]) => n"), pt, known)) == "(str, [bool]) -> ()", "one, beside a known one")
+    assert(solved(c.annotated(expr_of("(n: int) => n"), pt, [])) == "(K, [V]) -> ()", "none where the counts differ")
+    assert(c.annotated(expr_of("(n: Nope, s) => n"), pt, []).is_err(), "an unknown type is its error")
 }
 
 // The parameters of the lambda `e`, or of the one that the trailing block
@@ -2651,6 +2665,7 @@ fun open_block_text(e: Expr, pt: Type, subst: [Subst]) -> str {
     return f"a block after a call is its last argument, but the '{type_name(subst_type(pt, subst))}' expected there leaves {open.join(", ")} open: {how}give the call its type arguments"
 }
 
+#test(expr_of("x"), Type.TParam("T"), [])[terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, "a block after a call is its last argument, but the 'T' expected there leaves T open: give the call its type arguments")]
 fun open_block(e: Expr, pt: Type, subst: [Subst]) -> CheckErr {
     return terr_at(e.line, e.col, e.sp, open_block_text(e, pt, subst))
 }
@@ -10750,6 +10765,8 @@ fun derived_ord_src(name: str, tps: [str], parts: [(str, int32)], types: [[Type]
 // The lines of a derived `cmp` that compare `a` with `b`, the `k`-th pair,
 // of type `t`: a struct or enum by its `cmp`, once (twice with `<` at each
 // level would double the work of a tree with its depth).
+#test("  ", 0, "a.x", "b.x", Type.TStr)["  if a.x < b.x { return -1 }\n  if b.x < a.x { return 1 }\n"]
+#test("", 2, "a.x", "b.x", Type.TEnum("E", []))["let c2 = a.x.cmp(b.x)\nif c2 != 0 { return c2 }\n"]
 fun derived_cmp_src(indent: str, k: int32, a: str, b: str, t: Type) -> str {
     if is_struct_or_enum(t) { return f"{indent}let c{k} = {a}.cmp({b})\n{indent}if c{k} != 0 {{ return c{k} }}\n" }
     return f"{indent}if {a} < {b} {{ return -1 }}\n{indent}if {b} < {a} {{ return 1 }}\n"
@@ -11326,6 +11343,8 @@ impl Checker {
 
     // The error of `#derive(Ord)` on `name` for its first field or payload
     // (`types`) that isn't `Ord`.
+    #test(checker_on("struct P { x: int, b: bool }"), decl_of("fun f() { }"), "P", [[Type.TInt(32, true)], [Type.TBool]], ["P"])[Some(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 12 }, "cannot derive Ord for struct 'P': field 'b' has type 'bool', which isn't Ord"))]
+    #test(checker_on("enum E { A, B(E) }"), decl_of("fun f() { }"), "E", [[], [Type.TEnum("E", [])]], ["E"])[None]
     fun not_ord(self, decl: Decl, name: str, types: [[Type]], ord_names: [str]) -> Option<CheckErr> {
         let parts = self.derived_parts(name)
         for i in 0..types.len() {
