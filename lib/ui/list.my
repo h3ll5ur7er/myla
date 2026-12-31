@@ -8,13 +8,21 @@
 // built. A selection goes through a binding of the rows' keys (their text
 // form): `.selection(b)` for one, `.selections(b)` for several; the arrows
 // move it and keep it in view.
+//
+// `sections(groups, id, items, key, header, row)` is a list whose rows come
+// in groups: a header is a row to the layout, at the index `heads` holds,
+// and none to the selection, the keys and the count told to assistive
+// technology. The header of the section at the top stays there while its
+// rows go by (`pinned`): its row is placed lower than its index says, and
+// the rows it would cover are cut off at its lower edge, so it needs no
+// colour of its own.
 
 import std.image as image
 import std.list as list_m
 from std.window import Key
 from .geometry import Rect, Size, Proposal, Alignment, INFINITY, rect, size, num
 from .theme import Color, light
-from .view import View, Kind, Env, Role, Action, view_of, zstack, hstack, vstack, empty, text, spacer, circle, button, with_env, no_action, env, AccessState, state_bit, no_access
+from .view import View, Kind, Env, Role, Action, view_of, zstack, hstack, vstack, empty, text, spacer, circle, button, with_env, no_action, env, AccessState, state_bit, no_access, labelled
 from .binding import Binding
 from .layout import Engine, Node, Op, Outline, Handler, layout_of
 from .element import Matcher, flatten
@@ -23,6 +31,7 @@ from .scroll import ScrollAxes, ScrollState, ScrollWorld, ScrollInfo, Placed, fr
 from .heights import RowHeights, RowIndex, row_heights, index_from, snapped_up
 from .dnd import Reorder, drag_row, insertion_index
 from .containers import TreeSpec
+from .lang import Labelled
 from .menu import type_ahead_in, TYPE_AHEAD_NS
 from .local import local_child
 
@@ -55,6 +64,13 @@ pub struct ListSpec {
     // how many items stand side by side: 1, or a `grid_list`'s (whose rows
     // are of one height, and don't reorder)
     priv columns: int,
+    // the rows that are sections' headers, in order (none: no sections; else
+    // the first is 0), and whether the current one stays at the top; that
+    // one (written by the matcher; -1 for none), built before the others
+    // when its own place is above them (`lead`)
+    priv heads: [int],
+    priv sticky: bool,
+    priv pinned: int,
 }
 
 // What the interaction needs of a list between frames (internal); the
@@ -72,6 +88,8 @@ pub struct ListInfo {
     priv columns: int,
     // the text a row is found by (`row_name`), made when it is asked for
     priv name_at: (int) -> str,
+    priv heads: [int],
+    priv sticky: bool,
 }
 
 // Tab leaving a list at its last (`back`: first) row built (internal): the
@@ -84,12 +102,21 @@ pub struct Seek {
     priv otherwise: int,
 }
 
-// A row's node's handler: its list's element and its index (internal).
+// A row's node's handler: its list's element and its index; whether it is
+// a section's header, and one built away from the other rows (internal).
 #derive(Eq)
 pub struct RowInfo {
     priv list: int,
     priv index: int,
+    priv head: bool,
+    priv lead: bool,
 }
+
+// What a section's header's key begins with, before the section's id.
+pub const SECTION: str = "section:"
+
+// A section's header's level as a heading.
+const SECTION_LEVEL: int = 2
 
 // Rows built beyond each edge of the viewport.
 const MARGIN: int = 2
@@ -129,9 +156,67 @@ pub fun list<T, K: Format>(items: [T], key: (T) -> K, row: (T) -> View) -> View 
         }
         return -1
     }
-    let spec = ListSpec { count: n, row_height: 0, measured: false, target: "", build: (i: int) => row(items[i]), key_at: key_at, find: find,
-                          selected: [], pick: None, multiple: false, separators: false, first: 0, reorder: None, tree: None, sought: -1, columns: 1 }
+    return view_of(Kind.List(list_spec(n, (i: int) => row(items[i]), key_at, find), []))
+}
+
+// A list of `n` rows, its settings those of one nothing was said about.
+pub fun list_spec(n: int, build: (int) -> View, key_at: (int) -> str, find: (str) -> int) -> ListSpec {
+    return ListSpec { count: n, row_height: 0, measured: false, target: "", build: build, key_at: key_at, find: find,
+                      selected: [], pick: None, multiple: false, separators: false, first: 0, reorder: None, tree: None, sought: -1, columns: 1,
+                      heads: [], sticky: false, pinned: -1 }
+}
+
+// A list in sections: for each group its header and a row for each of its
+// items. `id` names a section, `key` an item; both are values that belong to
+// one only. The header of the section at the top stays in view
+// (`.sticky_headers(false)`: it doesn't).
+pub fun sections<G, H: Format, T, K: Format>(groups: [G], id: (G) -> H, items: (G) -> [T], key: (T) -> K, header: (G) -> View, row: (T) -> View) -> View {
+    var lists: [[T]] = []
+    var heads: [int] = []
+    var n = 0
+    for g in groups {
+        let xs = items(g)
+        heads.push(n)
+        n += 1 + xs.len()
+        lists.push(xs)
+    }
+    let build = (i: int) => {
+        let s = section_of(heads, i)
+        let at = i - heads[s] - 1
+        return if at < 0 { headed(header(groups[s])).unwrap_or(empty()) } else { row(lists[s][at]) }
+    }
+    let key_at = (i: int) => {
+        let s = section_of(heads, i)
+        let at = i - heads[s] - 1
+        return if at < 0 { f"{SECTION}{id(groups[s])}" } else { f"{key(lists[s][at])}" }
+    }
+    let find = (k: str) => {
+        for s in 0..heads.len() {
+            for j in 0..lists[s].len() {
+                if f"{key(lists[s][j])}" == k {
+                    return heads[s] + 1 + j
+                }
+            }
+        }
+        if k.starts_with(SECTION) {
+            for s in 0..heads.len() {
+                if f"{SECTION}{id(groups[s])}" == k {
+                    return heads[s]
+                }
+            }
+        }
+        return -1
+    }
+    var spec = list_spec(n, build, key_at, find)
+    spec.heads = heads
+    spec.sticky = true
     return view_of(Kind.List(spec, []))
+}
+
+// The usual look of a section's header: its title, small and in the secondary
+// colour.
+pub fun section_header<L: Labelled>(title: L) -> View {
+    return labelled(title, (s: str) => text(s).font(.Caption).foreground(.SecondaryText).padding(h: 8, v: 4))
 }
 
 // A grid of `columns` cells side by side, all of one size, built only while
@@ -174,6 +259,16 @@ impl View {
         return with_spec(self, (s) => {
             var t = s
             t.separators = yes
+            return t
+        })
+    }
+
+    // On `sections`: whether the header of the section at the top stays there
+    // while its rows scroll under it.
+    fun sticky_headers(self, yes: bool = true) -> View {
+        return with_spec(self, (s) => {
+            var t = s
+            t.sticky = yes
             return t
         })
     }
@@ -223,6 +318,110 @@ pub fun grid(columns: int = 2, spacing: int = 8, children: [View] = []) -> View 
     return vstack(spacing: spacing, alignment: .Leading, children: rows)
 }
 
+// ---- sections -------------------------------------------------------------
+
+// Which of the headers `heads` (row numbers, in order) the row `i` comes
+// after or is: the last one not below it; -1 for none.
+#test([0, 3, 4], 0)[0]
+#test([0, 3, 4], 2)[0]
+#test([0, 3, 4], 3)[1]
+#test([0, 3, 4], 9)[2]
+#test([0, 3, 4], -1)[-1]
+#test([], 5)[-1]
+fun section_of(heads: [int], i: int) -> int {
+    var lo = 0
+    var hi = heads.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if heads[mid] <= i {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return lo - 1
+}
+
+#test([0, 3, 4], 3)[true]
+#test([0, 3, 4], 5)[false]
+#test([], 0)[false]
+pub fun is_head(heads: [int], i: int) -> bool {
+    let s = section_of(heads, i)
+    return s >= 0 && heads[s] == i
+}
+
+// The header to keep in sight above the row `i` when it is brought into
+// view: the one that stays at the top, else the one right above; -1: none.
+#test([0, 3], true, 2)[0]
+#test([0, 3], false, 2)[-1]
+#test([0, 3], false, 4)[3]
+#test([0, 3], true, 3)[-1] // a header itself
+#test([], true, 3)[-1]
+fun header_over(heads: [int], sticky: bool, i: int) -> int {
+    let s = section_of(heads, i)
+    if s < 0 || heads[s] == i {
+        return -1
+    }
+    return if sticky || heads[s] == i - 1 { heads[s] } else { -1 }
+}
+
+// The row a key lands on that aims at `i` of `count`: the nearest that is no
+// header, onwards first (`down`: below), else back; -1 for none.
+#test([0, 3], 6, 3, true)[4]
+#test([0, 3], 6, 3, false)[2]
+#test([0, 3], 6, 0, false)[1] // nothing above
+#test([0, 3, 4], 5, 4, true)[2] // two empty sections at the end
+#test([0, 1], 2, 0, true)[-1]
+fun landing(heads: [int], count: int, i: int, down: bool) -> int {
+    for step in [if down { 1 } else { -1 }, if down { -1 } else { 1 }] {
+        var j = i
+        while j >= 0 && j < count {
+            if !is_head(heads, j) {
+                return j
+            }
+            j += step
+        }
+    }
+    return -1
+}
+
+// The place of a row that goes before the row `at` (their count: at the
+// end): its section among `heads`, and its index there.
+#test([0, 3, 4], 1)[(0, 0)]
+#test([0, 3, 4], 3)[(0, 2)] // before a header: the end of the section before
+#test([0, 3, 4], 4)[(1, 0)] // an empty section
+#test([0, 3, 4], 6)[(2, 1)]
+pub fun place_in(heads: [int], at: int) -> (int, int) {
+    let s = section_of(heads, at - 1).max(0)
+    return (s, at - heads[s] - 1)
+}
+
+// Where a header whose place is `y`, `h` high, is drawn in a list whose top
+// is `top`: there at the least, but over the next one, at `next`.
+#test(50.0, 20.0, 0.0, 200.0)[50.0]
+#test(-30.0, 20.0, 0.0, 200.0)[0.0]
+#test(-30.0, 20.0, 0.0, 12.0)[-8.0]
+fun pinned_y(y: float, h: float, top: float, next: float) -> float {
+    return y.max(top).min(next - h)
+}
+
+// The header `v` with its first text a heading; None: no text in it.
+fun headed(v: View) -> Option<View> {
+    match v.kind {
+        Text(_) | Said(_, _) | Reader(_) | Rich(_, _) => { return Some(v.accessibility_heading(SECTION_LEVEL)) }
+        Button(_, _, _) => { return None }
+        _ => {}
+    }
+    var kids = v.children()
+    for i in 0..kids.len() {
+        if let Some(k) = headed(kids[i]) {
+            kids[i] = k
+            return Some(v.with_children(kids))
+        }
+    }
+    return None
+}
+
 // ---- which rows -----------------------------------------------------------
 
 // The rows to build for a viewport `view` points high at the offset `y`,
@@ -258,6 +457,30 @@ fun measured_shown(x: RowIndex, y: float, view: float, count: int) -> (int, int)
     return (first.min(last), last)
 }
 
+impl ListSpec {
+    // Whether the first row built is the header kept at the top, whose own
+    // place is above the others'.
+    priv fun lead(self) -> bool {
+        return self.pinned >= 0 && self.pinned < self.first
+    }
+
+    // The number of the row `j` of those built.
+    priv fun row_of(self, j: int) -> int {
+        if self.lead() {
+            return if j == 0 { self.pinned } else { self.first + j - 1 }
+        }
+        return self.first + j
+    }
+
+    // The header that stays at the top when the row there is `i`; -1: none.
+    priv fun header_at(self, i: int) -> int {
+        if !self.sticky || self.heads.len() == 0 {
+            return -1
+        }
+        return self.heads[section_of(self.heads, i).max(0)]
+    }
+}
+
 impl Matcher {
     // The list `v` (element `eid`, in the environment `e`) with the rows
     // its viewport shows: each keyed by its item, in a row of its own; its
@@ -276,19 +499,30 @@ impl Matcher {
                 last = b
             }
         }
+        var at_top = (st.y / (spec.row_height as float)).floor() as int
+        if spec.measured {
+            at_top = match self.scroll.heights.get(eid) {
+                Some(hs) => hs.index.row_at(st.y)
+                None => 0
+            }
+        }
+        spec.first = first
+        spec.pinned = spec.header_at(at_top.min(spec.count - 1))
         var rows: [View] = []
-        for i in first..last {
+        for j in 0..last - first + (if spec.lead() { 1 } else { 0 }) {
+            let i = spec.row_of(j)
             // (a measured row is its content's height rounded up to a whole
             // point: at its top, not centred a fraction of a point lower)
             var r = zstack(alignment: if spec.measured { Alignment.TopLeading } else { Alignment.Leading }, children: [spec.build(i)])
             r.key = spec.key_at(i)
             if let Some(ro) = spec.reorder {
-                r = drag_row(r, ro.kind)
+                if !is_head(spec.heads, i) {
+                    r = drag_row(r, ro.kind)
+                }
             }
             rows.push(r)
         }
         var s = spec
-        s.first = first
         s.sought = self.sought_row(spec, eid, e)
         var out = v
         out.kind = Kind.List(s, rows)
@@ -381,9 +615,11 @@ pub fun info_of(spec: ListSpec, e: Env) -> ListInfo {
         Some(TreeSpec { rows: Some(rs) }) => rs.build
         _ => spec.build
     }
+    let heads = spec.heads
     return ListInfo { count: spec.count, height: spec.row_height as float, measured: spec.measured, key_at: spec.key_at, find: spec.find,
                       selected: spec.selected, pick: spec.pick, multiple: spec.multiple, columns: spec.columns,
-                      name_at: (i: int) => row_name(build(i), e).unwrap_or("") }
+                      name_at: (i: int) => if is_head(heads, i) { "" } else { row_name(build(i), e).unwrap_or("") },
+                      heads: heads, sticky: spec.sticky }
 }
 
 // The environment of the row `key`: on the selection's tint when it is
@@ -425,6 +661,12 @@ impl Engine {
         let info = info_of(spec, e)
         // the row the item `i` is in, from the content's top
         let top_of = (i: int) => ((i / cols) as float) * h
+        // the offset of the state `at` that shows the row `i`, and its header
+        let showing = (at: ScrollState, i: int) => {
+            let up = if header_over(spec.heads, spec.sticky, i) >= 0 { h } else { 0.0 }
+            let (_, ny) = revealed(at, rect(cur.x, cur.y + top_of(i) - at.y - up, cur.width, h + up), k)
+            return ny
+        }
         var st = self.scroll.states.get(eid).unwrap_or(fresh_state(ScrollAxes.Vertical))
         st.axes = ScrollAxes.Vertical
         st.view = cur
@@ -437,8 +679,7 @@ impl Engine {
             let (cursor, _) = self.scroll.picks.get(eid).unwrap_or((-1, -1))
             let i = current(info, cursor)
             if i >= 0 {
-                let (_, ny) = revealed(st, rect(cur.x, cur.y + top_of(i) - st.y, cur.width, h), k)
-                st.y = ny
+                st.y = showing(st, i)
             }
         }
         st.picked = picked
@@ -448,14 +689,12 @@ impl Engine {
             let find = spec.find
             let i = if spec.target.len() > 0 { find(spec.target) } else { -1 }
             if i >= 0 {
-                let (_, ny) = revealed(st, rect(cur.x, cur.y + top_of(i) - st.y, cur.width, h), k)
-                st.y = ny
+                st.y = showing(st, i)
             }
         }
         if spec.sought >= 0 {
             // the row Tab goes to
-            let (_, ny) = revealed(st, rect(cur.x, cur.y + top_of(spec.sought) - st.y, cur.width, h), k)
-            st.y = ny
+            st.y = showing(st, spec.sought)
         }
         // a drag over the list: its edges scroll it, a gap opens (ui/dnd.my)
         let (dragged, gap) = self.list_drag(eid, spec, st, cur, e)
@@ -464,25 +703,15 @@ impl Engine {
             st.content = size(cur.width, ((spec.count + 1) as float) * h)
         }
         let inner = clip.intersect(cur)
-        let th = e.theme
-        var mark = th.color(Color.Accent)
-        mark.a = if self.focused == eid { 72u8 } else { 40u8 }
-        let line = th.color(Color.Separator)
-        for j in 0..kids.len() {
-            let i = spec.first + j
-            let ri = self.nodes.len()
-            let shift = if gap >= 0 && i >= gap { h } else { 0.0 }
-            let w = cur.width / (cols as float)
-            self.place(kids[j], row_env(e, spec, kids[j].key), rect(cur.x + ((i % cols) as float) * w, cur.y + top_of(i) - st.y + shift, w, h), index, depth + 1, inner)
-            self.dress_row(ri, kids[j].key, i, eid, spec, mark, line, k)
-        }
-        st = self.follow_focus(eid, index, spec, st, k)
+        let y = st.y
+        self.place_list_rows(kids, spec, eid, e, cur, index, depth, inner, (i: int) => cur.y + top_of(i) - y + (if gap >= 0 && i >= gap { h } else { 0.0 }), (i: int) => h)
+        st = self.follow_focus(eid, index, spec, info, st, k)
         // the rows built don't cover what is shown (the first layout, a
         // resize, a selection brought into view): lay out again
         // (the rows seen, without the margin: a short list's end is its count)
         let seen_first = ((st.y / h).floor() as int) * cols
         let seen_last = ((((st.y + cur.height) / h).ceil() as int) * cols).min(spec.count)
-        if seen_first < spec.first || seen_last > spec.first + kids.len() {
+        if seen_first < spec.first || seen_last > spec.first + kids.len() - (if spec.lead() { 1 } else { 0 }) || spec.pinned != spec.header_at((st.y / h).floor() as int) {
             self.scroll.again = true
         }
         self.scroll.states[eid] = st
@@ -492,12 +721,49 @@ impl Engine {
                         value: f"{num(st.x)},{num(st.y)}", handler: Handler.Scroller(ScrollInfo { eid: eid, x: st.x, y: st.y, axes: ScrollAxes.Vertical, view: cur }) }
     }
 
+    // The rows built `kids` of the list `eid`, each where `y_of` puts it by
+    // its number and as high as `height_of` says, seen through `clip`: the
+    // header that stays at the top there, the rows under it cut off at its
+    // lower edge.
+    priv fun place_list_rows(var self, kids: [View], spec: ListSpec, eid: int, e: Env, cur: Rect, index: int, depth: int, clip: Rect, y_of: (int) -> float, height_of: (int) -> float) {
+        let th = e.theme
+        var mark = th.color(Color.Accent)
+        mark.a = if self.focused == eid { 72u8 } else { 40u8 }
+        let line = th.color(Color.Separator)
+        let w = cur.width / (spec.columns as float)
+        // the header at the top, and where it ends
+        var pin_y = 0.0
+        var edge = cur.y
+        if spec.pinned >= 0 {
+            let s = section_of(spec.heads, spec.pinned) + 1
+            let h = height_of(spec.pinned)
+            pin_y = pinned_y(y_of(spec.pinned), h, cur.y, if s < spec.heads.len() { y_of(spec.heads[s]) } else { cur.max_y() + h })
+            edge = pin_y + h
+        }
+        for j in 0..kids.len() {
+            let i = spec.row_of(j)
+            if i >= spec.count {
+                break
+            }
+            let ri = self.nodes.len()
+            let y = if i == spec.pinned { pin_y } else { y_of(i) }
+            let covered = spec.pinned >= 0 && i > spec.pinned && y < edge
+            let seen = if covered { clip.intersect(rect(cur.x, edge, cur.width, (cur.max_y() - edge).max(0.0))) } else { clip }
+            self.place(kids[j], row_env(e, spec, kids[j].key), rect(cur.x + ((i % spec.columns) as float) * w, y, w, height_of(i)), index, depth + 1, seen)
+            self.dress_row(ri, kids[j].key, i, eid, spec, mark, line, e.scale)
+            if covered {
+                self.nodes[ri].pre = [Op.PushClip(outline(seen))].concat(self.nodes[ri].pre)
+                self.nodes[ri].post.push(Op.PopClip)
+            }
+        }
+    }
+
     // The list `eid` (its node `index`, its rows placed) of state `st` after a
     // key or the program moved the focus into one of its rows: moved so that
     // the focused element is in view (a press leaves the rows where they
     // are, under the pointer). Where Tab looks for a row's control, the focus
     // goes there once the row is built.
-    priv fun follow_focus(var self, eid: int, index: int, spec: ListSpec, given: ScrollState, k: float) -> ScrollState {
+    priv fun follow_focus(var self, eid: int, index: int, spec: ListSpec, info: ListInfo, given: ScrollState, k: float) -> ScrollState {
         var st = given
         if let Some(s) = self.scroll.seek {
             if s.list == eid {
@@ -509,7 +775,7 @@ impl Engine {
         if f > 0 && f != st.focus_seen && f != eid && !self.scroll.by_press {
             for q in index + 1..self.nodes.len() {
                 if self.nodes[q].eid == f {
-                    let (_, ny) = revealed(st, self.nodes[q].rect, k)
+                    let (_, ny) = revealed(st, with_header(self.scroll, eid, info, self.nodes, q), k)
                     if ny != st.y {
                         st.y = ny
                         // the rows placed again where they are now
@@ -555,14 +821,22 @@ impl Engine {
     // of the tree with the list's handler, drawn selected, a line under it.
     priv fun dress_row(var self, ri: int, key: str, i: int, eid: int, spec: ListSpec, mark: image.Color, line: image.Color, k: float) {
         var n = self.nodes[ri]
+        let head = is_head(spec.heads, i)
+        n.handler = Handler.Row(RowInfo { list: eid, index: i, head: head, lead: spec.lead() && i == spec.pinned })
+        if head {
+            // its text is the heading (`headed`)
+            n.tag = "header"
+            n.role = Role.Group
+            self.nodes[ri] = n
+            return
+        }
         n.tag = "row"
         n.role = Role.Row
-        n.handler = Handler.Row(RowInfo { list: eid, index: i })
         // its place among the list's rows, built or not (D360), and
         // selected as a state (MYLA-1580)
         var a = n.access.unwrap_or(no_access())
-        a.index = i + 1
-        a.count = spec.count
+        a.index = i + 1 - (section_of(spec.heads, i) + 1)
+        a.count = spec.count - spec.heads.len()
         if let Some(t) = spec.tree {
             if let Some(rows) = t.rows {
                 // a tree's row: its level (from 1), open or closed
@@ -582,7 +856,7 @@ impl Engine {
             n.states = n.states | state_bit(AccessState.Selected)
             n.pre = [Op.Fill(outline(n.rect), mark)].concat(n.pre)
         }
-        if spec.separators && i < spec.count - 1 {
+        if spec.separators && i < spec.count - 1 && !is_head(spec.heads, i + 1) {
             let px = 1.0 / k
             n.post.push(Op.Fill(outline(rect(n.rect.x + 8.0, n.rect.max_y() - px, (n.rect.width - 8.0).max(0.0), px)), line))
         }
@@ -639,8 +913,11 @@ impl Engine {
         // heights by index kept)
         var moved = false
         var overlap = false
-        for j in 0..kids.len() {
-            let was = hs.key_seen(spec.first + j)
+        // (the header at the top, built away from the others, is no row of
+        // those built one after another)
+        let base = if spec.lead() { 1 } else { 0 }
+        for j in base..kids.len() {
+            let was = hs.key_seen(spec.row_of(j))
             if was.len() > 0 {
                 overlap = true
                 if was != kids[j].key {
@@ -674,7 +951,7 @@ impl Engine {
         }
         // the rows built measured (each kept by the memo by its fingerprint)
         for j in 0..kids.len() {
-            let i = spec.first + j
+            let i = spec.row_of(j)
             if i < n {
                 let h = snapped_up(self.size_of(kids[j], e, Proposal { width: Some(cur.width), height: None }).height, unit)
                 hs.index.set(i, h)
@@ -732,16 +1009,18 @@ impl Engine {
             if i < 0 {
                 hs.reveal = ""
             } else {
-                let (_, ny) = revealed(st, rect(cur.x, cur.y + hs.index.top(i) - st.y, cur.width, hs.index.height(i)), k)
+                let over = header_over(spec.heads, spec.sticky, i)
+                let up = if over >= 0 { hs.index.height(over) } else { 0.0 }
+                let (_, ny) = revealed(st, rect(cur.x, cur.y + hs.index.top(i) - st.y - up, cur.width, hs.index.height(i) + up), k)
                 st.y = ny
-                if i >= spec.first && i < spec.first + kids.len() {
+                if i >= spec.first && i < spec.first + kids.len() - base {
                     hs.reveal = ""
                 }
             }
         }
         var seen: [str] = []
-        for kid in kids {
-            seen.push(kid.key)
+        for j in base..kids.len() {
+            seen.push(kids[j].key)
         }
         hs.seen_first = spec.first
         hs.seen = seen
@@ -759,29 +1038,16 @@ impl Engine {
             st.content = size(cur.width, st.content.height + gap_h)
         }
         let inner = clip.intersect(cur)
-        let th = e.theme
-        var mark = th.color(Color.Accent)
-        mark.a = if self.focused == eid { 72u8 } else { 40u8 }
-        let line = th.color(Color.Separator)
-        var top = if n > 0 { hs.index.top(spec.first.min(n)) } else { 0.0 }
-        for j in 0..kids.len() {
-            let i = spec.first + j
-            if i >= n {
-                break
-            }
-            let ri = self.nodes.len()
-            let h = hs.index.height(i)
-            let shift = if gap >= 0 && i >= gap { gap_h } else { 0.0 }
-            self.place(kids[j], row_env(e, spec, kids[j].key), rect(cur.x, cur.y + top - st.y + shift, cur.width, h), index, depth + 1, inner)
-            self.dress_row(ri, kids[j].key, i, eid, spec, mark, line, k)
-            top += h
-        }
-        st = self.follow_focus(eid, index, spec, st, k)
+        let y = st.y
+        let opened = gap_h
+        self.place_list_rows(kids, spec, eid, e, cur, index, depth, inner,
+                        (i: int) => cur.y + hs.index.top(i) - y + (if gap >= 0 && i >= gap { opened } else { 0.0 }), (i: int) => hs.index.height(i))
+        st = self.follow_focus(eid, index, spec, info, st, k)
         // the rows built don't cover what is shown: lay out again
         if n > 0 {
             let seen_a = hs.index.row_at(st.y)
             let seen_b = (hs.index.row_at(st.y + cur.height - px) + 1).min(n)
-            if seen_a < spec.first || seen_b > spec.first + kids.len() {
+            if seen_a < spec.first || seen_b > spec.first + kids.len() - base || spec.pinned != spec.header_at(seen_a) {
                 self.scroll.again = true
             }
         }
@@ -831,9 +1097,44 @@ pub fun row_under(w: ScrollWorld, eid: int, info: ListInfo, y: float) -> int {
     return ((y / info.height).floor() as int).clamp(0, (info.count - 1).max(0))
 }
 
+// The box of the node `i` in the list `eid` of `info`, upwards as far as
+// the header of its row's section when that is to stay in sight too.
+pub fun with_header(w: ScrollWorld, eid: int, info: ListInfo, nodes: [Node], i: int) -> Rect {
+    let r = nodes[i].rect
+    if info.heads.len() == 0 {
+        return r
+    }
+    var p = i
+    while p >= 0 {
+        if let Row(at) = nodes[p].handler {
+            if at.list == eid {
+                let over = header_over(info.heads, info.sticky, at.index)
+                let up = if over >= 0 { row_span(w, eid, info, over) } else { 0.0 }
+                return rect(r.x, r.y - up, r.width, r.height + up)
+            }
+        }
+        p = nodes[p].parent
+    }
+    return r
+}
+
 // The index a row would take at `y` points (the window's) in the list
-// `eid` of `info` and state `st`: the boundary between rows nearest to it.
+// `eid` of `info` and state `st`: the boundary between rows nearest to it;
+// over a section's header, the one after it.
 pub fun insertion_at(w: ScrollWorld, eid: int, info: ListInfo, st: ScrollState, y: float) -> int {
+    if info.heads.len() > 0 {
+        let rel = y - st.view.y + st.y
+        let top = row_under(w, eid, info, st.y)
+        let pinned = info.heads[section_of(info.heads, top)]
+        if info.sticky && rel - st.y < row_span(w, eid, info, pinned) {
+            return pinned + 1
+        }
+        let r = row_under(w, eid, info, rel)
+        if is_head(info.heads, r) || rel - row_top(w, eid, info, r) > row_span(w, eid, info, r) / 2.0 {
+            return r + 1
+        }
+        return r
+    }
     if info.measured {
         if let Some(hs) = w.heights.get(eid) {
             if hs.index.n == 0 {
@@ -854,7 +1155,9 @@ pub fun insertion_at(w: ScrollWorld, eid: int, info: ListInfo, st: ScrollState, 
 fun range_keys(info: ListInfo, a: int, b: int) -> [str] {
     var out: [str] = []
     for i in a.min(b)..a.max(b) + 1 {
-        out.push(info.key_at(i))
+        if !is_head(info.heads, i) {
+            out.push(info.key_at(i))
+        }
     }
     return out
 }
@@ -883,7 +1186,7 @@ impl Interaction {
                         var edge = row
                         for q in i + 1..nodes[i].end + 1 {
                             if let Row(r) = nodes[q].handler {
-                                if r.list == eid && (edge < 0 || (if back { r.index < edge } else { r.index > edge })) {
+                                if r.list == eid && !r.lead && (edge < 0 || (if back { r.index < edge } else { r.index > edge })) {
                                     edge = r.index
                                 }
                             }
@@ -938,6 +1241,9 @@ impl Interaction {
             return None
         }
         let Row(r) = nodes[i].handler else {
+            return None
+        }
+        if r.head {
             return None
         }
         let Some(info) = w.lists.get(r.list) else {
@@ -998,7 +1304,10 @@ impl Interaction {
         let (cursor, _) = self.scroll.picks.get(eid).unwrap_or((-1, -1))
         let at = current(info, cursor)
         let cols = info.columns
-        let page = ((st.view.height / info.height).floor() as int).max(1) * cols
+        // what a page shows: less the header that stays at the top
+        let over = if info.sticky && info.heads.len() > 0 { row_span(self.scroll, eid, info, info.heads[section_of(info.heads, at).max(0)]) } else { 0.0 }
+        let shown = st.view.height - over
+        let page = ((shown / info.height).floor() as int).max(1) * cols
         let last = info.count - 1
         var to = match key {
             // (in a grid by rows: from the first row up nowhere, down to the
@@ -1019,12 +1328,15 @@ impl Interaction {
             let w = self.scroll
             let top = row_top(w, eid, info, at)
             to = if key == Key.PageDown {
-                row_under(w, eid, info, top + st.view.height).max(at + 1).min(last)
+                row_under(w, eid, info, top + shown).max(at + 1).min(last)
             } else {
-                row_under(w, eid, info, top + row_span(w, eid, info, at) - st.view.height - 0.001).min(at - 1).max(0)
+                row_under(w, eid, info, top + row_span(w, eid, info, at) - shown - 0.001).min(at - 1).max(0)
             }
         } else if info.measured && key == Key.PageDown {
-            to = row_under(self.scroll, eid, info, st.view.height)
+            to = row_under(self.scroll, eid, info, shown)
+        }
+        if to >= 0 && info.heads.len() > 0 {
+            to = landing(info.heads, info.count, to, key == Key.Down || key == Key.PageDown || key == Key.Home)
         }
         if to < 0 {
             return None
@@ -1041,7 +1353,9 @@ impl Interaction {
         // frame are the ones it shows (a measured row not built yet again
         // once it is measured: `RowHeights.reveal`)
         let h = row_span(self.scroll, eid, info, to)
-        let r = rect(st.view.x, st.view.y + row_top(self.scroll, eid, info, to) - st.y, st.view.width, h)
+        let over = header_over(info.heads, info.sticky, to)
+        let up = if over >= 0 { row_span(self.scroll, eid, info, over) } else { 0.0 }
+        let r = rect(st.view.x, st.view.y + row_top(self.scroll, eid, info, to) - st.y - up, st.view.width, h + up)
         let (nx, ny) = revealed(st, r, k)
         let moved = self.scroll.move_to(eid, nx, ny, k)
         self.changed = true

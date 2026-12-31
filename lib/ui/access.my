@@ -21,6 +21,7 @@ from .view import Action, AccessAction, AccessState, ValueRange, Announcement, a
 from .layout import Node, Handler
 from .events import Interaction, Semantic, semantics_of, find
 from .scroll import revealed
+from .list import with_header
 from .geometry import point, num
 from .app import Model, Runtime
 
@@ -107,6 +108,9 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             Select => {
                 if let Row(r) = n.handler {
                     if let Some(info) = ui.scroll.lists.get(r.list) {
+                        if r.head {
+                            return "a section's header isn't selected"
+                        }
                         ui.mark(m.pressed, m.hovered, r.list)
                         acts = ui.pick_row(r.list, info, r.index, false, false)
                     }
@@ -628,7 +632,11 @@ impl Interaction {
         while p >= 0 {
             if let Scroller(info) = nodes[p].handler {
                 if let Some(st) = self.scroll.states.get(info.eid) {
-                    let (x, y) = revealed(st, nodes[i].rect, k)
+                    let r = match self.scroll.lists.get(info.eid) {
+                        Some(li) => with_header(self.scroll, info.eid, li, nodes, i)
+                        None => nodes[i].rect
+                    }
+                    let (x, y) = revealed(st, r, k)
                     if x != st.x || y != st.y {
                         var moved = st
                         moved.x = x

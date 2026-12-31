@@ -1,0 +1,129 @@
+// The model the tests of lists in sections share (MYLA-1444, MYLA-1445):
+// mails by day, one day without any, their rows of one height or measured
+// (a header then lower than a row, a mail of an even number two lines
+// high).
+
+import std.num as numbers
+import ui
+from ui import Model, Context, Job, View, vstack, hstack, text, button, sections, section_header
+
+pub enum SMsg {
+    Pick(str)
+    PickAll([str])
+    // a mail, the day it goes to, its place there
+    Put(str, str, int)
+    // a mail and its place among all of them
+    Among(str, int)
+    Sweep(str)
+    Show(str)
+}
+
+pub struct Day {
+    id: str,
+    name: str,
+    mails: [int],
+}
+
+pub struct Post {
+    days: [Day],
+    picked: [str],
+    multiple: bool,
+    measured: bool,
+    sticky: bool,
+    // whether a mail's place is told by its day (`.reorderable_in_sections`)
+    by_day: bool,
+    among: (str, int),
+    // the day whose header's button was pressed last
+    swept: str,
+    // whether a header has a button to sweep its day
+    sweeps: bool,
+    // whether every tenth mail has a button of its own
+    checks: bool,
+    // the key brought into view (`.scroll_to`)
+    to: str,
+    // how high the list is
+    high: int,
+}
+
+// Three mails today (1 to 3), none on Sunday, two on Saturday (4, 5), and
+// `more` earlier (from 100).
+pub fun post(more: int) -> Post {
+    var old: [int] = []
+    for i in 0..more {
+        old.push(100 + i)
+    }
+    return Post { days: [Day { id: "mo", name: "Today", mails: [1, 2, 3] }, Day { id: "su", name: "Sunday", mails: [] },
+                         Day { id: "sa", name: "Saturday", mails: [4, 5] }, Day { id: "old", name: "Earlier", mails: old }],
+                  picked: [], multiple: false, measured: false, sticky: true, by_day: true, among: ("", -1), swept: "", sweeps: false, checks: false, to: "", high: 150 }
+}
+
+pub fun mail(n: int, measured: bool) -> View {
+    return vstack(spacing: 0, alignment: .Leading) {
+        text(f"Mail {n}")
+        if measured && n % 2 == 0 {
+            text(f"about {n}")
+        }
+    }
+    .padding(h: 8, v: if measured { 4 } else { 0 })
+}
+
+impl Model<SMsg, ()> for Post {
+    fun update(var self, msg: SMsg, cx: Context<SMsg, ()>) -> [Job] {
+        match msg {
+            Pick(k) => { self.picked = if k == "" { [] } else { [k] } }
+            PickAll(ks) => { self.picked = ks }
+            Put(k, day, at) => {
+                for d in 0..self.days.len() {
+                    self.days[d].mails = self.days[d].mails.filter((m) => f"{m}" != k)
+                }
+                for d in 0..self.days.len() {
+                    if self.days[d].id == day {
+                        self.days[d].mails.insert(at, numbers.parse_int32(k).expect("a mail's number"))
+                    }
+                }
+            }
+            Among(k, at) => { self.among = (k, at) }
+            Show(k) => { self.to = k }
+            Sweep(day) => { self.swept = day }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<SMsg, ()>) -> View {
+        let head = (d: Day) => if self.sweeps {
+            hstack(spacing: 4) {
+                section_header(d.name)
+                button("Sweep", cx.send(.Sweep(d.id))).id(f"sweep-{d.id}")
+            }
+        } else {
+            section_header(d.name)
+        }
+        var l = sections(self.days, (d) => d.id, (d) => d.mails, (m) => m, head) { (m) =>
+            hstack(spacing: 4) {
+                mail(m, self.measured)
+                if self.checks && m % 10 == 0 {
+                    button("Check", cx.send(.Sweep(f"{m}"))).id(f"check-{m}")
+                }
+            }
+        }
+            .scroll_to(self.to)
+            .sticky_headers(self.sticky)
+            .separators()
+        l = if self.measured { l.row_height(estimated: 30) } else { l.row_height(30) }
+        l = if self.by_day {
+            l.reorderable_in_sections((k, day, at) => cx.send(.Put(k, day, at)))
+        } else {
+            l.reorderable((k, at) => cx.send(.Among(k, at)))
+        }
+        if self.multiple {
+            l = l.selections(cx.bind(self.picked, SMsg.PickAll))
+        } else {
+            l = l.selection(cx.bind(if self.picked.len() > 0 { self.picked[0] } else { "" }, SMsg.Pick))
+        }
+        return l.id("list").frame(width: 200, height: self.high)
+    }
+}
+
+pub fun post_app(p: Post) -> ui.TestApp<Post, SMsg, ()> {
+    return ui.test(p, ()).size(200, p.high)
+}

@@ -1,0 +1,69 @@
+// The pixels of a list in sections as it scrolls (MYLA-1445), natively only
+// (tests/burn/test_ui.py's NATIVE_ONLY): the header that stays at the top is
+// drawn over pixels that move, and each frame is what a full repaint gives.
+// Nothing is pinned: the frames are compared with each other. `build/myla
+// test tests/ui/sections_pictures_test.my --stdlib lib --native`.
+
+import std.test as t
+import ui
+from std.image import Image8, rect
+from ui import by
+from .sections_model import Post, SMsg, post, post_app
+
+#test
+async fun a_header_at_the_top_is_painted_as_a_full_repaint_paints_it() {
+    for k in [1.0, 1.5, 2.0] {
+        for measured in [false, true] {
+            var p = post(30)
+            p.measured = measured
+            p.picked = ["2"]
+            var app = post_app(p).scale(k)
+            await app.hover(by.id("list"))
+            let first = app.picture()
+            // down to where a header goes by, pushes and is pushed, and back
+            for step in [0.5, 0.25, 1.75, 0.5, 0.25, 0.75, 1.0, 3.0, -0.25, -3.0, -0.5, -0.5, -1.0, -0.25, -4.0] {
+                await app.scroll(by.id("list"), 0.0, step)
+                app.fresh()
+                let blits = app.rt.blits.len()
+                var painted = 0
+                for r in app.rt.damage {
+                    painted += r.w * r.h
+                }
+                if step.abs() < 3.0 {
+                    // the pixels move, and less than half is painted again (at
+                    // a fractional scale text between pixels is, too)
+                    t.expect_eq(blits, 1)
+                    let all = (200.0 * 150.0 * k * k) as int
+                    if step.abs() <= 0.5 && k != 1.5 && painted * 2 > all {
+                        t.fail(f"scale {k}, measured {measured}, step {step}: {painted} of {all} pixels painted")
+                    }
+                }
+                let moved = app.picture()
+                app.rt.full = true
+                if moved != app.picture() {
+                    t.fail(f"scale {k}, measured {measured}, step {step}: differs from a full repaint")
+                }
+            }
+            t.expect(app.picture() == first)
+        }
+    }
+}
+
+// The header's place, left of the scroll bar.
+fun header_pixels(a: ui.TestApp<Post, SMsg, ()>) -> Image8 {
+    var app = a
+    return app.picture().crop(rect(0, 0, 180, 30))
+}
+
+#test
+async fun no_row_shows_under_the_header() {
+    var p = post(30)
+    p.picked = ["1"]
+    var app = post_app(p)
+    let alone = header_pixels(app)
+    // the rows go by behind it, one of them selected; it has no background
+    for step in [0.25, 0.25, 0.5, 0.75] {
+        await app.scroll(by.id("list"), 0.0, step)
+        t.expect(header_pixels(app) == alone)
+    }
+}
