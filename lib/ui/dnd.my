@@ -348,6 +348,8 @@ pub fun insertion_index(st: ScrollState, h: float, count: int, y: float) -> int 
 }
 
 // The first place for a row in a list with the sections' headers `heads`.
+#test([])[0]
+#test([0, 2])[1] // below the first header
 fun least_index(heads: [int]) -> int {
     return if heads.len() > 0 { 1 } else { 0 }
 }

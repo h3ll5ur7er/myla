@@ -518,6 +518,12 @@ pub fun type_ahead_in(n: int, title: (int) -> str, typed: str, after: int) -> in
     return -1
 }
 
+#test
+fun a_search_makes_no_title_after_the_one_it_finds() {
+    let title = (i: int) => if i < 3 { ["Alder", "Birch", "Cedar"][i] } else { panic(f"title {i} made") }
+    assert(type_ahead_in(100000, title, "c", -1) == 2)
+}
+
 // How far behind where the pointer left the item its way is counted from, and
 // so how much it may stray at once.
 const HEADING_SLACK: float = 4.0
