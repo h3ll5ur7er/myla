@@ -1,0 +1,12 @@
+let gif = compress.lzw_encode_gif(picture, 2)
+    lzw_encode_gif  impl CodeWriter: pub fun lzw_encode_gif(b: [uint8], min_code_size: int) -> [uint8] {  (lib/std/compress/lzw.my)
+match compress.lzw_decode_gif(gif, 2) {
+    lzw_decode_gif  impl CodeWriter: pub fun lzw_decode_gif(b: [uint8], min_code_size: int, max_output: int = 0x7FFFFFFF) -> Result<[uint8], CompressError> {  (lib/std/compress/lzw.my)
+let tiff = compress.lzw_encode_tiff(picture)
+    lzw_encode_tiff  impl CodeWriter: pub fun lzw_encode_tiff(b: [uint8]) -> [uint8] {  (lib/std/compress/lzw.my)
+match compress.lzw_decode_tiff(tiff, 100) {
+    lzw_decode_tiff  impl CodeWriter: pub fun lzw_decode_tiff(b: [uint8], max_output: int = 0x7FFFFFFF) -> Result<[uint8], CompressError> {  (lib/std/compress/lzw.my)
+let packed = compress.packbits_encode(picture)
+    packbits_encode  impl CodeWriter: pub fun packbits_encode(b: [uint8]) -> [uint8] {  (lib/std/compress/lzw.my)
+match compress.packbits_decode(broken) {
+    packbits_decode  impl CodeWriter: pub fun packbits_decode(b: [uint8], max_output: int = 0x7FFFFFFF) -> Result<[uint8], CompressError> {  (lib/std/compress/lzw.my)

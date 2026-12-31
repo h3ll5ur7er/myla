@@ -4,6 +4,7 @@
 // compiler's lexer means comments, strings and keywords never match.
 
 from ...selfhost.lexer import lex
+from ...selfhost.checker import attribute_names, derivable_names, warning_names
 from ...selfhost.tokens import Token, TokenKind, keywords, soft_keywords
 from .symbols import Symbol, SymKind, Range, is_priv_detail, without_priv
 from .text import lines_of, to_lsp, code_points, utf16_units, is_word, Pos
@@ -72,6 +73,7 @@ pub fun index_identifiers(lines: [str], toks: [Token]) -> [str: [Range]] {
 #test("get", SymKind.Function, "fun get() -> int")["fun get() -> int"]
 #test("x", SymKind.Field, "int")["x: int"]
 #test("n", SymKind.Field, "priv int")["priv n: int"] // a `priv` field (D395)
+#test("n", SymKind.Field, "state n: int")["state n: int"] // a view's (D419)
 #test("B", SymKind.EnumMember, "(int)")["B(int)"]
 pub fun render(name: str, kind: SymKind, detail: str) -> str {
     return match kind {
@@ -82,7 +84,7 @@ pub fun render(name: str, kind: SymKind, detail: str) -> str {
         SymKind.Interface => detail,
         SymKind.Impl => detail,
         SymKind.EnumMember => name + detail,
-        SymKind.Field => if is_priv_detail(detail) { "priv " + name + ": " + without_priv(detail) } else { name + ": " + detail },
+        SymKind.Field => if is_priv_detail(detail) { "priv " + name + ": " + without_priv(detail) } else if detail.starts_with("state ") { detail } else { name + ": " + detail },
         SymKind.Constant => "const " + name + ": " + detail,
         SymKind.TypeAlias => "typealias " + name + " = " + detail,
     }
@@ -232,4 +234,48 @@ pub fun completion_keywords() -> [str] {
     for w in soft_keywords() { out.push(w) }
     for w in ["char", "int", "float", "float32", "float64"] { out.push(w) }
     return out
+}
+
+// What completes in an attribute (MYLA-1296), by the line's text up to the
+// cursor: the attributes after a `#` that starts it, each with what it takes;
+// `#derive`'s traits and `#allow`'s warnings inside their parentheses. None
+// where no attribute's name can stand.
+#test("  #")[Some(["test", "main", "derive", "allow", "track_caller", "preview"])]
+#test("#de")[Some(["test", "main", "derive", "allow", "track_caller", "preview"])]
+#test("#derive(Eq, H")[Some(["Eq", "Hash", "Json", "Toml"])]
+#test("#allow(")[Some(["primitive", "reentrancy", "unused_result", "early_defer"])]
+#test("#test(")[None]
+#test("#derive(Eq) ")[None]
+#test("let x = 1 // #")[None]
+fun attribute_labels(before: str) -> Option<[str]> {
+    return attribute_items(before).map((items) => items.map((i) => i.0))
+}
+
+pub fun attribute_items(before: str) -> Option<[(str, str)]> {
+    let text = before.trim_start()
+    if !text.starts_with("#") { return None }
+    let rest = text[1:]
+    if rest.chars().all((c) => is_word(c)) { return Some(attribute_names().map((n) => (n, attribute_detail(n)))) }
+    if rest.contains(")") { return None }
+    if rest.starts_with("derive(") { return Some(derivable_names().map((n) => (n, "#derive"))) }
+    if rest.starts_with("allow(") { return Some(warning_names().map((n) => (n, "#allow"))) }
+    return None
+}
+
+// How the attribute `name` is written, and what it does.
+fun attribute_detail(name: str) -> str {
+    return match name {
+        "test" => "#test(args)[expected]: a case `myla test` runs"
+        "main" => "#main: the function a program starts with"
+        "derive" => "#derive(Eq, Hash, Json, Toml): writes a type's impls"
+        "allow" => "#allow(warning): silences a warning in a function or an impl"
+        "track_caller" => "#track_caller: a panic says where the function was called"
+        "preview" => "#preview(\"Title\", width: 380, height: 520, scale: 2): a view the editor shows"
+        _ => ""
+    }
+}
+
+#test()[true]
+fun every_attribute_has_a_detail() -> bool {
+    return attribute_names().all((n) => attribute_detail(n).starts_with("#" + n))
 }

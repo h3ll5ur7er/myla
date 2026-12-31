@@ -1,0 +1,41 @@
+var w = bytes.writer()
+    writer  pub struct ByteWriter: pub fun writer() -> ByteWriter {  (lib/std/bytes.my)
+w.put_str(tag)
+    put_str  impl ByteWriter: fun put_str(var self, s: str) {  (lib/std/bytes.my)
+w.put_u32_be(payload.len() as uint32)
+    put_u32_be  impl ByteWriter: fun put_u32_be(var self, v: uint32) {  (lib/std/bytes.my)
+w.put_bytes(payload)
+    put_bytes  impl ByteWriter: fun put_bytes(var self, b: [uint8]) {  (lib/std/bytes.my)
+return w.finish()
+    finish  impl ByteWriter: fun finish(self) -> [uint8] {  (lib/std/bytes.my)
+var r = bytes.reader(b)
+    reader  pub struct ByteReader: pub fun reader(data: [uint8]) -> ByteReader {  (lib/std/bytes.my)
+while !r.at_end() {
+    at_end  impl ByteReader: fun at_end(self) -> bool {  (lib/std/bytes.my)
+let tag = r.take(4)?
+    take  impl ByteReader: fun take(var self, n: int) -> Option<[uint8]> {  (lib/std/bytes.my)
+let len = r.u32_be()?
+    u32_be  impl ByteReader: fun u32_be(var self) -> Option<uint32> {  (lib/std/bytes.my)
+let payload = r.take(len as int)?
+    take  impl ByteReader: fun take(var self, n: int) -> Option<[uint8]> {  (lib/std/bytes.my)
+out.push((bytes.to_str(tag), payload))
+    to_str  pub fun to_str(b: [uint8]) -> str {  (lib/std/bytes.my)
+var w = bytes.msb_writer()
+    msb_writer  pub struct MsbBitWriter: pub fun msb_writer() -> MsbBitWriter {  (lib/std/bytes.my)
+w.put_bits(c as uint32, 5)
+    put_bits  impl MsbBitWriter: fun put_bits(var self, v: uint32, k: int) {  (lib/std/bytes.my)
+return w.finish()
+    finish  impl MsbBitWriter: fun finish(var self) -> [uint8] {  (lib/std/bytes.my)
+var r = bytes.msb_reader(b)
+    msb_reader  pub struct MsbBitReader: pub fun msb_reader(data: [uint8], start: int = 0) -> MsbBitReader {  (lib/std/bytes.my)
+for i in 0..n {
+    n  fun unpack5(b: [uint8], n: int) -> Option<[int]> {  (examples/binary_data.my)
+let c = r.bits(5)?
+    bits  impl MsbBitReader: fun bits(var self, k: int) -> Option<uint32> {  (lib/std/bytes.my)
+let file = chunk("NAME", bytes.from_str("myla")).concat(chunk("CODE", pack5(codes)))
+    from_str  pub fun from_str(s: str) -> [uint8] {  (lib/std/bytes.my)
+    concat  impl<T> [T]: fun concat(self, other: [T]) -> [T] {  (lib/std/list.my)
+for (tag, payload) in chunks(file).unwrap_or([]) {
+    unwrap_or  impl<T> Option<T>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)
+let back = unpack5(payload, codes.len()).unwrap_or([])
+    unwrap_or  impl<T> Option<T>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)

@@ -1,0 +1,7 @@
+return Point { x: p.x + by, y: p.y + by }, by
+    x  struct Point: x: int,  (examples/tuples.my)
+    y  struct Point: y: int,  (examples/tuples.my)
+print(moved.x)                      // 15
+    x  struct Point: x: int,  (examples/tuples.my)
+print(moved.y)                      // 25
+    y  struct Point: y: int,  (examples/tuples.my)

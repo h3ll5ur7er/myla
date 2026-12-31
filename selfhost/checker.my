@@ -11593,7 +11593,7 @@ impl Checker {
         if attr.args.len() == 0 { return Err(terr_at(attr.line, attr.col, attr.sp, "'#derive' needs at least one trait, e.g. #derive(Eq)")) }
         for a in attr.args {
             match a.kind {
-                ExprKind.Name(id) => { if id != "Eq" && id != "Hash" && id != "Json" && id != "Toml" { return Err(terr_at(a.line, a.col, a.sp, format("cannot derive '{}': only 'Eq', 'Hash', 'Json' and 'Toml' are derivable", id))) } },
+                ExprKind.Name(id) => { if !contains_str(derivable_names(), id) { return Err(terr_at(a.line, a.col, a.sp, format("cannot derive '{}': only 'Eq', 'Hash', 'Json' and 'Toml' are derivable", id))) } },
                 _ => { return Err(terr_at(a.line, a.col, a.sp, "'#derive' arguments must be trait names")) },
             }
         }
@@ -11655,10 +11655,23 @@ fun lone_minus(stmts: [Stmt]) -> [int32] {
     return out
 }
 
+// The attributes, by name: what `check_attributes` lets stand and the
+// language server completes after `#` (MYLA-1296).
+#test()[["test", "main", "derive", "allow", "track_caller", "preview"]]
+pub fun attribute_names() -> [str] {
+    return ["test", "main", "derive", "allow", "track_caller", "preview"]
+}
+
+// The traits `#derive` writes.
+#test()[["Eq", "Hash", "Json", "Toml"]]
+pub fun derivable_names() -> [str] {
+    return ["Eq", "Hash", "Json", "Toml"]
+}
+
 // The warnings `#allow` can silence (D161), each by the name its output
 // shows (`warning[primitive]: …`, `diag.warning_name`).
 #test()[["primitive", "reentrancy", "unused_result", "early_defer"]]
-fun warning_names() -> [str] {
+pub fun warning_names() -> [str] {
     return ["primitive", "reentrancy", "unused_result", "early_defer"]
 }
 
@@ -12763,7 +12776,7 @@ impl Checker {
                 match decl.kind { DeclKind.FunDecl(fd) => { self.check_track_caller(fd, attr, "")? }, _ => {} }
                 continue
             }
-            if attr.name != "main" && attr.name != "test" && attr.name != "track_caller" && attr.name != "preview" { return Err(terr_at(attr.line, attr.col, attr.sp, format("unknown attribute '#{}'", attr.name))) }
+            if !contains_str(attribute_names(), attr.name) { return Err(terr_at(attr.line, attr.col, attr.sp, format("unknown attribute '#{}'", attr.name))) }
             if !is_fun { return Err(terr_at(attr.line, attr.col, attr.sp, format("attribute '#{}' may only be applied to functions", attr.name))) }
             match decl.kind {
                 DeclKind.FunDecl(fd) => {

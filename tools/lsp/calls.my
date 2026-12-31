@@ -119,53 +119,6 @@ fun callee_keyword(w: str) -> bool {
     return w == "if" || w == "while" || w == "for" || w == "match" || w == "return" || w == "in" || w == "and" || w == "or" || w == "not" || w == "become" || w == "await" || w == "async" || w == "else" || w == "let" || w == "var"
 }
 
-// The parameters of the signature `sig` (`fun f<T>(self, a: T, b: (int) ->
-// int) -> R`, as the outline writes one), each as written, without the
-// receiver.
-#test("fun f(a: int, b: [str: int]) -> int")[["a: int", "b: [str: int]"]]
-#test("pub fun g<A, B>(self, h: (A, B) -> int)")[["h: (A, B) -> int"]]
-#test("fun none()")[[]]
-pub fun param_labels(sig: str) -> [str] {
-    let cs = sig.chars()
-    let n = cs.len() as int32
-    var i = 0
-    var angles = 0
-    while i < n && !(cs[i] == '(' && angles == 0) {
-        if cs[i] == '<' { angles += 1 }
-        if cs[i] == '>' { angles -= 1 }
-        i += 1
-    }
-    var out: [str] = []
-    if i >= n { return out }
-    i += 1
-    var depth = 0
-    var start = i
-    while i < n {
-        let c = cs[i]
-        if c == '(' || c == '[' || c == '<' { depth += 1 }
-        if (c == ')' || c == ']' || (c == '>' && !(i > 0 && cs[i - 1] == '-'))) {
-            if depth == 0 { break }
-            depth -= 1
-        }
-        if c == ',' && depth == 0 {
-            let p = text_of(cs, start, i).trim()
-            if keep_param(p) { out.push(p) }
-            start = i + 1
-        }
-        i += 1
-    }
-    let last = text_of(cs, start, i).trim()
-    if keep_param(last) { out.push(last) }
-    return out
-}
-
-// Whether `p` is a parameter (not the receiver, not nothing).
-#test("self")[false]
-#test("a: int")[true]
-fun keep_param(p: str) -> bool {
-    return p != "" && p != "self" && p != "var self"
-}
-
 // The name of the parameter `label` (`a: int` is `a`).
 #test("a: int")["a"]
 pub fun param_name(label: str) -> str {

@@ -1,0 +1,48 @@
+return ErrorCode.Success
+    Success  enum ErrorCode: Success,  (examples/traits_on_builtins.my)
+200 => ErrorCode.Success,
+    Success  enum ErrorCode: Success,  (examples/traits_on_builtins.my)
+401 => ErrorCode.Unauthorized,
+    Unauthorized  enum ErrorCode: Unauthorized,  (examples/traits_on_builtins.my)
+404 => ErrorCode.NotFound,
+    NotFound  enum ErrorCode: NotFound,  (examples/traits_on_builtins.my)
+418 => ErrorCode.ImATeapot,
+    ImATeapot  enum ErrorCode: ImATeapot,  (examples/traits_on_builtins.my)
+500 => ErrorCode.InternalServerError,
+    InternalServerError  enum ErrorCode: InternalServerError,  (examples/traits_on_builtins.my)
+_ => ErrorCode.ParseError(self),
+    ParseError  enum ErrorCode: ParseError(int),  (examples/traits_on_builtins.my)
+ErrorCode.Success => "Success",
+    Success  enum ErrorCode: Success,  (examples/traits_on_builtins.my)
+ErrorCode.Unauthorized => "Unauthorized",
+    Unauthorized  enum ErrorCode: Unauthorized,  (examples/traits_on_builtins.my)
+ErrorCode.NotFound => "Not Found",
+    NotFound  enum ErrorCode: NotFound,  (examples/traits_on_builtins.my)
+ErrorCode.ImATeapot => "I'm a teapot",
+    ImATeapot  enum ErrorCode: ImATeapot,  (examples/traits_on_builtins.my)
+ErrorCode.InternalServerError => "Internal Server Error",
+    InternalServerError  enum ErrorCode: InternalServerError,  (examples/traits_on_builtins.my)
+ErrorCode.ParseError(42) => "This is not the error you are looking for. It is the answer to life, the universe, and everything.",
+    ParseError  enum ErrorCode: ParseError(int),  (examples/traits_on_builtins.my)
+ErrorCode.ParseError(code) => f"This is not the error you are looking for. It is {code}",
+    ParseError  enum ErrorCode: ParseError(int),  (examples/traits_on_builtins.my)
+print(y.combine_with_seven())
+    combine_with_seven  impl Garbage<int32> for int32: fun combine_with_seven(self) -> int32 {  (examples/traits_on_builtins.my)
+print(x.combine_with_seven())
+    combine_with_seven  impl Garbage<int32> for int32: fun combine_with_seven(self) -> int32 {  (examples/traits_on_builtins.my)
+print(418.parse().describe())
+    parse  impl Parsable<ErrorCode> for int: fun parse(self) -> ErrorCode {  (examples/traits_on_builtins.my)
+    describe  impl Describe for ErrorCode: fun describe(self) -> str {  (examples/traits_on_builtins.my)
+print(42.parse().describe())
+    parse  impl Parsable<ErrorCode> for int: fun parse(self) -> ErrorCode {  (examples/traits_on_builtins.my)
+    describe  impl Describe for ErrorCode: fun describe(self) -> str {  (examples/traits_on_builtins.my)
+print(13.parse().describe())
+    parse  impl Parsable<ErrorCode> for int: fun parse(self) -> ErrorCode {  (examples/traits_on_builtins.my)
+    describe  impl Describe for ErrorCode: fun describe(self) -> str {  (examples/traits_on_builtins.my)
+let code = z.parse()
+    parse  impl Parsable<ErrorCode> for int: fun parse(self) -> ErrorCode {  (examples/traits_on_builtins.my)
+print(code.describe())
+    describe  impl Describe for ErrorCode: fun describe(self) -> str {  (examples/traits_on_builtins.my)
+print(code.resolve().describe())
+    resolve  impl ErrorCode: fun resolve(self) -> ErrorCode {  (examples/traits_on_builtins.my)
+    describe  impl Describe for ErrorCode: fun describe(self) -> str {  (examples/traits_on_builtins.my)

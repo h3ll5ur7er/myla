@@ -1,0 +1,12 @@
+if self.cents < other {
+    cents  struct Money { cents: int32 }  (examples/generic_traits.my)
+if self.cents > other {
+    cents  struct Money { cents: int32 }  (examples/generic_traits.my)
+if self.text.len() < other.len() {
+    text  struct Name { text: str }  (examples/generic_traits.my)
+if self.text.len() > other.len() {
+    text  struct Name { text: str }  (examples/generic_traits.my)
+return m.compare(other)
+    compare  impl Comparable<int32> for Money: fun compare(self, other: int32) -> int32 {  (examples/generic_traits.my)
+return n.compare(b)
+    compare  impl Comparable<str> for Name: fun compare(self, other: str) -> int32 {  (examples/generic_traits.my)

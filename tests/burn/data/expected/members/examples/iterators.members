@@ -1,0 +1,19 @@
+if self.n == 0 { return None }
+    n  struct Countdown: n: int,  (examples/iterators.my)
+self.n -= 1
+    n  struct Countdown: n: int,  (examples/iterators.my)
+return Some(self.n + 1)
+    n  struct Countdown: n: int,  (examples/iterators.my)
+while let Some(v) = self.inner.next() {
+    inner  struct Filter<I, T>: inner: I,  (examples/iterators.my)
+if self.keep(v) { return Some(v) }
+    keep  struct Filter<I, T>: keep: (T) -> bool,  (examples/iterators.my)
+let first = c.next().unwrap_or(0)
+    next  impl Iterator<int> for Countdown: fun next(var self) -> Option<int> {  (examples/iterators.my)
+    unwrap_or  impl<T> Option<T>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)
+let second = copy.next().unwrap_or(0)
+    next  impl Iterator<int> for Countdown: fun next(var self) -> Option<int> {  (examples/iterators.my)
+    unwrap_or  impl<T> Option<T>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)
+print(c.next().unwrap_or(0))                     // 3: the copy moved on, not `c`
+    next  impl Iterator<int> for Countdown: fun next(var self) -> Option<int> {  (examples/iterators.my)
+    unwrap_or  impl<T> Option<T>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)

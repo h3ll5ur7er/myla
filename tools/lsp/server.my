@@ -30,7 +30,7 @@ from ...selfhost.target import WINDOWS
 from .protocol import Channel, Incoming, send, response, error_response, notification, str_field, field_or_null
 from .text import lines_of, to_lsp, word_end, uri_path, path_uri, drive_upper, is_word, Pos
 from .symbols import Symbol, SymKind, Range, document_symbols, outline, best_match, lsp_kind, start_key, is_member_kind, kind_eq, is_priv_detail
-from .features import Location, identifier_at, identifier_ranges, render, is_member_access, completion_keywords, lexes, completion_attempts
+from .features import Location, identifier_at, identifier_ranges, render, is_member_access, completion_keywords, attribute_items, lexes, completion_attempts
 from .workspace import Workspace, Entry, new_workspace
 from .semantic import semantic_tokens_by, tokens_of, def_class, token_types, token_modifiers
 from .resolve import Resolution, Outline, Completion, Def, DefKind, Use, resolve, resolve_at, at_position, same_def, render_local, outline_of, reaches_member, package_at
@@ -41,7 +41,8 @@ from .rename import Edit, name_problem, apply, shifted, text_in, units
 from .imports import import_spot, module_candidates, module_exports
 from .actions import stubs_edit
 from .comments import doc_of
-from .calls import CallSpot, call_spot, param_labels, param_name, text_of
+from .calls import CallSpot, call_spot, param_name, text_of
+from .types import param_labels
 
 const DEBOUNCE_MS: int32 = 400
 
@@ -99,6 +100,9 @@ struct Resolved { text: str, stamp: int, res: Resolution }
 
 // The last text of a document that parsed, and its outline.
 struct Good { text: str, symbols: [Symbol] }
+
+// What `--version` and the protocol's `serverInfo` say: lib/std's version.
+pub const VERSION: str = "0.1.0"
 
 pub fun new_server(stdlib: str) -> Server {
     // a drive spelled as the documents' (MYLA-938): an editor may write `c:\`
@@ -1278,7 +1282,7 @@ impl Server {
     // the index would stay wrong until it changes once more.
     fun print_read(self, path: str) -> uint64 {
         return match self.known.get(path) {
-            Some(o) => fingerprint(o.text, o.symbols),
+            Some(o) => fingerprint(o),
             None => 0,
         }
     }
@@ -1308,23 +1312,12 @@ impl Server {
                 }
             },
         }
-        var symbols: [Symbol] = []
-        var outlined = false
-        match self.known.get(path) {
-            Some(o) => {
-                if o.text == text {
-                    symbols = o.symbols
-                    outlined = true
-                }
-            },
-            None => {},
-        }
-        if !outlined {
-            let o = outline_of(text)
-            symbols = o.symbols
+        var o = self.known.get(path).unwrap_or(Outline { text: "", symbols: [], imports: [] })
+        if o.text != text {
+            o = outline_of(text)
             self.known[path] = o
         }
-        let p = fingerprint(text, symbols)
+        let p = fingerprint(o)
         self.round.prints[path] = p
         return p
     }
@@ -1352,7 +1345,7 @@ impl Server {
             }
             if spot.kind == 3 { return completion_list(items) }
             if spot.kind == 2 {
-                for s in module_exports(spot, d.path, self.context(d.path).opts) {
+                for s in module_exports(spot, d.path, self.context(d.path).opts, self.known) {
                     var members: [(str, Json)] = [("label", Json.Str(s.name)), ("kind", Json.Int(completion_kind(s.kind)))]
                     if s.detail != "" { members.push(("detail", Json.Str(s.detail))) }
                     let written = "from " + ".".repeat(spot.dots) + spot.segments.join(".") + " import " + s.name
@@ -1362,6 +1355,15 @@ impl Server {
                 return completion_list(items)
             }
         }
+        // an attribute's name, or what `#derive` and `#allow` take (MYLA-1296)
+        if pos.line >= 0 && pos.line < lines.len() {
+            if let Some(names) = attribute_items(before_cursor(lines[pos.line], pos.character)) {
+                for (name, detail) in names { items.push(Json.Object([("label", Json.Str(name)), ("kind", Json.Int(14)), ("detail", Json.Str(detail))])) }
+                return completion_list(items)
+            }
+        }
+        // (a `#` typed elsewhere, in a string or a comment, asks for nothing)
+        if str_field(field_or_null(params, "context"), "triggerCharacter") == "#" { return completion_list(items) }
         // in a call's argument list, where a name may start: its parameters'
         // names not given yet, `name: ` (D317)
         let spot = call_spot(text_before(current, pos))
@@ -1957,14 +1959,14 @@ fun initialize_result() -> Json {
     let sync = Json.Object([("openClose", Json.Bool(true)), ("change", Json.Int(2)),
                             ("save", Json.Object([("includeText", Json.Bool(false))]))])
     let caps = Json.Object([("positionEncoding", Json.Str("utf-16")), ("textDocumentSync", sync),
-                            ("completionProvider", Json.Object([("triggerCharacters", strings(["."])), ("resolveProvider", Json.Bool(true))])), ("hoverProvider", Json.Bool(true)),
+                            ("completionProvider", Json.Object([("triggerCharacters", strings([".", "#"])), ("resolveProvider", Json.Bool(true))])), ("hoverProvider", Json.Bool(true)),
                             ("signatureHelpProvider", Json.Object([("triggerCharacters", strings(["(", ","]))])),
                             ("codeActionProvider", Json.Object([("codeActionKinds", strings([QUICK_FIX]))])),
                             ("definitionProvider", Json.Bool(true)), ("referencesProvider", Json.Bool(true)),
                             ("renameProvider", Json.Object([("prepareProvider", Json.Bool(true))])), ("workspaceSymbolProvider", Json.Bool(true)),
                             ("documentSymbolProvider", Json.Bool(true)), ("semanticTokensProvider", semantic_provider()),
                             ("workspace", Json.Object([("workspaceFolders", Json.Object([("supported", Json.Bool(true)), ("changeNotifications", Json.Bool(true))]))]))])
-    let info = Json.Object([("name", Json.Str("myla")), ("version", Json.Str("0.1"))])
+    let info = Json.Object([("name", Json.Str("myla")), ("version", Json.Str(VERSION))])
     return Json.Object([("capabilities", caps), ("serverInfo", info)])
 }
 

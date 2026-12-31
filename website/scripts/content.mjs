@@ -18,7 +18,6 @@ import { fileURLToPath } from "node:url";
 import { convertPage, inlineDoc, plainText, slugify } from "./lib/markdown.mjs";
 import { buildCourse } from "./lib/learn.mjs";
 import { deadLinks, idsOf } from "./lib/links.mjs";
-import { withDefaults } from "./lib/signature.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, "../..");
@@ -143,18 +142,17 @@ const inLibrary = (p) => p.replace(/^.*?(lib\/std\/)/, "$1");
 
 // An API item for the page: its doc as HTML, its examples, an anchor.
 // `source` is the module's file, which an item it passes on isn't in.
-function apiItem(item, pages, ids, source, linesOf) {
+function apiItem(item, pages, ids, source) {
   let id = slugify(item.kind === "impl" ? `impl ${item.trait_name || ""} ${item.target}` : `${item.kind} ${item.name}`);
   const n = ids.get(id) ?? 0;
   ids.set(id, n + 1);
   if (n) id = `${id}-${n}`;
   const file = item.path ? inLibrary(item.path) : source;
-  const lines = linesOf(file);
   return {
     id,
     name: item.name,
     kind: item.kind,
-    signature: withDefaults(item.signature, lines, item.line),
+    signature: item.signature,
     doc: item.doc ? inlineDoc(item.doc, pages) : "",
     tests: item.tests,
     line: item.line,
@@ -164,7 +162,7 @@ function apiItem(item, pages, ids, source, linesOf) {
     members: item.members.map((m) => ({
       name: m.name,
       kind: m.kind,
-      signature: withDefaults(m.signature, lines, m.line),
+      signature: m.signature,
       doc: m.doc ? inlineDoc(m.doc, pages) : "",
       tests: m.tests,
       line: m.line,
@@ -244,11 +242,6 @@ export function buildContent(apiPath, outDir) {
   for (const f of fs.readdirSync(path.join(DOCS, "Language/Standard-library"))) {
     if (f.endsWith(".md")) wikiModules.set(f.replace(/\.md$/, "").toLowerCase(), `Language/Standard-library/${f}`);
   }
-  const texts = new Map();
-  const linesOf = (file) => {
-    if (!texts.has(file)) texts.set(file, fs.readFileSync(path.join(REPO_ROOT, file), "utf8").split("\n"));
-    return texts.get(file);
-  };
   const names = [...new Set([...api.keys()])].sort();
   for (const name of names) {
     const m = api.get(name);
@@ -256,7 +249,7 @@ export function buildContent(apiPath, outDir) {
     const wiki = wikiFile ? convertPage(read(wikiFile), { ...pages, subpages: "" }) : null;
     const ids = new Map();
     const source = inLibrary(m.path);
-    const items = m.items.map((it) => apiItem(it, pages, ids, source, linesOf));
+    const items = m.items.map((it) => apiItem(it, pages, ids, source));
     const route = `/reference/${name}`;
     writeJson(path.join(outDir, "reference", `${name}.json`), {
       name: m.name,

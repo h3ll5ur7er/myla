@@ -1,0 +1,44 @@
+return Vec2 { x: self.x + other.x, y: self.y + other.y }
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+return self.x == other.x && self.y == other.y
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+return (self.x + self.y) - (other.x + other.y)
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+return v.x + v.y                                          // 3k
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+let a = Pixel { at: Vec2 { x: 1, y: 1 }, color: Color.Red }
+    Red  enum Color { Red, Green, Blue }  (examples/traits.my)
+let b = Pixel { at: Vec2 { x: 1, y: 1 }, color: Color.Red }
+    Red  enum Color { Red, Green, Blue }  (examples/traits.my)
+let c = Pixel { at: Vec2 { x: 1, y: 1 }, color: Color.Blue }
+    Blue  enum Color { Red, Green, Blue }  (examples/traits.my)
+print(v.x)                                // 4
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+print(v.y)                                // 6
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)
+print(v.describe())                       // vec   (user trait method)
+    describe  impl Describe for Vec2: fun describe(self) -> str { return "vec" }  (examples/traits.my)
+print(Color.Green == Color.Green)         // true
+    Green  enum Color { Red, Green, Blue }  (examples/traits.my)
+    Green  enum Color { Red, Green, Blue }  (examples/traits.my)
+print(Color.Green == Color.Blue)          // false
+    Green  enum Color { Red, Green, Blue }  (examples/traits.my)
+    Blue  enum Color { Red, Green, Blue }  (examples/traits.my)
+let p = Pixel { at: Vec2 { x: 0, y: 0 }, color: Color.Red }
+    Red  enum Color { Red, Green, Blue }  (examples/traits.my)
+print(p == Pixel { at: Vec2 { x: 0, y: 0 }, color: Color.Red })   // true
+    Red  enum Color { Red, Green, Blue }  (examples/traits.my)
+print(vs.x)                               // 3
+    x  struct Vec2 { x: int, y: int }  (examples/traits.my)
+print(vs.y)                               // 4
+    y  struct Vec2 { x: int, y: int }  (examples/traits.my)

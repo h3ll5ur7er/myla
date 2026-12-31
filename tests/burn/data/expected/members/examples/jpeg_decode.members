@@ -1,0 +1,55 @@
+#test(Image { width: 2, height: 2, layout: Layout.Gray, data: [0u8, 255u8, 128u8, 40u8] })[["@ ", "=%"]]
+    Gray  pub enum Layout: Gray  (lib/std/image/image.my)
+#test(Image { width: 1, height: 1, layout: Layout.Rgb, data: [255u8, 255u8, 255u8] })[[" "]]
+    Rgb  pub enum Layout: Rgb  (lib/std/image/image.my)
+let gray = img.convert(Layout.Gray)
+    convert  impl<S: Sample> Image<S>: fun convert(self, layout: Layout) -> Image<S> {  (lib/std/image/image.my)
+    Gray  pub enum Layout: Gray  (lib/std/image/image.my)
+for y in 0..gray.height {
+    gray  let gray = img.convert(Layout.Gray)  (examples/jpeg_decode.my)
+    height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
+for v in gray.row(y) {
+    row  impl<S: Sample> Image<S>: fun row(self, y: int) -> [S] {  (lib/std/image/image.my)
+match jpeg.info(b) {
+    info  pub struct JpegMeta: pub fun info(b: [uint8]) -> Result<ImageInfo, ImageError> {  (lib/std/image/jpeg/jpeg.my)
+Ok(i) => print(f"{name}: {i.width}x{i.height} {i.layout}")
+    width  pub struct ImageInfo: width: int,  (lib/std/image/image.my)
+    height  pub struct ImageInfo: height: int,  (lib/std/image/image.my)
+    layout  pub struct ImageInfo: layout: Layout,  (lib/std/image/image.my)
+match jpeg.decode_with_meta(b) {
+    decode_with_meta  pub struct JpegMeta: pub fun decode_with_meta(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<(Image8, JpegMeta), ImageError> {  (lib/std/image/jpeg/jpeg.my)
+print(meta_line(m.orientation, m.density_unit, m.density_x, m.density_y, m.progressive))
+    orientation  pub struct JpegMeta: orientation: int,  (lib/std/image/jpeg/jpeg.my)
+    density_unit  pub struct JpegMeta: density_unit: int,  (lib/std/image/jpeg/jpeg.my)
+    density_x  pub struct JpegMeta: density_x: int,  (lib/std/image/jpeg/jpeg.my)
+    density_y  pub struct JpegMeta: density_y: int,  (lib/std/image/jpeg/jpeg.my)
+    progressive  pub struct JpegMeta: progressive: bool,  (lib/std/image/jpeg/jpeg.my)
+let upright = jpeg.apply_orientation(img, m.orientation)
+    apply_orientation  pub struct JpegMeta: pub fun apply_orientation<S: Sample>(img: Image<S>, o: int) -> Image<S> {  (lib/std/image/jpeg/jpeg.my)
+    orientation  pub struct JpegMeta: orientation: int,  (lib/std/image/jpeg/jpeg.my)
+if img.width <= 40 && img.height <= 40 {
+    width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
+    height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
+print(f"upright: {upright.width}x{upright.height}, the tip's colour {upright.color_at(4, 13)}")
+    width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
+    height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
+    color_at  impl<S: Sample> Image<S>: fun color_at(self, x: int, y: int) -> Color {  (lib/std/image/image.my)
+print(image.ansi(upright, 60))
+    ansi  impl Nearest: pub fun ansi<S: Sample>(img: Image<S>, columns: int) -> str {  (lib/std/image/image.my)
+let args = process.args()
+    args  pub fun args() -> [str] {  (lib/std/process.my)
+match fs.read_bytes(path) {
+    read_bytes  pub fun read_bytes(path: str) -> Result<[uint8], IoError> {  (lib/std/fs.my)
+show("the arrow", encoding.hex_decode(PICTURE).unwrap_or([]))
+    hex_decode  impl Format for EncodingError: pub fun hex_decode(s: str) -> Result<[uint8], EncodingError> {  (lib/std/encoding.my)
+    unwrap_or  impl<T, E> Result<T, E>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)
+let b = encoding.hex_decode(PICTURE).unwrap_or([])
+    hex_decode  impl Format for EncodingError: pub fun hex_decode(s: str) -> Result<[uint8], EncodingError> {  (lib/std/encoding.my)
+    unwrap_or  impl<T, E> Result<T, E>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)
+match jpeg.decode(b[:b.len() - 40]) {
+    decode  pub struct JpegMeta: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/jpeg/jpeg.my)
+Ok(img) => print(f"cut in the scan: still {img.width}x{img.height}, as libjpeg reads it")
+    width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
+    height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
+match jpeg.decode(b[:300]) {
+    decode  pub struct JpegMeta: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/jpeg/jpeg.my)
