@@ -227,7 +227,7 @@ no_front_matter = Il file non ha il front matter
 a_task_needs_a_title = Un’attività deve avere un titolo
 
 link_file = { $file } è un file: i file si apriranno in una versione futura
-link_heading = Un titolo di questa pagina: l’anteprima non sa ancora raggiungerlo
+link_heading = Questa pagina non ha questo titolo
 link_nothing = [[{ $target }]] non indica nessuna attività, pagina o file
 link_outside = { $target } è fuori dal repository: l’app non può aprire un browser
 

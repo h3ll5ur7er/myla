@@ -221,7 +221,7 @@ async fun the_wiki_s_tree_folds_and_opens_to_the_page() {
     assert(!t.exists(by.within(by.id("wiki-tree"), by.text("Keyboard"))))
     // a link to a subpage opens the folders above it
     var a = t.model()
-    let jobs = a.open_page("Guide/Keyboard", ui.context_for_tests())
+    let jobs = a.open_page("Guide/Keyboard", "", ui.context_for_tests())
     assert(a.tree.expanded == ["Guide"])
 }
 

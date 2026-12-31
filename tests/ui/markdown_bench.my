@@ -1,8 +1,9 @@
 // A long Markdown page (MYLA-1306): docs/Project/Decisions.md, the wiki's
 // biggest (about 3,500 lines, 330 kB, a table of 357 rows at its top):
 // the parse, the first frame (body, matching, layout, a full paint), a
-// wheel's notch (rebuild, pixels moved, the strip painted) and the rows
-// alive. A window of 700 by 500 points at scale 2 with the test font.
+// wheel's notch (rebuild, pixels moved, the strip painted) at the page's top
+// and in its middle, a message that changes nothing the page shows (`body`,
+// the matching, the layout: MYLA-1366) and the rows alive. A window of 700 by 500 points at scale 2 with the test font.
 // Natively:
 //
 //     build/myla build tests/ui/markdown_bench.my --stdlib lib -o /tmp/mb && /tmp/mb
@@ -57,7 +58,34 @@ fun main() {
     let alive = count(rt.element)
     rt.ui.scroll.px = 300.0
     rt.ui.scroll.py = 250.0
-    var notches: [int64] = []
+    let (top, worst, most) = notches(rt)
+    var middle = rt
+    var ui = middle.ui
+    let acts = ui.handle(middle.nodes, Event.Scroll(0.0, 1000.0), 2.0)
+    middle.ui = ui
+    middle.look_dirty = true
+    let there = middle.frame()
+    let (mid, mid_worst, mid_most) = notches(middle)
+    var messages: [int64] = []
+    for i in 0..60 {
+        middle.model_dirty = true
+        let a = time.now_ns()
+        let shown = middle.frame()
+        messages.push(time.now_ns() - a)
+    }
+    print(f"{source.len() / 1000} kB, {blocks.len()} blocks: parse {ms(p1 - p0)}; first frame {ms(t1 - t0)} ({alive} elements)")
+    print(f"a wheel's notch: median {ms(top)}, worst {ms(worst)}; in the middle {ms(mid)}, worst {ms(mid_worst)}; a message {ms(median(messages))}; elements alive at most {most.max(mid_most)}")
+}
+
+fun median(xs: [int64]) -> int64 {
+    return xs.sorted()[xs.len() / 2]
+}
+
+// Sixty notches down from where `on` is: the median, the worst, the most
+// elements alive.
+fun notches(on: Runtime<Page, str, ()>) -> (int64, int64, int) {
+    var rt = on
+    var took: [int64] = []
     var most = 0
     for i in 0..60 {
         var ui = rt.ui
@@ -66,9 +94,8 @@ fun main() {
         rt.look_dirty = true
         let a = time.now_ns()
         let shown = rt.frame()
-        notches.push(time.now_ns() - a)
+        took.push(time.now_ns() - a)
         most = most.max(count(rt.element))
     }
-    let sorted = notches.sorted()
-    print(f"{source.len() / 1000} kB, {blocks.len()} blocks: parse {ms(p1 - p0)}; first frame {ms(t1 - t0)} ({alive} elements); a wheel's notch: median {ms(sorted[sorted.len() / 2])}, worst {ms(sorted[^1])}; elements alive at most {most}")
+    return (median(took), took.sorted()[^1], most)
 }

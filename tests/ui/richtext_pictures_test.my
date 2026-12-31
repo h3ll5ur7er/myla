@@ -7,8 +7,9 @@
 // baseline. `build/myla test tests/ui/richtext_pictures_test.my --stdlib
 // lib --native`; `MYLA_PIN_PICTURES=1` accepts new pictures.
 
+import std.test as t
 import ui
-from ui import by, Model, Context, Job, View, TestApp, Theme, light, dark, vstack, rich_text, span, markdown
+from ui import by, Model, Context, Job, View, TestApp, Role, Theme, light, dark, vstack, rich_text, span, markdown
 
 const PAGE: str = "## A sample page\n\nText with *emphasis*, **strong**, ~~struck~~, `code` and a [link](https://example.org), a [[Wiki/Page]].\n\n- one\n  - nested **two**\n- [x] ticked\n- [ ] open\n\n1. first\n2. second\n\n> A quote that is long enough to wrap onto a second line.\n\n---\n\n| Name | Count | Note |\n|:--|--:|:-:|\n| apples | 12 | a cell long enough to wrap |\n| pears | 3 | ok |\n\n```myla\nfun main() {\n    print(1)\n}\n```\n\n<details>raw</details>\n"
 
@@ -80,4 +81,34 @@ fun a_sample_page_dark_1x() {
 fun spans_on_one_baseline_2x() {
     var a = ui.test(Spans { n: 0 }, ()).size(300, 120).scale(2.0)
     a.expect_picture("pictures/rich-spans-2x.png")
+}
+
+// Up a page from a row never seen before: the rows above it are measured
+// as they are built, a third as high as estimated, and what is drawn is
+// moved, not drawn again (MYLA-1443).
+#test
+async fun scrolling_up_into_rows_not_measured_paints_the_strip_that_comes_in() {
+    var sb = StringBuilder()
+    for i in 0..200 {
+        sb.append(f"ếểệễềờởỡợớếểệễềờởỡợớếểệễềờởỡợớếểệễềờởỡợớ {i}\n\n")
+    }
+    for k in [1.0, 2.0] {
+        var a = ui.test(Doc { source: sb.build() }, ()).size(320, 240).scale(k)
+        await a.scroll(by.role(Role.ScrollView), 0.0, 60.0)
+        let first = a.picture()
+        for step in 0..8 {
+            await a.scroll(by.role(Role.ScrollView), 0.0, -0.5)
+            a.fresh()
+            t.expect_eq(a.rt.blits.len(), 1)
+            var painted = 0
+            for r in a.rt.damage {
+                painted += r.w * r.h
+            }
+            let most = ((320.0 * k) * (80.0 * k)) as int
+            t.expect(painted <= most, f"scale {k}, step {step}: {painted} pixels painted, more than {most}")
+            let moved = a.picture()
+            a.rt.full = true
+            t.expect(moved == a.picture(), f"scale {k}, step {step}: not what a full repaint draws")
+        }
+    }
 }

@@ -12,7 +12,9 @@
 // `RowHeights` is the rest of a list's state: the width and environment
 // the heights hold for, the heights by key (so they follow the items when
 // items come or go), the keys of the rows built last, the row to bring
-// into view, the corrections made under the anchor (ui/list.my).
+// into view, the corrections made under the anchor (ui/list.my). A Markdown
+// page's rows have an estimate each: their index is made of those as if
+// they were measured (ui/richtext.my, `DocState`).
 
 import std.list as list_m
 

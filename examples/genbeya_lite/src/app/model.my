@@ -321,22 +321,25 @@ impl App {
         self.sidebar.section = sidebar.Section.Board
     }
 
-    // The page `p` opened in the wiki: its file read by the page's job.
-    fun open_page(var self, p: str, cx: Context<Msg, ()>) -> [Job] {
+    // The page `p` opened in the wiki at its heading `heading` ("": its top):
+    // its file read by the page's job.
+    fun open_page(var self, p: str, heading: str, cx: Context<Msg, ()>) -> [Job] {
         self.notice = Label.Plain("")
         self.sidebar.section = sidebar.Section.Wiki
         self.tree.reveal(p)
         self.page.names_nothing = self.names_nothing()
         let title = self.pages.find((pg) => pg.path == p).map<str>((pg) => pg.title).unwrap_or(p)
         let rel = path.join(self.settings.wiki_root, p + ".md")
-        return self.page.update(wiki_page.Msg.Open(p, title, self.root, rel), cx.map(Msg.Page))
+        let jobs = self.page.update(wiki_page.Msg.Open(p, title, self.root, rel), cx.map(Msg.Page))
+        self.page.editor.go_to(heading)
+        return jobs
     }
 
     // Where a link or a reference leads, gone to.
     fun follow(var self, target: str, cx: Context<Msg, ()>) -> [Job] {
         match link_destination(self.settings.prefix, self.tasks, self.pages, exists_below(self.root), target) {
             Task(key) => { return self.go(Place.Board(key), cx) }
-            Page(p) => { return self.go(Place.Wiki(p), cx) }
+            Page(p, heading) => { return self.go(Place.Wiki(p, heading), cx) }
             Stay(why) => { self.notice = Label.Said(why) }
         }
         return []
@@ -408,7 +411,7 @@ impl App {
                 jobs.extend(self.after_editors(cx))
                 return jobs
             }
-            OpenPage(p) => { return self.go(Place.Wiki(p), cx) }
+            OpenPage(p) => { return self.go(Place.Wiki(p, ""), cx) }
             Expand(ks) => { self.tree.expanded = ks }
             Page(m) => {
                 if m == wiki_page.Msg.New {

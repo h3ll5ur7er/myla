@@ -18,8 +18,8 @@ import ui
 import msg as tr
 from ui import Label
 from std.i18n import Message
-from ui import Model, Context, Job, View, Action, Color, INFINITY, vstack, hstack, text, spacer, button, picker, menu_picker, circle, markdown, text_editor, constant, split
-from core.body import Shown, shown_of, file_line, marked
+from ui import Model, Context, Job, View, Action, Color, LinkLook, link_look, INFINITY, vstack, hstack, text, spacer, button, picker, menu_picker, circle, markdown, text_editor, constant, split
+from core.body import shown_of, file_line, is_external
 from core.task import tick, box_of
 from core.frontmatter import lines_of
 from core.store import Stamp, SaveError, save_patiently
@@ -70,10 +70,12 @@ pub struct State {
     base: str,
     // the text being edited; unsaved while it isn't `base`
     source: str,
-    // what the rendering shows: the source as it was at the last pause,
-    // and the Markdown made of it once (`show`), not at every rebuild
+    // what the rendering shows: the source as it was at the last pause
     shown: str,
-    rendered: Shown,
+    // the heading the rendering was last asked to show ("": the page's top),
+    // and how many times it was asked (`go_to`)
+    heading: str,
+    visits: int,
     mode: Mode,
     // the file's text on disk when it changed under unsaved changes (the
     // banner's comparison of the two is its own, `conflict_view`'s state)
@@ -90,7 +92,7 @@ pub struct State {
 }
 
 pub fun closed() -> State {
-    return State { root: "", path: "", task: false, base: "", source: "", shown: "", rendered: Shown { text: "", start: 0 },
+    return State { root: "", path: "", task: false, base: "", source: "", shown: "", heading: "", visits: 0,
                    mode: Mode.Rendered, theirs: None,
                    edits: 0, saving: false, news: Label.Plain(""), names_nothing: (t) => false, out: [] }
 }
@@ -138,16 +140,13 @@ impl State {
     fun loaded(var self, text: str) {
         self.base = text
         self.source = text
-        self.show(text)
+        self.shown = text
     }
 
-    // `text` as the rendering's: its body with the references that name
-    // nothing struck, made here once rather than in `body` at every
-    // rebuild (a keystroke rebuilds the window).
-    fun show(var self, text: str) {
-        self.shown = text
-        let s = shown_of(text, self.task)
-        self.rendered = Shown { text: marked(s.text, self.names_nothing), start: s.start }
+    // The rendering brought to its heading `heading`, or to its top for "".
+    fun go_to(var self, heading: str) {
+        self.heading = heading
+        self.visits += 1
     }
 
     // Whether the source has changes not saved.
@@ -166,7 +165,7 @@ impl State {
     fun took(var self, text: str, news: Label) {
         self.base = text
         self.source = text
-        self.show(text)
+        self.shown = text
         self.theirs = None
         self.news = news
         self.out.push(Out.Wrote(text))
@@ -219,7 +218,7 @@ impl Model<Msg, ()> for State {
             Toggle => { self.mode = if self.mode == Mode.Rendered { Mode.Source } else { Mode.Rendered } }
             Paused(n) => {
                 if n == self.edits {
-                    self.show(self.source)
+                    self.shown = self.source
                 }
             }
             OnDisk(r) => {
@@ -240,10 +239,10 @@ impl Model<Msg, ()> for State {
                 if self.shown != self.source {
                     // ticked in a rendering about to change: it follows the
                     // source now, and the tick is dropped
-                    self.show(self.source)
+                    self.shown = self.source
                     return []
                 }
-                let line = file_line(self.rendered, n)
+                let line = file_line(shown_of(self.shown, self.task), n)
                 let lines = lines_of(self.source)
                 if line < 0 || line >= lines.len() {
                     return []
@@ -257,7 +256,7 @@ impl Model<Msg, ()> for State {
                 if self.dirty() {
                     // among unsaved changes, the tick is one more
                     self.source = ticked
-                    self.show(ticked)
+                    self.shown = ticked
                     return []
                 }
                 return [self.saving_job(ticked, cx)]
@@ -299,7 +298,7 @@ impl Model<Msg, ()> for State {
                     self.took(t, Label.Said(tr.reverted()))
                 } else {
                     self.source = self.base
-                    self.show(self.base)
+                    self.shown = self.base
                     self.news = Label.Plain("")
                 }
             }
@@ -354,9 +353,18 @@ impl State {
             .verbatim()
     }
 
-    // The rendering of `shown`: references that name nothing struck.
+    // The rendering of `shown`: references that name nothing struck. One
+    // for each visit: the heading asked for again is scrolled to again.
     fun rendering(self, cx: Context<Msg, ()>) -> View {
-        return markdown(self.rendered.text, on_link: (t) => cx.send(.Link(t)), on_tick: (n) => cx.send(.Tick(n)))
+        let nothing = self.names_nothing
+        return markdown(
+            shown_of(self.shown, self.task).text,
+            on_link: (t) => cx.send(.Link(t)),
+            on_tick: (n) => cx.send(.Tick(n)),
+            link_style: (t) => look_of(t, nothing),
+            anchor: self.heading
+        )
+            .key(f"{self.path} {self.visits}")
             .id("rendered")
             .verbatim()
     }
@@ -399,6 +407,15 @@ impl State {
             }
         }
     }
+}
+
+// How a link to `target` looks: one that leads out of the repository says
+// where to, one that names nothing (`nothing`) is struck and says so.
+fun look_of(target: str, nothing: (str) -> bool) -> LinkLook {
+    if is_external(target) {
+        return link_look().tooltip(target)
+    }
+    return if nothing(target) { link_look().strike().tooltip(tr.link_nothing(target)) } else { link_look() }
 }
 
 // The mode picker's width in `e`: 130 points, or the longest mode's word

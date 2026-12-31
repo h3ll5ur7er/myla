@@ -365,6 +365,16 @@ struct Layouter {
     has_word: bool,
 }
 
+// The hyphen's glyph that `last`, a line's last item, shows for the soft
+// hyphen `c` at byte `off`; -1 for none.
+#test(Item { off: 4, glyph: 7, x: 0.0, stop: true }, '\u{AD}', 4)[7]
+#test(Item { off: 4, glyph: -1, x: 0.0, stop: true }, '\u{AD}', 4)[-1]
+#test(Item { off: 4, glyph: 7, x: 0.0, stop: true }, 'a', 4)[-1]
+#test(Item { off: 4, glyph: 7, x: 0.0, stop: true }, '\u{AD}', 9)[-1]
+fun hyphen_kept(last: Item, c: char, off: int) -> int {
+    return if c == '\u{AD}' && last.off == off { last.glyph } else { -1 }
+}
+
 impl Layouter {
     // The kerning of a pair of glyph codes in pixels: 0 across faces.
     fun kern(self, a: int, b: int) -> float64 {
@@ -613,8 +623,11 @@ impl Layouter {
             tf.push(-1)
         }
         var j = tn - 1
+        // (a hyphen that a soft one shows at the line's end stays there)
+        let next = if k + 1 < self.recs.len() { self.recs[k + 1].first } else { self.items.len() }
+        let hyphen = if tn > 0 && next > self.recs[k].first { hyphen_kept(self.items[next - 1], cs[t1 - 1], offs[t1 - 1]) } else { -1 }
         while j >= 0 {
-            let g = self.cut_glyph(cs[t0 + j])
+            let g = if j == tn - 1 && hyphen >= 0 { hyphen } else { self.cut_glyph(cs[t0 + j]) }
             if g < 0 {
                 tw[j] = tw[j + 1]
                 tf[j] = tf[j + 1]
@@ -700,7 +713,7 @@ impl Layouter {
             prev = g
         }
         for i in ts..t1 {
-            let g = self.cut_glyph(cs[i])
+            let g = if i == t1 - 1 && hyphen >= 0 { hyphen } else { self.cut_glyph(cs[i]) }
             pen += self.kern_or_none(prev, g)
             items.push(Item { off: offs[i], glyph: g, x: pen, stop: i == ts || self.cluster[i] })
             pen += self.adv(g)

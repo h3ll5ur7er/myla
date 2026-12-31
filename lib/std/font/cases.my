@@ -372,6 +372,14 @@ fun soft_hyphens() {
     let l = layout(tiny12(), "AB\u{AD}AB", 10.0, opts.with_max_width(25.0))
     assert(l.glyphs.map((g) => (g.glyph, g.x, g.offset)) == [(2, 0.0f32, 0), (3, 9.5f32, 1), (1, 19.5f32, 2), (2, 0.0f32, 4), (3, 9.5f32, 5)])
     assert(l.caret(2) == (19.5f32, 0.0f32, 12.0f32) && l.caret(4) == (0.0f32, 12.0f32, 12.0f32))
+    // a line wider than the width, cut at its start or in its middle, ends
+    // with its hyphen (an ellipsis is three dots here, of 6 each), which
+    // counts; cut at its end it doesn't
+    let cut = (m: Truncation, w: float32) => lines_and_hyphens("AAAA\u{AD}CC", opts.with_max_width(w).with_truncation(m))
+    assert(cut(.Start, 35.0) == ([(0, 6, 30.5f32), (6, 8, 20.0f32)], [(4, 28.0f32)]))
+    assert(cut(.Start, 30.0) == ([(0, 6, 20.5f32), (6, 8, 20.0f32)], [(4, 18.0f32)]))
+    assert(cut(.Middle, 41.0) == ([(0, 6, 40.5f32), (6, 8, 20.0f32)], [(4, 38.0f32)]))
+    assert(cut(.End, 41.0) == ([(0, 6, 38.0f32), (6, 8, 20.0f32)], []))
     // a font without a hyphen breaks there all the same
     let bare = layout(tiny(), "AA\u{AD}AA", 10.0, opts.with_max_width(39.0))
     assert(bare.lines == 2 && bare.glyphs.len() == 4)

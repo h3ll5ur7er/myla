@@ -208,7 +208,7 @@ no_front_matter = Die Datei hat kein Front Matter
 a_task_needs_a_title = Eine Aufgabe braucht einen Titel
 
 link_file = { $file } ist eine Datei: Dateien öffnet erst eine spätere Version
-link_heading = Eine Überschrift dieser Seite: Die Darstellung kann noch nicht dorthin blättern
+link_heading = Diese Seite hat keine solche Überschrift
 link_nothing = [[{ $target }]] verweist auf keine Aufgabe, Seite oder Datei
 link_outside = { $target } liegt ausserhalb des Repositorys: Die App kann keinen Browser öffnen
 
