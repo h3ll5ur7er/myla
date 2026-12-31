@@ -1,19 +1,20 @@
 // repl.my -- `myla repl`, the interactive interpreter (MYLA-82).
 //
-// A session is a program text: the declarations typed so far, then a
-// function `__repl` (async, so an input may `await`) whose body holds the statements typed so far, each
-// input in a block nested in the previous one's (so a later `let` may shadow
-// an earlier name). Every input is checked as part of that text, but only
-// its own statements run, in a scope holding the session's variables: what
-// ran before isn't run again. The child tasks an input starts (`async let`)
-// end with it; a later input may still `await` their results. A declaration (an input starting with `fun`,
-// `actor`, `import`, ...) joins the declarations; a final expression's
-// value is shown as Myla source would write it. An input continues while it
-// has an open bracket. Errors are reported against the input's own lines and
-// leave the session as it was. The prompts go to stderr, values and the
-// program's output to stdout. On a terminal each line is edited with
-// std.term's `Editor` (moves, deletes, history, Ctrl-C to drop the input,
-// MYLA-350); from a pipe or a file, lines are read as they are.
+// A session is a program text: the declarations typed so far, then a function
+// `__repl` (async, so an input may `await`) whose body holds the statements
+// typed so far, each input in a block nested in the previous one's (so a
+// later `let` may shadow an earlier name). Every input is checked as part of
+// that text, but only its own statements run, in a scope holding the
+// session's variables: what ran before isn't run again. The child tasks an
+// input starts (`async let`) end with it; a later input may still `await`
+// their results. A declaration (an input starting with `fun`, `actor`,
+// `import`, ...) joins the declarations; a final expression's value is shown
+// as Myla source would write it. An input continues while it has an open
+// bracket. Errors are reported against the input's own lines and leave the
+// session as it was. The prompts go to stderr, values and the program's
+// output to stdout. On a terminal each line is edited with std.term's
+// `Editor` (moves, deletes, history, Ctrl-C to drop the input, MYLA-350);
+// from a pipe or a file, lines are read as they are.
 
 from std.io import stdin, eprint, eprintln
 from std.num import format_float

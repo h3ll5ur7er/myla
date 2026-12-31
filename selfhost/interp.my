@@ -2,10 +2,11 @@
 //
 // Runs a type-checked program produced by `build_checker_decls` (checker.my).
 // Integer arithmetic past a type's width is the runtime error `integer
-// overflow` (D175); structs/tuples/enums/lists/maps have value semantics (copied on bind,
-// assign, argument passing, return, and construction). Type information the
-// runtime needs (integer widths, print/format rendering, casts) comes from the
-// checker's `resolved` side table, keyed by AST node id.
+// overflow` (D175); structs/tuples/enums/lists/maps have value semantics
+// (copied on bind, assign, argument passing, return, and construction). Type
+// information the runtime needs (integer widths, print/format rendering,
+// casts) comes from the checker's `resolved` side table, keyed by AST node
+// id.
 
 from .ast import Expr, ExprKind, Stmt, StmtKind, Block, Decl, DeclKind, FunData, Param, MatchArm, Pattern, PatternKind, FieldPat, BindElem, ExprOrBlock, ElseTail, FieldInit, MapEntry, Attribute, TypeExpr, TypeKind, TypeParam, bind_elems, names_in_expr, names_in_block, Expected, expected_failure, is_unread_body
 from .tokens import SrcSpan, no_span
@@ -192,8 +193,9 @@ fun task_of(scopes: [RtFrame], conts: [Cont]) -> Task {
 }
 
 // The name a REPL's input binds its last expression's value to while it runs
-// as a task (`run_session`): no program can spell it.
-const SHOWN: str = "(shown)"
+// as a task (`run_session`): as the normalizer's temporaries (`%aw1`), no
+// name a program can spell.
+const SHOWN: str = "%shown"
 
 // What the REPL shows of the value `v`: nothing of `()`.
 #test(Value.VUnit)[None]
@@ -1088,20 +1090,30 @@ impl Interp {
         self.session = Some(scope)
         self.first_task([scope], [Cont.KScope, Cont.KStmts(whole.stmts, 0)])
         let v = self.run_tasks()
-        var after = scope
-        match self.session { Some(f) => { after = f }, None => {} }
+        var left = scope
+        match self.session { Some(f) => { left = f }, None => {} }
         self.session = None
+        // the program's names go on, not the normalizer's, whose values
+        // would live as long as the session
+        var after = scope
+        after.names = []
+        after.vals = []
         var shown: Option<Value> = None
-        let n = after.names.len()
-        if n > 0 && after.names[n - 1] == SHOWN {
-            shown = shown_value(after.vals[n - 1])
-            after.names.pop()
-            after.vals.pop()
+        var i = 0
+        while i < left.names.len() {
+            if left.names[i] == SHOWN {
+                shown = shown_value(left.vals[i])
+            } else if left.names[i][0] != '%' {
+                after.names.push(left.names[i])
+                after.vals.push(left.vals[i])
+            }
+            i = i + 1
         }
         self.scopes = [after]
         return shown
     }
 
+    // The session's handles taken over from the input before, and given on.
     fun take_kept(var self, k: Kept) {
         self.actors = k.actors
         self.tasks = k.tasks

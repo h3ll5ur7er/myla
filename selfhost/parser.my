@@ -321,7 +321,7 @@ fun has_kind(ks: [TokenKind], k: TokenKind) -> bool {
 
 // `opens`, the brackets open while skipping tokens, after `k`: an opening
 // one is pushed; a closing one pops back to its partner, or is ignored
-// without one (parser.py: _nest).
+// without one.
 #test([TokenKind.LBRACE], TokenKind.LPAREN)[[TokenKind.LBRACE, TokenKind.LPAREN]]
 #test([TokenKind.LBRACE, TokenKind.LPAREN], TokenKind.RBRACE)[[]]
 #test([TokenKind.LBRACE], TokenKind.RPAREN)[[TokenKind.LBRACE]]
@@ -693,7 +693,7 @@ impl Parser {
         return k == TokenKind.NEWLINE || k == TokenKind.SEMI
     }
 
-    // Skip from the error to where a `mode` can begin (parser.py: _sync). The
+    // Skip from the error to where a `mode` can begin. The
     // brackets opened since `start` and not closed are tracked, so a
     // construct spanning lines is skipped whole. It stops at EOF; at a line
     // starting a declaration (for a member or a declaration only with no
