@@ -216,7 +216,7 @@ lib/ui/features.my 0 0
 lib/ui/fonts.my 7 12
 lib/ui/geometry.my 22 28
 lib/ui/heights.my 5 6
-lib/ui/host.my 17 29
+lib/ui/host.my 18 30
 lib/ui/ibus.my 6 21
 lib/ui/lang.my 10 23
 lib/ui/layout.my 6 21
