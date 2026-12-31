@@ -43,6 +43,11 @@ pub struct Symbol {
     params: [int32],
 }
 
+// The range of what stands nowhere in its file.
+pub fun no_range() -> Range {
+    return Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }
+}
+
 pub fun range_eq(a: Range, b: Range) -> bool {
     return a.start.line == b.start.line && a.start.character == b.start.character && a.end.line == b.end.line && a.end.character == b.end.character
 }
@@ -136,24 +141,27 @@ pub fun outline(source: str) -> Option<[Symbol]> {
     return Some(outline_parsed(source, toks, parsed.program))
 }
 
-// The symbols of a module another file imports: its outline, or where a
-// function's body doesn't lex or parse, the outline of the rest, its bodies
-// skipped as the compiler reads a library's (D179), so that one broken
-// body doesn't take every member of its module from hover and completion
-// (MYLA-710's follow-up). None when the declarations don't parse either.
-#test("pub fun f() -> int {\n    let = 1\n}\n\npub fun g() -> int {\n    return 2\n}\n")[Some([Symbol { name: "f", kind: SymKind.Function, detail: "pub fun f() -> int", range: Range { start: Pos { line: 0, character: 4 }, end: Pos { line: 2, character: 1 } }, selection: Range { start: Pos { line: 0, character: 8 }, end: Pos { line: 0, character: 9 } }, parent: -1, params: [] }, Symbol { name: "g", kind: SymKind.Function, detail: "pub fun g() -> int", range: Range { start: Pos { line: 4, character: 4 }, end: Pos { line: 6, character: 1 } }, selection: Range { start: Pos { line: 4, character: 8 }, end: Pos { line: 4, character: 9 } }, parent: -1, params: [] }])]
+fun imports_of(p: Program) -> [Decl] {
+    return p.decls.filter((d) => match d.kind {
+        DeclKind.ImportDecl(path, items, alias, is_pub) => true
+        _ => false
+    })
+}
+
+// The symbols of a module another file imports, and its own import
+// declarations: its functions' bodies are skipped, as the compiler reads a
+// library (D179). So one body that doesn't parse doesn't take every member of
+// its module from hover and completion (MYLA-710's follow-up), and a module
+// costs a third of a whole parse. None when the declarations don't parse.
+#test("pub fun f() -> int {\n    let = 1\n}\n\npub fun g() -> int {\n    return 2\n}\n")[Some(([Symbol { name: "f", kind: SymKind.Function, detail: "pub fun f() -> int", range: Range { start: Pos { line: 0, character: 4 }, end: Pos { line: 2, character: 1 } }, selection: Range { start: Pos { line: 0, character: 8 }, end: Pos { line: 0, character: 9 } }, parent: -1, params: [] }, Symbol { name: "g", kind: SymKind.Function, detail: "pub fun g() -> int", range: Range { start: Pos { line: 4, character: 4 }, end: Pos { line: 6, character: 1 } }, selection: Range { start: Pos { line: 4, character: 8 }, end: Pos { line: 4, character: 9 } }, parent: -1, params: [] }], []))]
 #test("pub fun f( {\n}\n")[None]
-pub fun module_outline(source: str) -> Option<[Symbol]> {
-    match outline(source) {
-        Some(s) => { return Some(s) },
-        None => {},
-    }
+pub fun module_outline(source: str) -> Option<([Symbol], [Decl])> {
     let toks = match lex_lazy(source) {
         Ok(r) => r.0,
         Err(d) => { return None },
     }
     return match parse_source_lazy(source, 0) {
-        Ok(lp) => Some(outline_parsed(source, toks, lp.parsed.program)),
+        Ok(lp) => Some((outline_parsed(source, toks, lp.parsed.program), imports_of(lp.parsed.program))),
         Err(d) => None,
     }
 }
@@ -385,18 +393,23 @@ fun type_params_str(tps: [TypeParam]) -> str {
     for tp in tps {
         if i > 0 { sb.append(", ") }
         sb.append(tp.name)
-        var j = 0
-        for b in tp.bounds {
-            if j == 0 { sb.append(": ") } else { sb.append(" + ") }
-            sb.append(b)
-            // a generic trait's arguments, `I: Iterator<T>` (D171)
-            if j < tp.bound_args.len() && tp.bound_args[j].len() > 0 { sb.append("<" + type_list(tp.bound_args[j]) + ">") }
-            j = j + 1
-        }
+        if tp.bounds.len() > 0 { sb.append(": " + bounds_str(tp)) }
         i = i + 1
     }
     sb.append(">")
     return sb.build()
+}
+
+// A type parameter's bounds, `Iterator<T> + Eq` (a generic trait's with its
+// arguments, D171), "" for none.
+#test(TypeParam { line: 1, col: 1, sp: no_span(), name: "I", bounds: ["Iterator", "Eq"], bound_args: [[type_expr_of("T")], []] })["Iterator<T> + Eq"]
+pub fun bounds_str(tp: TypeParam) -> str {
+    var out: [str] = []
+    for i in 0..tp.bounds.len() {
+        let args = if i < tp.bound_args.len() && tp.bound_args[i].len() > 0 { "<" + type_list(tp.bound_args[i]) + ">" } else { "" }
+        out.push(tp.bounds[i] + args)
+    }
+    return out.join(" + ")
 }
 
 // `pub struct Box<T>`: a type declaration's header.

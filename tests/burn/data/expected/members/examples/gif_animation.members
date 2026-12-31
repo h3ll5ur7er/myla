@@ -9,13 +9,10 @@
 63:21 H  const H: int = 8  (examples/gif_animation.my)
 64:25 W  const W: int = 20  (examples/gif_animation.my)
 65:21 set_color  impl<S: Sample> Image<S>: fun set_color(var self, x: int, y: int, c: Color) {  (lib/std/image/image.my)
-68:16 push  ?
 68:87 Unspecified  pub enum Disposal: Unspecified  (lib/std/image/gif.my)
 70:74 rgba  impl<S: Sample> Pixels<S>: pub fun rgba(r: uint8, g: uint8, b: uint8, a: uint8) -> Color {  (lib/std/image/image.my)
 71:20 encode_all  impl Canvas: pub fun encode_all(a: Animation, dither: bool = true) -> [uint8] {  (lib/std/image/gif.my)
-72:19 len  ?
 72:36 frames  pub struct Animation: frames: [Frame],  (lib/std/image/gif.my)
-72:43 len  ?
 74:15 decode_all  impl Reader: pub fun decode_all(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Animation, ImageError> {  (lib/std/image/gif.my)
 74:38 MAX_PIXELS  pub const MAX_PIXELS: int64 = 0x10000000  (lib/std/image/image.my)
 76:33 loops  pub struct Animation: loops: int,  (lib/std/image/gif.my)
@@ -23,22 +20,19 @@
 78:38 x  pub struct Frame: x: int,  (lib/std/image/gif.my)
 78:45 y  pub struct Frame: y: int,  (lib/std/image/gif.my)
 78:53 image  pub struct Frame: image: Image8,  (lib/std/image/gif.my)
-78:59 width  ?
+78:59 width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
 78:69 image  pub struct Frame: image: Image8,  (lib/std/image/gif.my)
-78:75 height  ?
+78:75 height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
 78:87 delay_ms  pub struct Frame: delay_ms: int,  (lib/std/image/gif.my)
 78:104 disposal  pub struct Frame: disposal: Disposal,  (lib/std/image/gif.my)
 80:29 composite  impl Reader: pub fun composite(a: Animation) -> [Image8] {  (lib/std/image/gif.my)
 81:50 composite  impl Reader: pub fun composite(a: Animation) -> [Image8] {  (lib/std/image/gif.my)
-82:36 len  ?
 83:25 H  const H: int = 8  (examples/gif_animation.my)
 85:29 W  const W: int = 20  (examples/gif_animation.my)
-86:34 color_at  ?
-87:24 append  ?
-87:42 r  ?
-87:54 g  ?
-89:26 build  ?
+86:34 color_at  impl<S: Sample> Image<S>: fun color_at(self, x: int, y: int) -> Color {  (lib/std/image/image.my)
+87:42 r  pub struct Color: r: uint8,  (lib/std/image/image.my)
+87:54 g  pub struct Color: g: uint8,  (lib/std/image/image.my)
 95:15 info  impl Reader: pub fun info(b: [uint8]) -> Result<ImageInfo, ImageError> {  (lib/std/image/gif.my)
-96:35 width  ?
-96:45 height  ?
-96:57 frames  ?
+96:35 width  pub struct ImageInfo: width: int,  (lib/std/image/image.my)
+96:45 height  pub struct ImageInfo: height: int,  (lib/std/image/image.my)
+96:57 frames  pub struct ImageInfo: frames: int,  (lib/std/image/image.my)

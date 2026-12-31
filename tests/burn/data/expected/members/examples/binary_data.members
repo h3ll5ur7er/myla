@@ -1,7 +1,6 @@
 11:19 writer  pub struct ByteWriter: pub fun writer() -> ByteWriter {  (lib/std/bytes.my)
 12:7 put_str  impl ByteWriter: fun put_str(var self, s: str) {  (lib/std/bytes.my)
 13:7 put_u32_be  impl ByteWriter: fun put_u32_be(var self, v: uint32) {  (lib/std/bytes.my)
-13:26 len  ?
 14:7 put_bytes  impl ByteWriter: fun put_bytes(var self, b: [uint8]) {  (lib/std/bytes.my)
 15:14 finish  impl ByteWriter: fun finish(self) -> [uint8] {  (lib/std/bytes.my)
 23:19 reader  pub struct ByteReader: pub fun reader(data: [uint8]) -> ByteReader {  (lib/std/bytes.my)
@@ -9,7 +8,6 @@
 26:21 take  impl ByteReader: fun take(var self, n: int) -> Option<[uint8]> {  (lib/std/bytes.my)
 27:21 u32_be  impl ByteReader: fun u32_be(var self) -> Option<uint32> {  (lib/std/bytes.my)
 29:25 take  impl ByteReader: fun take(var self, n: int) -> Option<[uint8]> {  (lib/std/bytes.my)
-30:13 push  ?
 30:25 to_str  pub fun to_str(b: [uint8]) -> str {  (lib/std/bytes.my)
 39:19 msb_writer  pub struct MsbBitWriter: pub fun msb_writer() -> MsbBitWriter {  (lib/std/bytes.my)
 41:11 put_bits  impl MsbBitWriter: fun put_bits(var self, v: uint32, k: int) {  (lib/std/bytes.my)
@@ -17,12 +15,7 @@
 50:19 msb_reader  pub struct MsbBitReader: pub fun msb_reader(data: [uint8], start: int = 0) -> MsbBitReader {  (lib/std/bytes.my)
 52:17 n  fun unpack5(b: [uint8], n: int) -> Option<[int]> {  (examples/binary_data.my)
 53:19 bits  impl MsbBitReader: fun bits(var self, k: int) -> Option<uint32> {  (lib/std/bytes.my)
-54:13 push  ?
 61:36 from_str  pub fun from_str(s: str) -> [uint8] {  (lib/std/bytes.my)
 61:54 concat  impl<T> [T]: fun concat(self, other: [T]) -> [T] {  (lib/std/list.my)
-62:19 len  ?
 63:40 unwrap_or  impl<T> Option<T>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)
-64:33 len  ?
-66:47 len  ?
 66:54 unwrap_or  impl<T> Option<T>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)
-70:29 len  ?

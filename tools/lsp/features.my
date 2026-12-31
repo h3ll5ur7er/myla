@@ -72,6 +72,7 @@ pub fun index_identifiers(lines: [str], toks: [Token]) -> [str: [Range]] {
 #test("get", SymKind.Function, "fun get() -> int")["fun get() -> int"]
 #test("x", SymKind.Field, "int")["x: int"]
 #test("n", SymKind.Field, "priv int")["priv n: int"] // a `priv` field (D395)
+#test("n", SymKind.Field, "state n: int")["state n: int"] // a view's (D419)
 #test("B", SymKind.EnumMember, "(int)")["B(int)"]
 pub fun render(name: str, kind: SymKind, detail: str) -> str {
     return match kind {
@@ -82,7 +83,7 @@ pub fun render(name: str, kind: SymKind, detail: str) -> str {
         SymKind.Interface => detail,
         SymKind.Impl => detail,
         SymKind.EnumMember => name + detail,
-        SymKind.Field => if is_priv_detail(detail) { "priv " + name + ": " + without_priv(detail) } else { name + ": " + detail },
+        SymKind.Field => if is_priv_detail(detail) { "priv " + name + ": " + without_priv(detail) } else if detail.starts_with("state ") { detail } else { name + ": " + detail },
         SymKind.Constant => "const " + name + ": " + detail,
         SymKind.TypeAlias => "typealias " + name + " = " + detail,
     }

@@ -5,23 +5,23 @@
 54:24 name  struct Settings: name: str,  (examples/ui_settings.my)
 54:37 theme  impl Settings: fun theme(self) -> str {  (examples/ui_settings.my)
 54:89 text_size  struct Settings: text_size: float,  (examples/ui_settings.my)
-61:43 Leading  ?
+61:43 Leading  pub enum HAlign { Leading, Center, Trailing }  (lib/ui/geometry.my)
 63:14 font  impl View: fun font(self, f: Font) -> View {  (lib/ui/view.my)
-63:20 Headline  ?
+63:20 Headline  pub enum Font: Headline  (lib/ui/theme.my)
 64:14 foreground  impl View: fun foreground(self, c: Color) -> View {  (lib/ui/view.my)
-64:26 SecondaryText  ?
-65:40 Leading  ?
+64:26 SecondaryText  pub enum Color: SecondaryText  (lib/ui/theme.my)
+65:40 Leading  pub enum HAlign { Leading, Center, Trailing }  (lib/ui/geometry.my)
 66:14 padding  impl View: fun padding(self, all: int = 8, h: int = -1, v: int = -1, top: int = -1, leading: int = -1, bottom: int = -1, trailing: int = -1) -> View {  (lib/ui/view.my)
 67:14 fill_width  impl View: fun fill_width(self, alignment: Alignment = Alignment.Center) -> View {  (lib/ui/view.my)
-67:37 Leading  ?
+67:37 Leading  pub enum Alignment { TopLeading, Top, TopTrailing, Leading, Center, Trailing, BottomLeading, Bottom, BottomTrailing }  (lib/ui/geometry.my)
 68:14 background  impl View: fun background(self, c: Color) -> View {  (lib/ui/view.my)
-68:26 Surface  ?
+68:26 Surface  pub enum Color: Surface  (lib/ui/theme.my)
 69:14 corner_radius  impl View: fun corner_radius(self, r: int) -> View {  (lib/ui/view.my)
 74:55 Binding  pub struct Binding<T> {  (lib/ui/binding.my)
 80:14 accessibility_label  impl View: fun accessibility_label<L: Labelled>(self, l: L) -> View {  (lib/ui/view.my)
 81:14 id  impl View: fun id(self, s: str) -> View {  (lib/ui/view.my)
 83:14 font  impl View: fun font(self, f: Font) -> View {  (lib/ui/view.my)
-83:20 Caption  ?
+83:20 Caption  pub enum Font: Caption  (lib/ui/theme.my)
 90:31 name  struct Settings: name: str,  (examples/ui_settings.my)
 91:32 dark  struct Settings: dark: bool,  (examples/ui_settings.my)
 93:22 notifications  struct Settings: notifications: bool,  (examples/ui_settings.my)
@@ -44,9 +44,9 @@
 110:22 text_size  struct Settings: text_size: float,  (examples/ui_settings.my)
 110:36 text_size  struct Settings: text_size: float,  (examples/ui_settings.my)
 117:29 dark  struct Settings: dark: bool,  (examples/ui_settings.my)
-118:48 Leading  ?
+118:48 Leading  pub enum HAlign { Leading, Center, Trailing }  (lib/ui/geometry.my)
 121:22 font  impl View: fun font(self, f: Font) -> View {  (lib/ui/view.my)
-121:28 Title  ?
+121:28 Title  pub enum Font: Title  (lib/ui/theme.my)
 123:39 send  impl<M, D> Context<M, D>: fun send(self, m: M) -> Action {  (lib/ui/app.my)
 123:45 Defaults  enum Msg: Defaults  (examples/ui_settings.my)
 124:22 button_style  impl View: fun button_style(self, f: (ButtonState) -> View) -> View {  (lib/ui/view.my)
@@ -57,11 +57,10 @@
 131:26 id  impl View: fun id(self, s: str) -> View {  (lib/ui/view.my)
 133:25 name  struct Settings: name: str,  (examples/ui_settings.my)
 133:30 trim  impl str: fun trim(self) -> str {  (lib/std/str.my)
-133:37 len  ?
 135:26 font  impl View: fun font(self, f: Font) -> View {  (lib/ui/view.my)
-135:32 Caption  ?
+135:32 Caption  pub enum Font: Caption  (lib/ui/theme.my)
 136:26 foreground  impl View: fun foreground(self, c: Color) -> View {  (lib/ui/view.my)
-136:38 Danger  ?
+136:38 Danger  pub enum Color: Danger  (lib/ui/theme.my)
 140:40 bind  impl<M, D> Context<M, D>: fun bind<T>(self, value: T, to: (T) -> M) -> Binding<T> {  (lib/ui/app.my)
 140:50 dark  struct Settings: dark: bool,  (examples/ui_settings.my)
 140:60 Dark  enum Msg: Dark(bool)  (examples/ui_settings.my)
@@ -85,7 +84,7 @@
 148:37 sounds  struct Settings: sounds: bool,  (examples/ui_settings.my)
 151:10 padding  impl View: fun padding(self, all: int = 8, h: int = -1, v: int = -1, top: int = -1, leading: int = -1, bottom: int = -1, trailing: int = -1) -> View {  (lib/ui/view.my)
 152:10 fill  impl View: fun fill(self, alignment: Alignment = Alignment.Center) -> View {  (lib/ui/view.my)
-152:27 TopLeading  ?
+152:27 TopLeading  pub enum Alignment { TopLeading, Top, TopTrailing, Leading, Center, Trailing, BottomLeading, Bottom, BottomTrailing }  (lib/ui/geometry.my)
 154:10 theme  impl View: fun theme(self, t: Theme) -> View {  (lib/ui/view.my)
 161:30 Preview  pub struct Preview {  (lib/ui/preview.my)
 162:15 preview  pub struct Preview: pub fun preview<S: Model<M, D>, M, D>(model: S, deps: D, title_bar: TitleBar = TitleBar.System) -> Preview {  (lib/ui/preview.my)
@@ -105,20 +104,20 @@
 189:24 by  module lib/ui/by.my
 189:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
 190:16 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
-190:24 dark  ?
+190:24 dark  struct Settings: dark: bool,  (examples/ui_settings.my)
 191:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
 191:24 by  module lib/ui/by.my
 191:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
 192:17 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
-192:25 sounds  ?
+192:25 sounds  struct Settings: sounds: bool,  (examples/ui_settings.my)
 193:16 find  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun find(var self, q: Query) -> Semantic {  (lib/ui/test.my)
 193:24 by  module lib/ui/by.my
 193:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
-193:44 disabled  ?
+193:44 disabled  pub struct Semantic: disabled: bool,  (lib/ui/events.my)
 195:17 find  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun find(var self, q: Query) -> Semantic {  (lib/ui/test.my)
 195:25 by  module lib/ui/by.my
 195:28 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
-195:47 disabled  ?
+195:47 disabled  pub struct Semantic: disabled: bool,  (lib/ui/events.my)
 196:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
 196:24 by  module lib/ui/by.my
 196:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
@@ -127,19 +126,19 @@
 198:28 by  module lib/ui/by.my
 198:31 id  pub struct Query: pub fun id(s: str) -> Query {  (lib/ui/by.my)
 199:16 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
-199:24 name  ?
+199:24 name  struct Settings: name: str,  (examples/ui_settings.my)
 204:18 test  pub struct TestApp<S, M, D>: pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {  (lib/ui/test.my)
 204:39 size  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun size(self, w: int, h: int) -> TestApp<S, M, D> {  (lib/ui/test.my)
 206:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
 206:24 by  module lib/ui/by.my
 206:27 id  pub struct Query: pub fun id(s: str) -> Query {  (lib/ui/by.my)
 207:16 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
-207:24 volume  ?
+207:24 volume  struct Settings: volume: float,  (examples/ui_settings.my)
 208:15 key  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun key(var self, k: Key, mods: Modifiers = no_modifiers()) {  (lib/ui/test.my)
 208:22 Key  pub enum Key {  (lib/std/window/window.my)
-208:26 Right  ?
+208:26 Right  pub enum Key: Right  (lib/std/window/window.my)
 209:16 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
-209:24 volume  ?
+209:24 volume  struct Settings: volume: float,  (examples/ui_settings.my)
 210:16 exists  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun exists(var self, q: Query) -> bool {  (lib/ui/test.my)
 210:26 by  module lib/ui/by.my
 210:29 text  pub struct Query: pub fun text(s: str) -> Query {  (lib/ui/by.my)
@@ -152,7 +151,6 @@
 227:23 title  impl Options: fun title<L: Labelled>(self, t: L) -> Options {  (lib/ui/app.my)
 227:41 size  impl Options: fun size(self, w: int, h: int) -> Options {  (lib/ui/app.my)
 227:56 font_file  impl Options: fun font_file(self, path: str) -> Options {  (lib/ui/app.my)
-228:13 len  ?
 230:30 summary  impl Settings: fun summary(self) -> str {  (examples/ui_settings.my)
 235:20 headless  struct Typing: pub fun headless(width: int, height: int, scale: float, framed: bool = true) -> Window {  (lib/std/window/window.my)
 239:11 extend  impl<T> [T]: fun extend(var self, other: [T]) {  (lib/std/list.my)

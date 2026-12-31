@@ -5,11 +5,9 @@
 55:14 title  struct Book: title: str,  (examples/book_api.my)
 55:20 to_lower  impl str: fun to_lower(self) -> str {  (lib/std/str.my)
 55:31 contains  impl str: fun contains(self, needle: str) -> bool {  (lib/std/str.my)
-55:55 push  ?
 63:51 json_error  impl Link: pub fun json_error(status: int, message: str) -> Response {  (lib/std/http/routes.my)
 65:10 title  struct NewBook: title: str,  (examples/book_api.my)
 65:40 json_error  impl Link: pub fun json_error(status: int, message: str) -> Response {  (lib/std/http/routes.my)
-66:34 len  ?
 66:54 title  struct NewBook: title: str,  (examples/book_api.my)
 66:69 year  struct NewBook: year: int,  (examples/book_api.my)
 70:20 router  pub struct Router: pub fun router(base: str) -> Router {  (lib/std/http/routes.my)

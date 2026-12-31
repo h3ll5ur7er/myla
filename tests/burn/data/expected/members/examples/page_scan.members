@@ -3,16 +3,14 @@
 56:43 Gray  pub enum Layout: Gray  (lib/std/image/image.my)
 56:70 expect  impl<T, E> Result<T, E>: fun expect(self, msg: str) -> T {  (lib/std/option.my)
 59:17 img  fun row_text(img: Image8, y: int) -> str {  (examples/page_scan.my)
-59:21 width  ?
-60:12 append  ?
-62:15 build  ?
+59:21 width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
 69:21 blank  pub struct Canvas: pub fun blank(width: int, height: int, background: Color) -> Canvas {  (lib/std/draw/canvas.my)
 69:41 rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
 70:10 text_bitmap  impl Canvas: fun text_bitmap(var self, s: str, x: int, y: int, color: Color, scale: int = 1) {  (lib/std/draw/canvas.my)
 70:42 rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
 71:10 fill_rect  impl Canvas: fun fill_rect(var self, x: float32, y: float32, w: float32, h: float32, paint: Paint) {  (lib/std/draw/canvas.my)
 71:47 Paint  pub enum Paint {  (lib/std/draw/paint.my)
-71:53 Solid  ?
+71:53 Solid  pub enum Paint: Solid(Color)  (lib/std/draw/paint.my)
 71:65 rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
 72:21 image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)
 72:27 convert  impl<S: Sample> Image<S>: fun convert(self, layout: Layout) -> Image<S> {  (lib/std/image/image.my)
@@ -40,12 +38,8 @@
 84:66 points  pub struct Contour: points: [(int, int)],  (lib/std/image/imgproc/regions.my)
 85:30 arc_length  pub struct Moments: pub fun arc_length(points: [(int, int)], closed: bool = true) -> float64 {  (lib/std/image/imgproc/regions.my)
 86:26 approx_poly  pub struct Moments: pub fun approx_poly(points: [(int, int)], epsilon: float32, closed: bool = true) -> [(int, int)] {  (lib/std/image/imgproc/regions.my)
-88:38 len  ?
-88:65 len  ?
-88:102 len  ?
 92:53 x  pub struct Vec2: x: float32,  (lib/std/linalg/vector32.my)
 92:66 y  pub struct Vec2: y: float32,  (lib/std/linalg/vector32.my)
-93:15 push  ?
 93:24 vec2  pub struct Vec2: pub fun vec2(x: float32, y: float32) -> Vec2 {  (lib/std/linalg/vector32.my)
 96:24 perspective_from  struct Coeffs: pub fun perspective_from(src: [Vec2], dst: [Vec2]) -> Option<Mat3> {  (lib/std/image/imgproc/geometry.my)
 96:54 expect  impl<T> Option<T>: fun expect(self, msg: str) -> T {  (lib/std/option.my)

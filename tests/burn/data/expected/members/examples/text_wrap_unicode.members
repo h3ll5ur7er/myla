@@ -1,20 +1,16 @@
 18:22 line_breaks  struct Item: pub fun line_breaks(s: str) -> [LineBreak] {  (lib/std/unicode.my)
 19:20 width  impl Format for Category: pub fun width(s: str) -> int {  (lib/std/unicode.my)
-19:36 at  ?
+19:36 at  pub struct LineBreak: at: int,  (lib/std/unicode.my)
 19:40 trim_end  impl str: fun trim_end(self) -> str {  (lib/std/str.my)
-20:19 push  ?
 20:37 trim_end  impl str: fun trim_end(self) -> str {  (lib/std/str.my)
-23:14 required  ?
-24:19 push  ?
-24:34 at  ?
+23:14 required  pub struct LineBreak: required: bool,  (lib/std/unicode.my)
+24:34 at  pub struct LineBreak: at: int,  (lib/std/unicode.my)
 24:38 trim_end  impl str: fun trim_end(self) -> str {  (lib/std/str.my)
-25:23 at  ?
-27:17 at  ?
+25:23 at  pub struct LineBreak: at: int,  (lib/std/unicode.my)
+27:17 at  pub struct LineBreak: at: int,  (lib/std/unicode.my)
 41:21 next_grapheme  impl Format for Category: pub fun next_grapheme(s: str, at: int) -> int {  (lib/std/unicode.my)
 45:21 prev_grapheme  impl Format for Category: pub fun prev_grapheme(s: str, at: int) -> int {  (lib/std/unicode.my)
-60:21 len  ?
 64:17 trim_end  impl str: fun trim_end(self) -> str {  (lib/std/str.my)
-65:34 len  ?
 69:33 fold  impl Format for Category: pub fun fold(s: str) -> str {  (lib/std/unicode.my)
 69:53 to_title  impl Format for Category: pub fun to_title(s: str) -> str {  (lib/std/unicode.my)
 69:70 to_lower  impl Format for Category: pub fun to_lower(s: str) -> str {  (lib/std/unicode.my)

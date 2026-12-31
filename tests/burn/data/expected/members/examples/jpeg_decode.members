@@ -1,4 +1,3 @@
-23:25 chars  ?
 27:51 Gray  pub enum Layout: Gray  (lib/std/image/image.my)
 28:51 Rgb  pub enum Layout: Rgb  (lib/std/image/image.my)
 30:20 convert  impl<S: Sample> Image<S>: fun convert(self, layout: Layout) -> Image<S> {  (lib/std/image/image.my)
@@ -6,19 +5,18 @@
 32:17 gray  let gray = img.convert(Layout.Gray)  (examples/jpeg_decode.my)
 32:22 height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
 34:23 row  impl<S: Sample> Image<S>: fun row(self, y: int) -> [S] {  (lib/std/image/image.my)
-37:15 push  ?
 55:16 info  pub struct JpegMeta: pub fun info(b: [uint8]) -> Result<ImageInfo, ImageError> {  (lib/std/image/jpeg/jpeg.my)
-56:37 width  ?
-56:47 height  ?
-56:58 layout  ?
+56:37 width  pub struct ImageInfo: width: int,  (lib/std/image/image.my)
+56:47 height  pub struct ImageInfo: height: int,  (lib/std/image/image.my)
+56:58 layout  pub struct ImageInfo: layout: Layout,  (lib/std/image/image.my)
 62:16 decode_with_meta  pub struct JpegMeta: pub fun decode_with_meta(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<(Image8, JpegMeta), ImageError> {  (lib/std/image/jpeg/jpeg.my)
-64:31 orientation  ?
-64:46 density_unit  ?
-64:62 density_x  ?
-64:75 density_y  ?
-64:88 progressive  ?
+64:31 orientation  pub struct JpegMeta: orientation: int,  (lib/std/image/jpeg/jpeg.my)
+64:46 density_unit  pub struct JpegMeta: density_unit: int,  (lib/std/image/jpeg/jpeg.my)
+64:62 density_x  pub struct JpegMeta: density_x: int,  (lib/std/image/jpeg/jpeg.my)
+64:75 density_y  pub struct JpegMeta: density_y: int,  (lib/std/image/jpeg/jpeg.my)
+64:88 progressive  pub struct JpegMeta: progressive: bool,  (lib/std/image/jpeg/jpeg.my)
 65:32 apply_orientation  pub struct JpegMeta: pub fun apply_orientation<S: Sample>(img: Image<S>, o: int) -> Image<S> {  (lib/std/image/jpeg/jpeg.my)
-65:57 orientation  ?
+65:57 orientation  pub struct JpegMeta: orientation: int,  (lib/std/image/jpeg/jpeg.my)
 66:20 width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
 66:39 height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
 70:43 width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
@@ -26,14 +24,12 @@
 70:94 color_at  impl<S: Sample> Image<S>: fun color_at(self, x: int, y: int) -> Color {  (lib/std/image/image.my)
 75:29 ansi  impl Nearest: pub fun ansi<S: Sample>(img: Image<S>, columns: int) -> str {  (lib/std/image/image.my)
 83:24 args  pub fun args() -> [str] {  (lib/std/process.my)
-84:13 len  ?
 86:22 read_bytes  pub fun read_bytes(path: str) -> Result<[uint8], IoError> {  (lib/std/fs.my)
 93:32 hex_decode  impl Format for EncodingError: pub fun hex_decode(s: str) -> Result<[uint8], EncodingError> {  (lib/std/encoding.my)
 93:52 unwrap_or  impl<T, E> Result<T, E>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)
 95:22 hex_decode  impl Format for EncodingError: pub fun hex_decode(s: str) -> Result<[uint8], EncodingError> {  (lib/std/encoding.my)
 95:42 unwrap_or  impl<T, E> Result<T, E>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)
 96:16 decode  pub struct JpegMeta: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/jpeg/jpeg.my)
-96:28 len  ?
 97:56 width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
 97:68 height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
 100:16 decode  pub struct JpegMeta: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/jpeg/jpeg.my)

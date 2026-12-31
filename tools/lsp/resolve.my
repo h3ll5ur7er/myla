@@ -5,8 +5,10 @@
 // and the names imported from other modules (found as the loader finds
 // them). Members reached through a value (`p.x`, `p.get()`) resolve through
 // the value's type where it can be told from the source (types.my: an
-// annotation, a struct literal, a function's result, a field, an element,
-// `self` in a method); built-ins stay unresolved. A walk can also be asked
+// annotation, a literal, a call's result with the type parameters its
+// receiver and arguments bind, a field, an element, `self` in a method, a
+// lambda's parameter by the function type its call expects); built-ins stay
+// unresolved. A walk can also be asked
 // what completes at a position: the members of a receiver there, or the
 // locals in scope (MYLA-80 step 6).
 //
@@ -16,14 +18,13 @@
 
 from std.fs import read_to_string
 from ...selfhost.lexer import lex
-from ...selfhost.parser import parse_source, parse_ids_with, named_arg_name, IMPLICIT_ENUM
+from ...selfhost.parser import parse_source, parse_ids_with, named_arg_name, IMPLICIT_ENUM, BLOCK_ARG, ACTION_BLOCK
 from ...selfhost.tokens import Token, TokenKind, no_span
 from ...selfhost.loader import normalize, LoadOptions, load_options, source_text, implicit_modules, is_std_module, is_reserved_name, package_of, program_package
 from ...selfhost.ast import Program, Decl, DeclKind, FunData, TypeExpr, TypeKind, Expr, ExprKind, ExprOrBlock, Stmt, StmtKind, Block, ElseTail, Pattern, PatternKind, MatchArm, Param, BindElem, TypeParam, Attribute, ImportPath, ImportItem, FieldInit, FieldPat
-from .symbols import Symbol, SymKind, Range, module_outline, outline_parsed, type_str, is_priv_detail, without_priv, is_view_detail, kind_eq
+from .symbols import Symbol, SymKind, Range, module_outline, outline_parsed, type_str, is_priv_detail, without_priv, is_view_detail, kind_eq, bounds_str, no_range
 from .text import LineIndex, line_index, code_points, Pos
-from .calls import param_labels, param_name
-from .types import base_of, method_key, type_args, index_of, suffix_type, iter_of, success_of, result_of, header_params, subst, is_builtin_type, tuple_elems, sig_type_params, sig_param_types, unify, is_object, object_traits
+from .types import base_of, method_key, type_args, index_of, suffix_type, iter_of, success_of, result_of, header_params, subst, is_builtin_type, tuple_elems, type_params_of, named_part, iterator_bound, impl_target, sig_params, unify, is_object, object_traits, fn_parts, has_unknown, builtin_result, is_number, untagged, tag_of
 
 pub enum DefKind {
     Global(SymKind),       // a declaration of some file
@@ -34,7 +35,8 @@ pub enum DefKind {
 }
 
 // A declaration: where its name is, what to show for it, and the type of a
-// local, parameter, field or constant as far as it is known ("" if not).
+// local, parameter, field or constant as far as it is known ("" if not); of
+// an impl's method the impl's header (`impl<T> Box<T>`).
 pub struct Def { name: str, path: str, range: Range, kind: DefKind, detail: str, ty: str }
 
 pub fun same_def(a: Def, b: Def) -> bool {
@@ -83,34 +85,28 @@ fun no_completion() -> Completion {
     return Completion { found: false, member: false, known: false, items: [] }
 }
 
-// A module's text and its symbols.
-// `pubs`: the imports it passes on (`pub from … import`, `pub import`),
-// read once per text (MYLA-1260: a facade such as `ui` was parsed again for
-// each importer).
-pub struct Outline { text: str, symbols: [Symbol], pubs: [Decl] }
+// A module's text, its symbols and its imports: what the names in its
+// signatures are (MYLA-2580), and the names it passes on (`pub from … import`,
+// `pub import`), read once per text (MYLA-1260: a facade such as `ui` was
+// parsed again for each importer).
+pub struct Outline { text: str, symbols: [Symbol], imports: [Decl] }
 
 // The outline of a module whose text is `text` (see `module_outline`).
 pub fun outline_of(text: str) -> Outline {
-    var symbols: [Symbol] = []
-    match module_outline(text) {
-        Some(s) => { symbols = s },
-        None => {},
-    }
-    var pubs: [Decl] = []
-    if text.contains("pub from") || text.contains("pub import") {
-        match parse_source(text, 0) {
-            Ok(q) => {
-                for d in q.program.decls {
-                    match d.kind {
-                        DeclKind.ImportDecl(p, items, alias, is_pub) => { if is_pub { pubs.push(d) } },
-                        _ => {},
-                    }
-                }
-            },
-            Err(e) => {},
-        }
-    }
-    return Outline { text: text, symbols: symbols, pubs: pubs }
+    let (symbols, imports) = module_outline(text).unwrap_or(([], []))
+    return Outline { text: text, symbols: symbols, imports: imports }
+}
+
+// What a call takes and gives, of a function, a method, a variant or a
+// value that is a function: the type parameters it has (`tps`, a method's
+// impl's among them), what each is as far as known (`bound`), its parameters'
+// names and types, and its result. `iters`: the type parameters bounded by
+// `Iterator<…>`, each with what it gives. `target`: the type a method's impl
+// is of.
+struct Sig { tps: [str], bound: [str], names: [str], params: [str], ret: str, iters: [(str, str)], target: str }
+
+fun no_sig() -> Sig {
+    return Sig { tps: [], bound: [], names: [], params: [], ret: "", iters: [], target: "" }
 }
 
 // A named declaration of the file or a module, and its members.
@@ -126,6 +122,7 @@ struct Resolver {
     modules: [str: str],           // alias -> module path
     known: [str: Outline],         // module path -> its outline
     methods: [str: [Def]],         // type name -> the methods of its impls (the file's and its imports')
+    methods_named: [str: [Def]],   // `Type.method` -> those of `methods` with the name
     with_methods: [str: bool],     // the files whose methods are in `methods`
     self_type: str,                // the target of the impl being walked
     want: Pos,                     // where completion is asked (line -1: nowhere)
@@ -143,6 +140,19 @@ struct Resolver {
     unresolved: [Use],
     exported: [str: [str: Global]],   // what each module gives an importer (`exports`), once per resolution
     gaps: [Gap],
+    types: [int32: str],           // what an expression walked is, by its id
+    peeking: bool,                 // whether an expression not walked yet is asked about: not kept in `types`
+    returned: str,                 // what the lambda being walked returns ("": unknown so far)
+    collected: str,                // what the statements of the trailing block being walked add to its list (D321)
+    list_type: str,                // the type expected of the list literal whose lowered block is walked (D316)
+    sigs: [(str, int32, int32): Sig],      // the signatures read (`fun_sig`), by where they are declared
+    states: [str: str],            // a view's state field, `counter.n` -> its type (D419)
+    view: str,                     // the view whose body or helper is walked
+    files: [str],                  // the files types are tagged with (types.my), by number
+    typed_texts: [(str, str): str],       // a type as a file writes it -> as this document knows it (`typed`)
+    shown_types: [str: str],       // a type's declaration -> the name this document has for it (`shown_name`)
+    nested: int32,                 // how many iterators deep `item_of` is
+    scoping: bool,                 // a module is read for the names in its signatures: it isn't imported here
 }
 
 // A file's tokens and line index, while its text is the same.
@@ -201,14 +211,16 @@ fun resolve_parsed(path: str, source: str, toks: [Token], program: Program, opts
     for sym in symbols {
         if !kind_is_impl(sym.kind) { defs.push(sym_def(path, sym)) }
     }
-    var r = Resolver { path: path, opts: opts, toks: idents, lines: line_index(source), scopes: [], globals: globals_of(path, symbols), modules: [:], known: known, methods: [:], with_methods: [:], self_type: "", want: want, completion: no_completion(), uses: [], defs: defs, used: [:], source: source, lexed: [:],
-                       expected: "", ret: "", read: [:], links: [], unresolved: [], exported: [:], gaps: [] }
+    var r = Resolver { path: path, opts: opts, toks: idents, lines: line_index(source), scopes: [], globals: globals_of(path, symbols), modules: [:], known: known, methods: [:], methods_named: [:], with_methods: [:], self_type: "", want: want, completion: no_completion(), uses: [], defs: defs, used: [:], source: source, lexed: [:],
+                       expected: "", ret: "", read: [:], links: [], unresolved: [], exported: [:], gaps: [], types: [:], peeking: false, returned: "", collected: "", list_type: "",
+                       sigs: [:], states: [:], view: "", files: [], typed_texts: [:], shown_types: [:], nested: 0, scoping: false }
     r.add_methods(path, symbols)
     if imports {
         for d in program.decls { r.import_decl(d) }
         r.implicit_methods()
     }
     for d in program.decls { r.decl(d) }
+    r.untag()
     var deps: [str] = []
     for f in r.read.keys() {
         if f != path { deps.push(f) }
@@ -217,6 +229,7 @@ fun resolve_parsed(path: str, source: str, toks: [Token], program: Program, opts
                        unresolved: r.unresolved, toks: toks, gaps: r.gaps }
 }
 
+// The definition of the symbol `s` of the file `path`.
 fun sym_def(path: str, s: Symbol) -> Def {
     var ty = ""
     match s.kind {
@@ -388,11 +401,11 @@ impl Resolver {
         self.add_methods(file, symbols)
         var out = globals_of(file, symbols)
         if depth <= 0 { return out }
-        let pubs = match self.known.get(file) {
-            Some(o) => o.pubs,
+        let imports = match self.known.get(file) {
+            Some(o) => o.imports,
             None => [],
         }
-        for d in pubs {
+        for d in imports {
             match d.kind {
                 DeclKind.ImportDecl(p, items, alias, is_pub) => {
                     if is_pub {
@@ -540,6 +553,12 @@ impl Resolver {
     // definition, and a `_` pattern elsewhere is no use of it.
     fun declare_detail(var self, line: int32, col: int32, name: str, kind: DefKind, ty: str, detail: str) {
         if name == "_" { return }
+        if name.starts_with("%") {
+            // the parser's own, written nowhere: a loop over a tuple's
+            // variable, a view's slot (D419); its type tells its parts'
+            if self.scopes.len() > 0 { self.scopes[self.scopes.len() - 1].push(Def { name: name, path: self.path, range: no_range(), kind: kind, detail: "", ty: ty }) }
+            return
+        }
         let k = self.ident_after(line, col, name)
         if k < 0 { return }
         let d = Def { name: name, path: self.path, range: self.range_of(k), kind: kind, detail: detail, ty: ty }
@@ -644,25 +663,6 @@ impl Resolver {
         return out
     }
 
-    // What the callee of a call refers to: a function by its name, or the
-    // method `field` resolved to (recorded as the use at its name).
-    fun callee_def(self, callee: Expr) -> Option<Def> {
-        match callee.kind {
-            ExprKind.Name(n) => { return self.lookup(n) },
-            ExprKind.GetField(recv, field) => {
-                // the method's use is the last one made, when it resolved
-                // (its arguments are walked after it)
-                let k = self.ident_after(callee.line, callee.col, field)
-                if k < 0 || self.uses.len() == 0 { return None }
-                let at = self.range_of(k).start
-                let u = self.uses[self.uses.len() - 1]
-                if u.range.start.line == at.line && u.range.start.character == at.character { return Some(u.def) }
-            },
-            _ => {},
-        }
-        return None
-    }
-
     // The parameters of the function or method `d` declares, from its file's
     // tokens: each name in its parentheses before a `:`, with the type its
     // signature gives it (MYLA-1002).
@@ -703,7 +703,8 @@ impl Resolver {
             }
         }
         if i >= toks.len() || toks[i].kind != TokenKind.LPAREN { return out }
-        let labels = param_labels(d.detail)
+        var written: [str: str] = [:]
+        for (name, ty) in sig_params(d.detail) { written[name] = ty }
         var depth = 0
         while i < toks.len() {
             let k = toks[i].kind
@@ -716,10 +717,7 @@ impl Resolver {
             if depth == 1 && k == TokenKind.IDENT && i + 1 < toks.len() && toks[i + 1].kind == TokenKind.COLON
                     && (prev == TokenKind.LPAREN || prev == TokenKind.COMMA) {
                 let t = toks[i]
-                var ty = ""
-                for l in labels {
-                    if param_name(l) == t.lexeme { ty = l[t.lexeme.len() + 1:].trim() }
-                }
+                let ty = written.get_or(t.lexeme, "")
                 let range = Range { start: lx.lines.pos(t.line, t.column), end: lx.lines.pos(t.line, t.column + code_points(t.lexeme)) }
                 out.push(Def { name: t.lexeme, path: d.path, range: range, kind: DefKind.Param, detail: "", ty: ty })
             }
@@ -804,11 +802,11 @@ impl Resolver {
 
     // Whether the resolver knows what the type `t0` is (not a type
     // parameter or a name it can't find).
-    fun is_known_type(self, t0: str) -> bool {
+    fun is_known_type(var self, t0: str) -> bool {
         let t = self.unalias(t0)
         let b = base_of(t)
         if b == "" || b == "Option" || b == "Result" || is_builtin_type(b) { return true }
-        return match self.globals.get(b) {
+        return match self.global_of_type(b) {
             Some(g) => match g.def.kind {
                 DefKind.Global(k) => true,
                 _ => false,
@@ -842,12 +840,15 @@ impl Resolver {
     }
 
     // The declaration a type's name `b` names: the file's or an import's,
-    // or a module's, `m.Point` (D170).
+    // or a module's, `m.Point` (D170), or that of the file it is tagged with.
     fun global_of_type(var self, b: str) -> Option<Global> {
         match self.globals.get(b) {
             Some(g) => { return Some(g) },
             None => {},
         }
+        let tag = tag_of(b)
+        if tag >= 0 { return self.exports(self.files[tag], 4).get(untagged(b)) }
+        if !b.contains(".") { return None }
         let parts = b.split(".")
         if parts.len() == 2 && self.modules.contains(parts[0]) { return self.exports(self.modules[parts[0]], 4).get(parts[1]) }
         return None
@@ -869,7 +870,7 @@ impl Resolver {
             Some(x) => x,
             None => { return [] },
         }
-        let parts = tuple_elems(d.detail)
+        let parts = tuple_elems(self.typed(d.detail, d.path))
         var names: [str] = []
         match self.enum_def(ut) {
             Some(e) => { names = header_params(e.detail) },
@@ -936,7 +937,7 @@ impl Resolver {
 
     fun type_params(var self, tps: [TypeParam]) {
         // its bounds, whose traits' functions `T.f()` calls (D172)
-        for tp in tps { self.declare_detail(tp.line, tp.col, tp.name, DefKind.TypeParam, "", join_bounds(tp.bounds)) }
+        for tp in tps { self.declare_detail(tp.line, tp.col, tp.name, DefKind.TypeParam, "", bounds_str(tp)) }
         // a bound, `<R: Read>`, uses its trait (one of the program's; a
         // built-in one has no declaration); the AST keeps no position of
         // its own for it, so it is the first of its name after the parameter
@@ -1024,6 +1025,7 @@ impl Resolver {
         let outer = self.ret
         self.ret = ""
         match fd.ret_type { Some(t) => { self.ret = type_str(t) }, None => {} }
+        self.view = match fd.name.find("$") { Some(i) => fd.name[:i], None => "" }
         for p in fd.params {
             var shown = ""
             match p.ty {
@@ -1096,6 +1098,25 @@ impl Resolver {
         self.pop_scope()
     }
 
+    // `block` of one whose last expression is its value, expected to be of
+    // the type `exp`: the value's type.
+    fun value_block(var self, b: Block, exp: str) -> str {
+        self.push_scope()
+        var t = ""
+        for i in 0..b.stmts.len() {
+            match b.stmts[i].kind {
+                StmtKind.ExprStmt(e) if i == b.stmts.len() - 1 => {
+                    self.expected = exp
+                    self.expr(e)
+                    t = self.type_of(e)
+                }
+                _ => { self.stmt(b.stmts[i]) }
+            }
+        }
+        self.pop_scope()
+        return t
+    }
+
     fun stmt(var self, s: Stmt) {
         match s.kind {
             StmtKind.VarDecl(k, name, ty, init) => {
@@ -1110,6 +1131,7 @@ impl Resolver {
                 self.expected = shown
                 self.expr(init)                  // `let x = x + 1` sees the outer x
                 if shown == "" { shown = self.type_of(init) }
+                if name.starts_with("%list") { shown = self.list_type }
                 // a view's state field, read at its `state` line (D419)
                 let kind = if is_state_read(init) { "state" } else { k }
                 self.declare(s.line, s.col, name, DefKind.Local(kind), shown)
@@ -1123,6 +1145,7 @@ impl Resolver {
                     },
                     None => {},
                 }
+                self.expected = shown
                 self.expr(init)
                 if shown == "" { shown = self.type_of(init) }
                 self.bind_elem(binding, k, shown)
@@ -1155,15 +1178,16 @@ impl Resolver {
                         let t = self.unalias(self.type_of(e))
                         each = iter_of(t)
                         // an iterator's: what its `next` gives (D171)
-                        if each == "" { each = success_of(self.unalias(self.method_result(t, "next"))) }
+                        if each == "" { each = self.item_of(t) }
                     },
                     None => {
-                        match start {
-                            Some(e) => {
+                        // a literal takes the other bound's type
+                        for bound in [start, end] {
+                            if let Some(e) = bound {
                                 let t = self.type_of(e)
                                 if t != "" { each = t }
-                            },
-                            None => {},
+                                if !is_bare_literal(e) { break }
+                            }
                         }
                     },
                 }
@@ -1177,13 +1201,20 @@ impl Resolver {
                     Some(e) => {
                         self.expected = self.ret
                         self.expr(e)
+                        if has_unknown(self.returned) {
+                            let t = self.type_of(e)
+                            if t != "" { self.returned = t }
+                        }
                     },
                     None => {},
                 }
             },
             StmtKind.BreakS => {},
             StmtKind.ContinueS => {},
-            StmtKind.ExprStmt(e) => { self.expr(e) },
+            StmtKind.ExprStmt(e) => {
+                self.expected = self.collected
+                self.expr(e)
+            },
             StmtKind.DeferS(body) => { self.block(body) },
         }
     }
@@ -1208,16 +1239,6 @@ impl Resolver {
 
     // --- expressions -------------------------------------------------------------
 
-    fun body(var self, b: ExprOrBlock) {
-        match b {
-            ExprOrBlock.EB_Expr(e) => { self.expr(e) },
-            ExprOrBlock.EB_Block(bl) => {
-                self.expected = ""
-                self.block(bl)
-            },
-        }
-    }
-
     fun expr(var self, e: Expr) {
         // what this expression is expected to be; not its parts'
         let exp = self.expected
@@ -1230,13 +1251,25 @@ impl Resolver {
                 self.use_name(e.line, e.col, n)
             },
             ExprKind.Unary(op, x) => { self.expr(x) },
-            ExprKind.Await(x) => { self.expr(x) },
+            ExprKind.Await(x) => {
+                self.expected = exp
+                self.expr(x)
+            },
             ExprKind.Binary(op, l, r) => {
                 // `m == .Fast`, `.Fast == m` (D318)
                 if op == "==" || op == "!=" {
-                    if is_implicit(l) { self.expected = self.type_of(r) }
+                    if is_implicit(l) {
+                        self.peeking = true
+                        self.expected = self.type_of(r)
+                        self.peeking = false
+                    }
                     self.expr(l)
                     self.expected = self.type_of(l)
+                    self.expr(r)
+                } else if op == "%named" || op == BLOCK_ARG || op == ACTION_BLOCK {
+                    // an argument with its name, a block after a call: what
+                    // is expected of the argument is of its value
+                    self.expected = exp
                     self.expr(r)
                 } else {
                     self.expr(l)
@@ -1252,81 +1285,47 @@ impl Resolver {
                     }
                     return
                 }
-                match callee.kind {
-                    // a method of the field's name takes the call (MYLA-406)
-                    ExprKind.GetField(recv, field) => {
-                        self.expr(recv)
-                        self.expected = exp               // `.Rect(…)` (D318)
-                        self.field(callee, recv, field, true)
-                    },
-                    _ => { self.expr(callee) },
-                }
-                for t in targs { self.type_expr(t) }      // `mk<Point>()` (D169)
-                // a named argument's name is the callee's parameter (D317,
-                // MYLA-1002); an argument is expected to be its parameter's type
-                let callee_d = self.callee_def(callee)
-                var params: [Def] = []
-                var types: [str] = []
-                match callee_d {
-                    Some(cd) => {
-                        match cd.kind {
-                            DefKind.Global(SymKind.Function) => { types = sig_param_types(cd.detail) },
-                            DefKind.Global(SymKind.Method) => { types = sig_param_types(cd.detail) },
-                            _ => {},
-                        }
-                    },
-                    None => {},
-                }
-                var i = 0
-                for a in args {
-                    let name = named_arg_name(a)
-                    if name != "" {
-                        if params.len() == 0 { params = self.params_of(callee_d) }
-                        for pd in params {
-                            if pd.name == name {
-                                self.use_at(a.line, a.col, name, pd)
-                                self.expected = pd.ty
-                            }
-                        }
-                    } else if i < types.len() {
-                        self.expected = types[i]
-                    }
-                    self.expr(a)
-                    i += 1
-                }
+                self.call(e, callee, args, targs, exp)
             },
             ExprKind.GetField(recv, field) => {
+                if is_state_read(e) {
+                    // written nowhere: how a view's parts read its state
+                    self.types[e.id] = self.states.get_or(self.view + "." + field, "")
+                    return
+                }
+                if is_implicit(recv) { self.expected = exp }
                 self.expr(recv)
-                self.expected = exp
-                self.field(e, recv, field, false)
+                self.types[e.id] = self.member_value(self.field(e, recv, field, false, exp))
             },
             ExprKind.StructLit(name, fields) => {
                 self.use_name(e.line, e.col, name)
-                for fi in fields {
-                    match self.member_of(name, fi.name) {
-                        Some(d) => {
-                            self.use_at(fi.line, fi.col, fi.name, d)
-                            self.expected = d.ty
-                        },
-                        None => {},
-                    }
-                    self.expr(fi.value)
+                self.types[e.id] = self.struct_literal(name, fields, exp)
+            },
+            ExprKind.TupleLit(es) => {
+                let parts = tuple_elems(self.unalias(exp))
+                for i in 0..es.len() {
+                    if i < parts.len() { self.expected = known(parts[i]) }
+                    self.expr(es[i])
                 }
             },
-            ExprKind.TupleLit(es) => { for x in es { self.expr(x) } },
             ExprKind.TupleIndex(x, i) => { self.expr(x) },
             ExprKind.ListLit(es) => {
                 let each = iter_of(self.unalias(exp))
                 for x in es {
-                    self.expected = each
+                    self.expected = known(each)
                     self.expr(x)
                 }
+                if each != "" && !has_unknown(exp) { self.types[e.id] = exp }
             },
             ExprKind.MapLit(entries) => {
+                let t = self.unalias(exp)
                 for en in entries {
+                    self.expected = known(iter_of(t))
                     self.expr(en.key)
+                    self.expected = known(index_of(t))
                     self.expr(en.value)
                 }
+                if index_of(t) != "" && !has_unknown(exp) { self.types[e.id] = exp }
             },
             ExprKind.Index(a, b) => {
                 self.expr(a)
@@ -1336,134 +1335,441 @@ impl Resolver {
                 self.expr(scrut)
                 // the patterns' variants and bindings by the scrutinee's type
                 let st = self.unalias(self.type_of(scrut))
+                self.list_type = if is_list_build(arms) { exp } else { "" }
+                // the match's type is its first arm's that is known, a bare
+                // literal's only where no other says more
+                var t = ""
+                var literal = ""
                 for arm in arms {
                     self.push_scope()
                     self.pattern_in(arm.pattern, true, st)
                     match arm.guard { Some(g) => { self.expr(g) }, None => {} }
-                    self.expected = exp
-                    self.body(arm.body)
+                    let (at, bare) = match arm.body {
+                        EB_Expr(x) => {
+                            self.expected = exp
+                            self.expr(x)
+                            (self.type_of(x), is_bare_literal(x))
+                        }
+                        EB_Block(b) => (self.value_block(b, exp), false)
+                    }
                     self.pop_scope()
+                    if bare { literal = at } else if has_unknown(t) && at != "" { t = at }
                 }
+                if t == "" { t = literal }
+                self.types[e.id] = if has_unknown(t) && exp != "" { exp } else { t }
             },
             ExprKind.Try(x) => { self.expr(x) },
             ExprKind.Cast(x, t) => {
+                self.expected = type_str(t)               // `.Fast as Mode`
                 self.expr(x)
                 self.type_expr(t)
             },
-            ExprKind.Lambda(params, ret, b, asy) => {
-                self.push_scope()
-                for p in params {
-                    var shown = ""
-                    match p.ty {
-                        Some(t) => {
-                            self.type_expr(t)
-                            shown = type_str(t)
-                        },
-                        None => {},
-                    }
-                    self.declare(p.line, p.col, p.name, DefKind.Param, shown)
-                }
-                match ret { Some(t) => { self.type_expr(t) }, None => {} }
-                self.body(b)
-                self.pop_scope()
-            },
+            ExprKind.Lambda(params, ret, b, asy) => { self.types[e.id] = self.lambda(params, ret, b, asy, exp) },
             _ => {},
         }
     }
 
-    // `recv.field` (`e`, positioned at the dot): a variant or a static
-    // method when `recv` names a type, a declaration when it names a module,
-    // else a field or method of the value's type: a method when `called`, a
-    // field else, where both have the name (MYLA-406).
-    fun field(var self, e: Expr, recv: Expr, field: str, called: bool) {
-        let exp = self.expected
-        self.expected = ""
+    // The call `e` of `callee`: its arguments, each expected to be of its
+    // parameter's type as far as the receiver and the arguments before it
+    // tell the type parameters, and its result's type.
+    fun call(var self, e: Expr, callee: Expr, args: [Expr], targs: [TypeExpr], exp: str) {
+        var def: Option<Def> = None
+        var recv = ""                                     // the receiver's type, or the type a variant is of
+        match callee.kind {
+            // a method of the field's name takes the call (MYLA-406)
+            ExprKind.GetField(r, field) => {
+                if is_implicit(r) { self.expected = exp } // `.Rect(…).at(…)` (D318)
+                self.expr(r)
+                let m = self.field(callee, r, field, true, exp)
+                def = m.def
+                recv = m.recv
+            },
+            ExprKind.Name(n) => {
+                self.expr(callee)
+                def = self.lookup(n)
+            },
+            _ => { self.expr(callee) },
+        }
+        for t in targs { self.type_expr(t) }              // `mk<Point>()` (D169)
+        var sig = match def {
+            Some(d) => self.sig_of(d, recv),
+            None => match callee.kind {
+                ExprKind.Name(n) => self.prelude_sig(n, exp),
+                ExprKind.GetField(r, field) => self.builtin_sig(recv, field),
+                _ => no_sig(),
+            },
+        }
+        // the type arguments written are the callee's own, after its impl's
+        for i in 0..targs.len() {
+            let k = sig.tps.len() - targs.len() + i
+            if k >= 0 { sig.bound[k] = type_str(targs[i]) }
+        }
+        var params: [Def] = []
+        for i in 0..args.len() {
+            let name = named_arg_name(args[i])
+            var at = i
+            if name != "" {
+                // a named argument's name is the callee's parameter (D317,
+                // MYLA-1002)
+                if params.len() == 0 { params = self.params_of(def) }
+                for pd in params {
+                    if pd.name == name { self.use_at(args[i].line, args[i].col, name, pd) }
+                }
+                at = sig.names.index_of(name).unwrap_or(-1)
+            }
+            let param = if at >= 0 && at < sig.params.len() { sig.params[at] } else { "" }
+            self.expected = known(subst(param, sig.tps, filled(sig.bound)))
+            self.expr(args[i])
+            if sig.tps.len() > 0 { sig = self.bind(sig, param, args[i]) }
+        }
+        self.types[e.id] = self.result(sig, args)
+        // the lowered literal's own list: of what is pushed first
+        match callee.kind {
+            ExprKind.GetField(r, "push") if args.len() == 1 => { self.pushed(r, self.type_of(args[0])) },
+            _ => {},
+        }
+    }
+
+    // `recv.field` (`e`, positioned at the dot), recorded as what it refers
+    // to; `called`: as a call's callee.
+    fun field(var self, e: Expr, recv: Expr, field: str, called: bool, exp: str) -> Member {
         let k = self.ident_after(e.line, e.col, field)
-        var named = false
-        var members: [Def] = []
+        if self.want.line >= 0 && self.at_want(k) {
+            let all = self.members_through(recv, exp)
+            self.completion = Completion { found: true, member: true, known: all.is_some(), items: reachable_members(all.unwrap_or([]), self.path, self.opts) }
+        }
+        let m = self.member(recv, field, called, exp)
+        if k < 0 || self.used.contains(k) { return m }
+        match m.def {
+            Some(d) => {
+                if d.path == "" { return m }               // the prelude's: declared in no file
+                self.used[k] = true
+                self.uses.push(Use { range: self.range_of(k), def: d })
+            },
+            // (the compiler's own methods are declared nowhere)
+            None => { if builtin_result(self.unalias(m.recv), field) == "" { self.note_unresolved(k, field) } },
+        }
+        return m
+    }
+
+    // Notes that the identifier token `k`, a member's or a variant's name,
+    // resolves to nothing.
+    fun note_unresolved(var self, k: int32, name: str) {
+        let r = self.range_of(k)
+        self.unresolved.push(Use { range: r, def: Def { name: name, path: "", range: r, kind: DefKind.Local("member"), detail: "", ty: "" } })
+    }
+
+    // What `recv.name` refers to: a declaration when `recv` names a module,
+    // a variant or a static method when it names a type, else a field or
+    // method of the value's type: a method when `called`, a field else, where
+    // both have the name (MYLA-406). `exp`: what the context expects.
+    fun member(var self, recv: Expr, name: str, called: bool, exp: str) -> Member {
         let mod = self.module_of(recv)
         if mod != "" {
-            named = true
-            members = self.module_members(mod)
-        } else if is_implicit(recv) {
-            // `.V`: a variant of the enum the context expects (D318), or of
-            // the one enum that has a variant so named
-            named = true
-            match self.variant(field, exp) {
-                Some(d) => { members = [d] },
-                None => {},
-            }
+            let d = self.exports(mod, 4).get(name).map((g) => match g.def.kind {
+                DefKind.Module => module_def(name, g.def.path)
+                _ => g.def
+            })
+            return Member { def: d, recv: "" }
         }
-        if !named {
         match recv.kind {
             ExprKind.Name(n) => {
-                match self.lookup(n) {
-                    Some(od) => {
-                        match od.kind {
-                            DefKind.Global(SymKind.Enum) => {
-                                named = true
-                                members = self.members_named(n)
-                            },
-                            DefKind.Global(SymKind.Struct) => {
-                                named = true
-                                members = self.members_named(n)
-                            },
-                            // `T.zero()`: its bounds' traits' members (D172)
-                            DefKind.TypeParam => {
-                                named = true
-                                members = self.bound_members(od.detail)
-                            },
-                            _ => {},
-                        }
-                    },
-                    None => {
-                        // `int.zero()`: a built-in type's impls (D172)
-                        if is_builtin_type(n) {
-                            named = true
-                            members = self.members_named(n)
-                        }
-                    },
-                }
+                // `.V`: a variant of the enum the context expects (D318), or
+                // of the one enum that has a variant so named
+                if n == IMPLICIT_ENUM { return Member { def: self.variant(name, exp), recv: self.unalias(exp) } }
             },
             _ => {},
         }
+        let named = self.type_named(recv)
+        if named != "" { return Member { def: pick_member(self.members_named(named, name), name, called), recv: named } }
+        let t = self.unalias(self.type_of(recv))
+        return Member { def: pick_member(self.value_members_named(t, name).unwrap_or([]), name, called), recv: t }
+    }
+
+    // The members `recv.` completes with; None when `recv`'s type isn't
+    // known.
+    fun members_through(var self, recv: Expr, exp: str) -> Option<[Def]> {
+        let mod = self.module_of(recv)
+        if mod != "" { return Some(self.module_members(mod)) }
+        match recv.kind {
+            ExprKind.Name(n) => {
+                if n == IMPLICIT_ENUM { return Some(self.enum_variants(exp)) }
+            },
+            _ => {},
         }
-        var known = named
-        if !named {
-            // all of them where completion is asked, else the one named
-            var only = field
-            if self.want.line >= 0 && self.at_want(k) { only = "" }
-            match self.value_members_named(self.type_of(recv), only) {
-                Some(ms) => {
-                    members = ms
-                    known = true
+        let named = self.type_named(recv)
+        if named != "" { return Some(self.members_named(named, "")) }
+        return self.value_members(self.type_of(recv))
+    }
+
+    // The type `e` names, `Mode` or `geo.Mode` in `Mode.Fast` and
+    // `geo.Mode.Fast`, "" where it is a value.
+    fun type_named(var self, e: Expr) -> str {
+        match e.kind {
+            ExprKind.Name(n) => {
+                return match self.lookup(n) {
+                    Some(d) => if is_type_def(d) || is_type_param(d) { n } else { "" }
+                    None => if is_builtin_type(n) { n } else { "" }      // `int.zero()` (D172)
+                }
+            },
+            ExprKind.GetField(m, name) => {
+                let file = self.module_of(m)
+                if file == "" { return "" }
+                return match self.exports(file, 4).get(name) {
+                    Some(g) => if is_type_def(g.def) { self.shown_name(g.def) } else { "" }
+                    None => ""
+                }
+            },
+            _ => { return "" },
+        }
+    }
+
+    // A lambda, expected to be of the function type `exp` ("": unknown),
+    // which its parameters without a written type take theirs from: its type.
+    fun lambda(var self, params: [Param], ret: Option<TypeExpr>, b: ExprOrBlock, asy: bool, exp: str) -> str {
+        let t = self.unalias(exp)
+        let (ptypes, gives) = fn_parts(t).unwrap_or(([], ""))
+        if params.len() == 0 && ptypes.len() > 0 {
+            // a trailing block around the lambda with the parameters (D320)
+            match lone_lambda(b) {
+                Some(inner) => {
+                    self.expected = exp
+                    self.expr(inner)
+                    return self.type_of(inner)
                 },
                 None => {},
             }
         }
-        if k < 0 { return }
-        if self.want.line >= 0 && self.at_want(k) {
-            self.completion = Completion { found: true, member: true, known: known, items: reachable_members(members, self.path, self.opts) }
-        }
-        var pick = -1
-        var i = 0
-        while i < members.len() {
-            if members[i].name == field {
-                if pick < 0 { pick = i }
-                if is_method_def(members[i]) == called {
-                    pick = i
-                    break
-                }
+        let (outer_ret, outer_returned, outer_collected) = (self.ret, self.returned, self.collected)
+        self.returned = ""
+        self.collected = if params.len() == 0 { known(iter_of(t)) } else { "" }
+        self.push_scope()
+        var types: [str] = []
+        for i in 0..params.len() {
+            var ty = if i < ptypes.len() { known(ptypes[i]) } else { "" }
+            match params[i].ty {
+                Some(x) => {
+                    self.type_expr(x)
+                    ty = type_str(x)
+                },
+                None => {},
             }
-            i += 1
+            self.declare(params[i].line, params[i].col, params[i].name, DefKind.Param, ty)
+            types.push(ty)
         }
-        if pick >= 0 && members[pick].path == "" { return }      // the prelude's: declared in no file
-        if pick >= 0 && !self.used.contains(k) {
-            self.used[k] = true
-            self.uses.push(Use { range: self.range_of(k), def: members[pick] })
-        } else if pick < 0 && !self.used.contains(k) {
-            let r = self.range_of(k)
-            self.unresolved.push(Use { range: r, def: Def { name: field, path: "", range: r, kind: DefKind.Local("member"), detail: "", ty: "" } })
+        var result = known(gives)
+        match ret {
+            Some(x) => {
+                self.type_expr(x)
+                result = type_str(x)
+            },
+            None => {},
+        }
+        self.ret = result
+        let value = match b {
+            EB_Expr(x) => {
+                self.expected = result
+                self.expr(x)
+                self.type_of(x)
+            }
+            EB_Block(bl) => self.value_block(bl, result)
+        }
+        if has_unknown(result) { result = if self.returned != "" { self.returned } else { value } }
+        self.pop_scope()
+        self.ret = outer_ret
+        self.returned = outer_returned
+        self.collected = outer_collected
+        return known((if asy { "async " } else { "" }) + fn_type(types, result))
+    }
+
+    // A struct's literal, expected to be of the type `exp`: its type, with
+    // the type arguments its fields' values bind.
+    fun struct_literal(var self, name: str, fields: [FieldInit], exp: str) -> str {
+        if name.ends_with("$State") { return self.state_literal(name, fields) }
+        let tps = match self.globals.get(name) { Some(g) => header_params(g.def.detail), None => [] }
+        let args = type_args(self.unalias(exp))
+        var bound = if args.len() == tps.len() && base_of(self.unalias(exp)) == name { args } else { tps.map((p) => "") }
+        for fi in fields {
+            var ty = ""
+            match self.member_of(name, fi.name) {
+                Some(d) => {
+                    self.use_at(fi.line, fi.col, fi.name, d)
+                    ty = self.typed(d.ty, d.path)
+                },
+                None => {},
+            }
+            self.expected = known(subst(ty, tps, filled(bound)))
+            self.expr(fi.value)
+            if tps.len() > 0 { bound = unify(ty, self.type_of(fi.value), tps, bound) }
+        }
+        return if tps.len() == 0 { name } else { known(name + "<" + filled(bound).join(", ") + ">") }
+    }
+
+    // The first values of a view's state fields (D419), whose types the
+    // fields without a written one take.
+    fun state_literal(var self, name: str, fields: [FieldInit]) -> str {
+        let view = name[:name.len() - 6]
+        for fi in fields {
+            // `state n: int`
+            let (_, written) = named_part(self.member_of(view, fi.name).map((d) => d.detail).unwrap_or(""))
+            self.expected = written
+            self.expr(fi.value)
+            self.states[view + "." + fi.name] = if written != "" { written } else { self.type_of(fi.value) }
+        }
+        return name
+    }
+
+    // --- calls ---------------------------------------------------------------------
+
+    // What calling `d` takes and gives, reached through a value of type
+    // `recv` or through the type `recv` ("" for neither).
+    fun sig_of(var self, d: Def, recv: str) -> Sig {
+        match d.kind {
+            DefKind.Global(SymKind.Function) => { return self.fun_sig(d, recv) },     // (`T.zero()` has a type too)
+            DefKind.Global(SymKind.Method) => { return self.fun_sig(d, recv) },
+            DefKind.Global(SymKind.EnumMember) => {
+                let tps = self.enum_def(recv).map((g) => header_params(g.detail)).unwrap_or([])
+                let args = type_args(recv)
+                let ret = if tps.len() == 0 { recv } else { base_of(recv) + "<" + tps.join(", ") + ">" }
+                let params = tuple_elems(self.typed(d.detail, d.path))
+                return Sig { tps: tps, bound: if args.len() == tps.len() { args } else { tps.map((p) => "") }, names: [], params: params, ret: ret, iters: [], target: "" }
+            },
+            _ => {},
+        }
+        // a value that is a function
+        let ty = self.unalias(self.def_type(d))
+        let (params, ret) = fn_parts(ty).unwrap_or(([], ""))
+        return Sig { tps: [], bound: [], names: [], params: params, ret: ret, iters: [], target: "" }
+    }
+
+    // A function's or method's signature as this document knows its types.
+    fun fun_sig(var self, d: Def, recv: str) -> Sig {
+        // (a trait's method has its trait's arguments in it already, so it
+        // isn't one per declaration)
+        let at = (d.path, d.range.start.line, d.range.start.character)
+        let kept = d.ty != "" || recv == ""
+        var s = match self.sigs.get(at) {
+            Some(x) if kept => x
+            _ => self.read_sig(d)
+        }
+        if kept { self.sigs[at] = s }
+        if recv != "" {
+            s.bound[0] = recv
+            if s.tps.len() > 1 { s.bound = unify(s.target, recv, s.tps, s.bound) }
+        }
+        return self.bind_items(s)
+    }
+
+    // The signature of `d` with nothing bound: `Self` first, then its impl's
+    // type parameters and its own.
+    fun read_sig(var self, d: Def) -> Sig {
+        var s = no_sig()
+        s.tps = ["Self"]
+        s.bound = [""]
+        for p in type_params_of(d.ty).concat(type_params_of(d.detail)) {
+            let (name, bounds) = named_part(p)
+            s.tps.push(name)
+            s.bound.push("")
+            let item = iterator_bound(bounds)
+            if item != "" { s.iters.push((name, self.typed(item, d.path))) }
+        }
+        for (name, ty) in sig_params(d.detail) {
+            s.names.push(name)
+            s.params.push(self.typed(ty, d.path))
+        }
+        s.target = self.typed(impl_target(d.ty), d.path)
+        s.ret = if is_view_detail(d.detail) { self.view_type(d.path) } else { self.typed(result_of(d.detail), d.path) }
+        return s
+    }
+
+    // lib/ui's `View`, which a `view` of the file `path` gives (D419).
+    fun view_type(var self, path: str) -> str {
+        return match self.find_type(path, "%vw.View") {
+            Some(g) => self.shown_name(g.def)
+            None => ""
+        }
+    }
+
+    // The prelude's functions and variants called by the name `n`, where
+    // `exp` is expected.
+    fun prelude_sig(var self, n: str, exp: str) -> Sig {
+        var s = no_sig()
+        if n == "StringBuilder" { s.ret = n }
+        if n == "format" { s.ret = "str" }
+        let args = type_args(self.unalias(exp))
+        if n == "Some" { s = Sig { tps: ["T"], bound: if args.len() == 1 { args } else { [""] }, names: [], params: ["T"], ret: "Option<T>", iters: [], target: "" } }
+        if n == "Ok" || n == "Err" {
+            s = Sig { tps: ["T", "E"], bound: if args.len() == 2 { args } else { ["", ""] }, names: [], params: [if n == "Ok" { "T" } else { "E" }], ret: "Result<T, E>", iters: [], target: "" }
+        }
+        return s
+    }
+
+    // The compiler's own method `name` of a value of type `recv`.
+    fun builtin_sig(self, recv: str, name: str) -> Sig {
+        var s = no_sig()
+        s.ret = builtin_result(recv, name)
+        if s.ret == "" { return s }
+        if name == "push" || name == "contains" || name == "remove" { s.params = [iter_of(recv)] }
+        if name.starts_with("wrapping_") { s.params = [recv] }
+        return s
+    }
+
+    // `s` with what the argument `arg` for a parameter of type `param`
+    // tells of its type parameters.
+    fun bind(var self, s: Sig, param: str, arg: Expr) -> Sig {
+        var out = s
+        out.bound = unify(param, self.type_of(arg), s.tps, s.bound)
+        return self.bind_items(out)
+    }
+
+    // `s` with what its iterators give: `T` of `I: Iterator<T>`, once `I` is
+    // known.
+    fun bind_items(var self, s: Sig) -> Sig {
+        var out = s
+        for (name, item) in s.iters {
+            let it = out.bound[out.tps.index_of(name).unwrap_or(0)]
+            if it != "" { out.bound = unify(item, self.item_of(self.unalias(it)), out.tps, out.bound) }
+        }
+        return out
+    }
+
+    // What the call of `s` with `args` gives; the function of its holes for
+    // a partial application (`f(_, 2)`).
+    fun result(self, s: Sig, args: [Expr]) -> str {
+        let bound = filled(s.bound)
+        let ret = known(subst(s.ret, s.tps, bound))
+        var holes: [str] = []
+        for i in 0..args.len() {
+            match args[i].kind {
+                ExprKind.Hole => { holes.push(if i < s.params.len() { subst(s.params[i], s.tps, bound) } else { "" }) },
+                _ => {},
+            }
+        }
+        return if holes.len() > 0 { fn_type(holes, ret) } else { ret }
+    }
+
+    // What the iterator type `t` gives at each step ("" when it is none).
+    fun item_of(var self, t: str) -> str {
+        // (an impl half written may be of its own type parameter: `impl<I:
+        // Iterator<T>, T> … for I`)
+        if self.nested > 32 { return "" }
+        self.nested += 1
+        let item = success_of(self.unalias(self.method_result(t, "next")))
+        self.nested -= 1
+        return item
+    }
+
+    // The type of the parser's list `r` once `t` is pushed onto it (D316).
+    fun pushed(var self, r: Expr, t: str) {
+        match r.kind {
+            ExprKind.Name(n) if n.starts_with("%list") && t != "" => {
+                for i in 0..self.scopes.len() {
+                    for j in 0..self.scopes[i].len() {
+                        if self.scopes[i][j].name == n && has_unknown(self.scopes[i][j].ty) { self.scopes[i][j].ty = "[" + t + "]" }
+                    }
+                }
+            },
+            _ => {},
         }
     }
 
@@ -1485,7 +1791,7 @@ impl Resolver {
             var j = self.scopes[i].len() - 1
             while j >= 0 {
                 let d = self.scopes[i][j]
-                if !seen.contains(d.name) {
+                if !seen.contains(d.name) && !d.name.starts_with("%") {
                     seen[d.name] = true
                     out.push(d)
                 }
@@ -1497,18 +1803,27 @@ impl Resolver {
     }
 
     // Record the methods of the impls among `symbols` (of the file `path`),
-    // by the name of their target type.
+    // by the name of their target type; those of the built-in types only of
+    // a file that is imported here (`scoping`).
     fun add_methods(var self, path: str, symbols: [Symbol]) {
-        if self.with_methods.contains(path) { return }
-        self.with_methods[path] = true
+        let had = self.with_methods.get(path)
+        if had == Some(true) || (had == Some(false) && self.scoping) { return }
+        self.with_methods[path] = !self.scoping
         for s in symbols {
             if s.parent >= 0 && kind_is_impl(symbols[s.parent].kind) {
-                let target = method_key(symbols[s.parent].name)
+                let target = method_key(unqualified(symbols[s.parent].name))
+                let own = !(target == "[]" || target == "[:]" || is_builtin_type(target))
+                if if own { had.is_some() } else { self.scoping } { continue }
                 if !self.methods.contains(target) {
                     var empty: [Def] = []
                     self.methods[target] = empty
                 }
-                self.methods[target].push(sym_def(path, s))
+                var d = sym_def(path, s)
+                d.ty = symbols[s.parent].detail
+                self.methods[target].push(d)
+                let named = target + "." + s.name
+                if !self.methods_named.contains(named) { self.methods_named[named] = [] }
+                self.methods_named[named].push(d)
             }
         }
     }
@@ -1526,35 +1841,147 @@ impl Resolver {
         }
     }
 
-    // `t` with type aliases replaced by their targets.
-    fun unalias(self, t: str) -> str {
+    // `t` with the type alias it names replaced by its target.
+    fun unalias(var self, t: str) -> str {
         var out = t
-        var n = 0
-        while n < 8 {
-            match self.globals.get(base_of(out)) {
+        for _ in 0..8 {
+            let b = base_of(out)
+            if b == "" || b == "Option" || b == "Result" || is_builtin_type(b) { return out }
+            match self.global_of_type(b) {
                 Some(g) => {
                     match g.def.kind {
-                        DefKind.Global(SymKind.TypeAlias) => { out = g.def.detail },
+                        DefKind.Global(SymKind.TypeAlias) => { out = self.typed(g.def.detail, g.def.path) },
                         _ => { return out },
                     }
                 },
                 None => { return out },
             }
-            n = n + 1
         }
         return out
     }
 
-    // The members of the traits the bounds `bounds` name (`Zero + Add`).
-    fun bound_members(var self, bounds: str) -> [Def] {
-        var out: [Def] = []
-        for b in split_bounds(bounds) {
-            match self.global_of_type(b) {
-                Some(g) => { for m in g.members { out.push(m) } },
+    // The type `t`, written in the file `path`, as this document knows it
+    // (MYLA-2580): each name looked up among that file's declarations and
+    // imports, and written as this document names the declaration.
+    fun typed(var self, t: str, path: str) -> str {
+        if t == "" || path == "" || path == self.path { return t }
+        match self.typed_texts.get((path, t)) {
+            Some(x) => { return x },
+            None => {},
+        }
+        var out = StringBuilder()
+        var i = 0
+        while i < t.len() {
+            let n = name_length(t, i)
+            if n == 0 {
+                out.append_byte(t[i])
+                i += 1
+            } else {
+                let name = t[i:i + n]
+                let there = if is_builtin_type(name) || name == "Option" || name == "Result" || name == "any" || name == "async" || name == "_" { None } else { self.find_type(path, name) }
+                out.append(match there {
+                    Some(g) => self.shown_name(g.def)
+                    None => name                          // a type parameter
+                })
+                i += n
+            }
+        }
+        let known_as = out.build()
+        self.typed_texts[(path, t)] = known_as
+        return known_as
+    }
+
+    // The type `name` (`P`, `geo.P`) means in the file `path`: its own, or
+    // one it imports.
+    fun find_type(var self, path: str, name: str) -> Option<Global> {
+        if path == self.path { return self.global_of_type(name) }
+        let outer = self.scoping
+        self.scoping = true
+        let found = self.type_there(path, name)
+        self.scoping = outer
+        return found
+    }
+
+    fun type_there(var self, path: str, name: str) -> Option<Global> {
+        let dot = name.rfind(".")
+        let first = match dot { Some(i) => name[:i], None => name }
+        if dot == None {
+            match self.exports(path, 4).get(name) {
+                Some(g) => { return if is_type_def(g.def) { Some(g) } else { None } },
                 None => {},
             }
         }
-        return out
+        for d in self.known.get(path).map((o) => o.imports).unwrap_or([]) {
+            match d.kind {
+                DeclKind.ImportDecl(p, items, alias, is_pub) => {
+                    match items {
+                        None if dot != None => {
+                            if alias.unwrap_or(p.segments[^1]) == first {
+                                let Some(file) = self.module_file_from(p, path) else { return None }
+                                return self.exports(file, 4).get(name[first.len() + 1:])
+                            }
+                        }
+                        Some(list) if dot == None => {
+                            for it in list {
+                                if it.alias.unwrap_or(it.name) == name {
+                                    let Some(file) = self.module_file_from(p, path) else { return None }
+                                    return self.exports(file, 4).get(it.name)
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                },
+                _ => {},
+            }
+        }
+        return None
+    }
+
+    // What this document calls the type `d`: its own name for it (`P`,
+    // `geo.P`), or one tagged with its file (types.my).
+    fun shown_name(var self, d: Def) -> str {
+        if d.path == self.path { return d.name }
+        if self.shown_types.len() == 0 {
+            self.shown_types[""] = ""
+            for name in self.globals.keys() { self.show_as(self.globals[name].def, name) }
+            for m in self.modules.keys() {
+                if m.starts_with("%") { continue }
+                let there = self.exports(self.modules[m], 4)
+                for name in there.keys() { self.show_as(there[name].def, m + "." + name) }
+            }
+        }
+        match self.shown_types.get(d.path + "#" + d.name) {
+            Some(name) => { return name },
+            None => {},
+        }
+        let k = match self.files.index_of(d.path) {
+            Some(i) => i
+            None => {
+                self.files.push(d.path)
+                self.files.len() - 1
+            }
+        }
+        return f"{d.name}@{k}"
+    }
+
+    fun show_as(var self, d: Def, name: str) {
+        let key = d.path + "#" + d.name
+        if is_type_def(d) && !self.shown_types.contains(key) { self.shown_types[key] = name }
+    }
+
+    // The types to show, without the tags of the files they are of.
+    fun untag(var self) {
+        if self.files.len() == 0 { return }
+        for i in 0..self.defs.len() { if self.defs[i].ty.contains("@") { self.defs[i].ty = untagged(self.defs[i].ty) } }
+        for i in 0..self.uses.len() { if self.uses[i].def.ty.contains("@") { self.uses[i].def.ty = untagged(self.uses[i].def.ty) } }
+        for i in 0..self.completion.items.len() { self.completion.items[i].ty = untagged(self.completion.items[i].ty) }
+    }
+
+    // The members of the traits the bounds `bounds` name (`Zero + Add`): an
+    // object's of all of them.
+    fun bound_members(var self, bounds: str) -> [Def] {
+        return if bounds == "" { [] } else { self.object_members("any " + bounds) }
     }
 
     // The methods of a trait object of the type `t` (`any Source<int> +
@@ -1580,19 +2007,17 @@ impl Resolver {
     }
 
     // The members reached through the type named `name` itself: an enum's
-    // variants, and the methods of its impls (static ones among them).
-    fun members_named(self, name: str) -> [Def] {
-        var out: [Def] = []
-        match self.globals.get(name) {
-            Some(g) => {
-                match g.def.kind {
-                    DefKind.Global(SymKind.Enum) => { for m in g.members { out.push(m) } },
-                    _ => {},
-                }
-            },
+    // variants, and the methods of its impls (static ones among them); a
+    // type parameter's, by its bounds' traits (D172). `only`: the methods of
+    // that name only ("": all).
+    fun members_named(var self, name: str, only: str) -> [Def] {
+        match self.lookup(name) {
+            Some(d) => { if is_type_param(d) { return self.bound_members(d.detail) } },
             None => {},
         }
-        for m in self.methods_of(method_key(name), "") { out.push(m) }
+        let t = self.unalias(name)
+        var out = self.enum_variants(t)
+        for m in self.methods_of(method_key(unqualified(untagged(t))), only) { out.push(m) }
         return out
     }
 
@@ -1604,12 +2029,12 @@ impl Resolver {
     // package's `priv` one, which it can't call. A built-in type has only the
     // first; two types of a program may share the name `key`.
     fun methods_of(self, key: str, only: str) -> [Def] {
-        let all = self.methods.get_or(key, [])
+        let all = if only == "" { self.methods.get_or(key, []) } else { self.methods_named.get_or(key + "." + only, []) }
+        if all.len() < 2 { return all }
         var names: [str: int32] = [:]
         var found: [Def] = []
         var twice = false
         for m in all {
-            if only != "" && m.name != only { continue }
             if names.contains(m.name) { twice = true }
             names[m.name] = names.get_or(m.name, 0) + 1
             found.push(m)
@@ -1677,7 +2102,7 @@ impl Resolver {
             }
         }
         // (a module's type's methods are its impls', by the type's own name)
-        let key = method_key(unqualified(t))
+        let key = method_key(unqualified(untagged(t)))
         if b == "" {                                  // a list, map, tuple or function: its kind's methods
             for m in self.methods_of(key, only) { out.push(m) }
             return Some(out)
@@ -1691,13 +2116,18 @@ impl Resolver {
                         for m in g.members {
                             if only == "" || m.name == only {
                                 var f = m
-                                f.ty = subst(m.ty, names, args)
+                                f.ty = subst(self.typed(m.ty, m.path), names, args)
                                 out.push(f)
                             }
                         }
                     },
                     _ => {},
                 }
+                // a method of another type of the name isn't this one's
+                for m in self.methods_of(key, only) {
+                    if self.is_method_of(m, key, g.def) { out.push(m) }
+                }
+                return Some(out)
             },
             None => {
                 if !is_builtin_type(b) && !self.methods.contains(key) { return None }
@@ -1707,59 +2137,79 @@ impl Resolver {
         return Some(out)
     }
 
-    // The type of a value as far as the source tells it ("" if not).
+    // Whether the method `m` of a type its file calls `key` is one of the
+    // type `t`, not of another of that name.
+    fun is_method_of(var self, m: Def, key: str, t: Def) -> bool {
+        if m.path == t.path { return true }
+        return match self.find_type(m.path, key) {
+            Some(g) => same_def(g.def, t)
+            None => true
+        }
+    }
+
+    // The type of a value as far as the source tells it ("" if not): what
+    // walking it found, else what its parts tell.
     fun type_of(var self, e: Expr) -> str {
         match e.kind {
-            ExprKind.Name(n) => {
-                if n == "self" { return self.self_type }
-                return match self.lookup(n) {
-                    Some(d) => d.ty,
-                    None => "",
-                }
-            },
-            ExprKind.StructLit(name, fields) => { return name },
+            ExprKind.Name(n) => { return self.name_type(n) },
             ExprKind.StrLit(v) => { return "str" },
             ExprKind.BoolLit(v) => { return "bool" },
-            ExprKind.IntLit(v, suffix, is_char, big) => {
-                if is_char { return "char" }
-                return match suffix {
-                    Some(sfx) => suffix_type(sfx),
-                    None => "int",
-                }
-            },
             // a float literal (MYLA-710's follow-up): `2.5.floor()`
-            ExprKind.FloatLit(text, suffix) => {
-                return match suffix {
-                    Some(sfx) => suffix_type(sfx),
-                    None => "float",
-                }
-            },
+            ExprKind.FloatLit(text, suffix) => { return suffix.map(suffix_type).unwrap_or("float") },
+            ExprKind.IntLit(v, suffix, is_char, big) => { return if is_char { "char" } else { suffix.map(suffix_type).unwrap_or("int") } },
+            _ => {},
+        }
+        match self.types.get(e.id) {
+            Some(t) => { return t },
+            None => {},
+        }
+        let t = known(self.compound_type(e))
+        if !self.peeking { self.types[e.id] = t }
+        return t
+    }
+
+    fun name_type(var self, n: str) -> str {
+        if n == "self" { return self.self_type }
+        return match self.lookup(n) {
+            Some(d) => match d.kind {
+                DefKind.Global(k) => self.global_value(d)
+                _ => d.ty
+            }
+            None => ""
+        }
+    }
+
+    // The type of the value a declaration names: a constant, or a function
+    // named alone.
+    fun global_value(var self, d: Def) -> str {
+        return match d.kind {
+            DefKind.Global(SymKind.Function) => {
+                let s = self.fun_sig(d, "")
+                fn_type(s.params.map((p) => subst(p, s.tps, filled(s.bound))), self.result(s, []))
+            }
+            _ => self.def_type(d)
+        }
+    }
+
+    // The type a declaration of a value has: a constant's as its file
+    // writes it, a field's as `value_members_named` made it.
+    fun def_type(var self, d: Def) -> str {
+        return match d.kind {
+            DefKind.Global(SymKind.Constant) => self.typed(d.ty, d.path)
+            DefKind.Global(SymKind.Field) => d.ty
+            DefKind.Global(k) => ""
+            _ => d.ty
+        }
+    }
+
+    // `type_of` of an expression with parts.
+    fun compound_type(var self, e: Expr) -> str {
+        match e.kind {
+            ExprKind.StructLit(name, fields) => { return name },
             ExprKind.Cast(x, t) => { return type_str(t) },
-            ExprKind.MatchE(scrut, arms) => {
-                for arm in arms {
-                    match arm.body {
-                        ExprOrBlock.EB_Expr(x) => {
-                            let t = self.type_of(x)
-                            if t != "" { return t }
-                        },
-                        ExprOrBlock.EB_Block(b) => {},
-                    }
-                }
-                return ""
-            },
-            ExprKind.ListLit(es) => {
-                if es.len() == 0 { return "" }
-                let t = self.type_of(es[0])
-                if t == "" { return "" }
-                return "[" + t + "]"
-            },
-            ExprKind.MapLit(es) => {
-                if es.len() == 0 { return "" }
-                let k = self.type_of(es[0].key)
-                let v = self.type_of(es[0].value)
-                if k == "" || v == "" { return "" }
-                return "[" + k + ": " + v + "]"
-            },
+            ExprKind.TupleLit(es) => { return "(" + filled([for x in es { self.type_of(x) }]).join(", ") + ")" },
+            ExprKind.ListLit(es) => { return "[" + self.common_type(es) + "]" },
+            ExprKind.MapLit(es) => { return "[" + self.common_type(es.map((x) => x.key)) + ": " + self.common_type(es.map((x) => x.value)) + "]" },
             ExprKind.Index(a, i) => {
                 // a slice (`a:b`, `a:b:step`, D142) keeps the list's or string's type
                 let sliced = match i.kind { ExprKind.Binary(op, l, r) => op == ":", _ => false }
@@ -1772,168 +2222,100 @@ impl Resolver {
             },
             ExprKind.TupleIndex(x, i) => {
                 let elems = tuple_elems(self.unalias(self.type_of(x)))
-                if i < 0 || i >= (elems.len() as int64) { return "" }
-                return elems[i as int32]
+                return if i < 0 || i >= (elems.len() as int64) { "" } else { elems[i as int32] }
             },
-            ExprKind.Unary(op, x) => {
-                if op == "!" { return "bool" }
-                return self.type_of(x)
-            },
+            ExprKind.Unary(op, x) => { return if op == "!" { "bool" } else { self.type_of(x) } },
             ExprKind.Await(x) => { return self.type_of(x) },
-            ExprKind.Binary(op, l, r) => {
-                if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "&&" || op == "||" { return "bool" }
-                // arithmetic, overloaded or not, gives the operands' type
-                let t = self.type_of(l)
-                if t != "" { return t }
-                return self.type_of(r)
-            },
+            ExprKind.Binary(op, l, r) => { return self.binary_type(op, l, r) },
             ExprKind.Try(x) => { return success_of(self.unalias(self.type_of(x))) },
-            ExprKind.GetField(recv, f) => { return self.member_type(recv, f, false) },
+            // (a member or a call not walked: asked about before, or a
+            // state's binding)
+            ExprKind.GetField(recv, f) => {
+                let m = self.member(recv, f, false, "")
+                return self.member_value(m)
+            },
             ExprKind.Call(callee, args, _) => {
+                var def: Option<Def> = None
+                var recv = ""
                 match callee.kind {
-                    ExprKind.Name(n) => {
-                        match self.lookup(n) {
-                            Some(d) => {
-                                match d.kind {
-                                    DefKind.Global(SymKind.Function) => { return self.call_result(d.detail, args) },
-                                    DefKind.Global(k) => { return "" },
-                                    _ => { return result_of(d.ty) },          // a function value
-                                }
-                            },
-                            None => { return "" },
-                        }
+                    ExprKind.Name(n) => { def = self.lookup(n) },
+                    ExprKind.GetField(r, name) => {
+                        let m = self.member(r, name, true, "")
+                        def = m.def
+                        recv = m.recv
                     },
-                    ExprKind.GetField(recv, m) => { return self.member_type(recv, m, true) },
-                    _ => { return "" },
+                    _ => {},
                 }
+                let Some(d) = def else { return "" }
+                var s = self.sig_of(d, recv)
+                for i in 0..args.len() { if i < s.params.len() { s = self.bind(s, s.params[i], args[i]) } }
+                return self.result(s, args)
             },
             _ => {},
         }
         return ""
     }
 
-    // The result of calling the function with signature `sig` on `args`,
-    // its type parameters bound by matching the parameters' types against
-    // the arguments'.
-    fun call_result(var self, sig: str, args: [Expr]) -> str {
-        let ret = result_of(sig)
-        let tps = sig_type_params(sig)
-        if tps.len() == 0 { return ret }
-        let params = sig_param_types(sig)
-        var bound: [str: str] = [:]
-        var i = 0
-        while i < params.len() && i < args.len() {
-            bound = unify(params[i], self.type_of(args[i]), tps, bound)
-            i = i + 1
+    // The type of a literal's elements: the first's that is known, a bare
+    // literal's only where no other says more; `_` when none is.
+    fun common_type(var self, es: [Expr]) -> str {
+        var out = "_"
+        for x in es {
+            let t = self.type_of(x)
+            if t != "" {
+                if !is_bare_literal(x) { return t }
+                out = t
+            }
         }
-        var names: [str] = []
-        var types: [str] = []
-        for n in bound.keys() {
-            names.push(n)
-            types.push(bound[n])
+        return out
+    }
+
+    // The type of `l op r`.
+    fun binary_type(var self, op: str, l: Expr, r: Expr) -> str {
+        if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "&&" || op == "||" { return "bool" }
+        let a = self.type_of(l)
+        let b = self.type_of(r)
+        if op == "%named" || op == BLOCK_ARG { return b }
+        if op == ACTION_BLOCK { return "" }
+        match fn_parts(a) {
+            Some(f) => { if op == ">>" { return fn_type(f.0, fn_parts(b).map((g) => g.1).unwrap_or("")) } },   // `f >> g`
+            None => {},
         }
-        return subst(ret, names, types)
+        if a == "" || (is_bare_literal(l) && b != "") { return b }
+        if a == "char" { return if op == "-" && b == "char" { "int" } else { a } }
+        if b == "" || is_builtin_type(a) && is_builtin_type(b) { return a }
+        // an operator's impl (D200), of the one with this right operand
+        let name = match op { "+" => "add", "-" => "sub", "*" => "mul", "/" => "div", "%" => "rem", _ => "" }
+        for m in self.value_members_named(self.unalias(a), name).unwrap_or([]) {
+            let s = self.sig_of(m, a)
+            if s.params.len() == 1 && subst(s.params[0], s.tps, filled(s.bound)) == b { return self.result(s, []) }
+        }
+        return if is_number(a) { b } else { a }
     }
 
     // The result of the method `name` of a value of type `t`, "" when
     // unknown.
     fun method_result(var self, t: str, name: str) -> str {
-        match self.value_members_named(t, name) {
-            Some(ms) => {
-                for m in ms {
-                    if m.name == name {
-                        return match m.kind {
-                            DefKind.Global(SymKind.Method) => subst(result_of(m.detail), ["Self"], [t]),
-                            _ => "",
-                        }
-                    }
-                }
-            },
-            None => {},
+        match pick_member(self.value_members_named(t, name).unwrap_or([]), name, true) {
+            Some(m) => { return if is_method_def(m) { self.result(self.sig_of(m, t), []) } else { "" } },
+            None => { return "" },
         }
-        return ""
     }
 
-    // The type of `recv.name`, or of `recv.name(…)` when `called`.
-    fun member_type(var self, recv: Expr, name: str, called: bool) -> str {
-        // a module's function, `ui.vstack()`; `.V`'s type is the context's
-        let mod = self.module_of(recv)
-        if mod != "" {
-            for m in self.module_members(mod) {
-                if m.name == name {
-                    let t = match m.kind {
-                        DefKind.Global(SymKind.Function) => if called { result_of(m.detail) } else { "" },
-                        DefKind.Global(SymKind.Constant) => m.ty,
-                        _ => "",
-                    }
-                    // a type of that module, as `m.T` (D170)
-                    match recv.kind {
-                        ExprKind.Name(n) => {
-                            let b = base_of(t)
-                            if b != "" && !b.contains(".") && !self.globals.contains(b) && self.exports(mod, 4).contains(b) { return n + "." + t }
-                        },
-                        _ => {},
-                    }
-                    return t
-                }
-            }
-            return ""
-        }
-        match recv.kind {
-            ExprKind.Name(n) => {
-                match self.lookup(n) {
-                    Some(od) => {
-                        match od.kind {
-                            DefKind.Global(SymKind.Enum) => { return self.named_member_type(n, name) },
-                            DefKind.Global(SymKind.Struct) => { return self.named_member_type(n, name) },
-                            _ => {},
-                        }
-                    },
-                    // `int.zero()` (D172)
-                    None => { if is_builtin_type(n) && called { return self.named_member_type(n, name) } },
-                }
+    // The type of the value a member is, not called.
+    fun member_value(var self, m: Member) -> str {
+        let Some(d) = m.def else { return "" }
+        match d.kind {
+            // a variant with a payload, named alone, is the function that
+            // builds it (D319)
+            DefKind.Global(SymKind.EnumMember) => {
+                let s = self.sig_of(d, m.recv)
+                let whole = self.result(s, [])
+                return if d.detail == "" { whole } else { fn_type(s.params.map((p) => subst(p, s.tps, filled(s.bound))), whole) }
             },
             _ => {},
         }
-        let t = self.unalias(self.type_of(recv))
-        match self.value_members_named(t, name) {
-            Some(ms) => {
-                // a call takes a method of the field's name (MYLA-406), else
-                // the field's function
-                var through_field = ""
-                for m in ms {
-                    if m.name == name {
-                        match m.kind {
-                            DefKind.Global(SymKind.Field) => {
-                                if !called { return m.ty }
-                                through_field = result_of(m.ty)
-                            },
-                            DefKind.Global(SymKind.Method) => {
-                                if called { return subst(result_of(m.detail), ["Self"], [t]) }
-                            },
-                            _ => { return "" },
-                        }
-                    }
-                }
-                return through_field
-            },
-            None => {},
-        }
-        return ""
-    }
-
-    // The type of `T.name` or `T.name(…)` for a type `T`: a variant is a
-    // value of the enum, a static method gives its result.
-    fun named_member_type(var self, t: str, name: str) -> str {
-        for m in self.members_named(t) {
-            if m.name == name {
-                match m.kind {
-                    DefKind.Global(SymKind.EnumMember) => { return t },
-                    _ => { return subst(result_of(m.detail), ["Self"], [t]) },
-                }
-            }
-        }
-        return ""
+        return self.global_value(d)
     }
 
     // The symbols of the module file `file` (none when its declarations
@@ -2001,7 +2383,7 @@ impl Resolver {
                         if self.want.line >= 0 && self.at_want(k) {
                             // a pattern names a variant
                             var variants: [Def] = []
-                            for m in self.members_named(name) {
+                            for m in self.enum_variants(name) {
                                 match m.kind {
                                     DefKind.Global(SymKind.EnumMember) => { variants.push(m) },
                                     _ => {},
@@ -2016,7 +2398,12 @@ impl Resolver {
                 }
                 match found {
                     Some(d) => { self.use_at(p.line, p.col, v, d) },
-                    None => {},
+                    // a variant of an enum the document can't tell, as a
+                    // member of a value of unknown type is (MYLA-2580)
+                    None => {
+                        let k = self.ident_after(p.line, p.col, v)
+                        if k >= 0 && !is_prelude_variant(v) { self.note_unresolved(k, v) }
+                    },
                 }
                 let parts = self.payload_types(found, v, whole)
                 var i = 0
@@ -2053,7 +2440,7 @@ impl Resolver {
                     match self.member_of(name, fp.name) {
                         Some(d) => {
                             self.use_at(fp.line, fp.col, fp.name, d)
-                            ft = subst(d.ty, names, args)
+                            ft = subst(self.typed(d.ty, d.path), names, args)
                         },
                         None => {},
                     }
@@ -2075,8 +2462,7 @@ impl Resolver {
 // The use of a module named `name` (its file `path`): a module has no name
 // token of its own, so it is the file's start.
 pub fun module_def(name: str, path: str) -> Def {
-    let none = Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }
-    return Def { name: name, path: path, range: none, kind: DefKind.Module, detail: "", ty: "" }
+    return Def { name: name, path: path, range: no_range(), kind: DefKind.Module, detail: "", ty: "" }
 }
 
 // `t` without the module its name is reached through: `Point<int>` for
@@ -2093,6 +2479,125 @@ fun unqualified(t: str) -> str {
         i += 1
     }
     return t
+}
+
+// What a member is: its declaration, and the type of the value it was
+// reached through, or the type itself (`E.V`); "" through a module.
+struct Member { def: Option<Def>, recv: str }
+
+// The member of `members` named `name`: a method when `called`, a field
+// else, where both have the name (MYLA-406).
+fun pick_member(members: [Def], name: str, called: bool) -> Option<Def> {
+    var out: Option<Def> = None
+    for m in members {
+        if m.name == name {
+            if is_method_def(m) == called { return Some(m) }
+            if out.is_none() { out = Some(m) }
+        }
+    }
+    return out
+}
+
+// A type that is wholly unknown is none, and so is one longer than anyone
+// writes: a type's text doubles with each `let b = (a, a)`.
+#test("_")[""]
+#test("[_]")["[_]"]
+#test("(int, " + "int".repeat(2000) + ")")[""]
+fun known(t: str) -> str {
+    return if t == "_" || t.len() > MAX_TYPE { "" } else { t }
+}
+
+const MAX_TYPE: int32 = 4000
+
+// What type parameters are, `_` for those not known.
+#test(["int", ""])[["int", "_"]]
+fun filled(bound: [str]) -> [str] {
+    return bound.map((t) => if t == "" { "_" } else { t })
+}
+
+// A function's type.
+#test(["int", ""], "")["(int, _) -> _"]
+fun fn_type(params: [str], ret: str) -> str {
+    return "(" + filled(params).join(", ") + ") -> " + (if ret == "" { "_" } else { ret })
+}
+
+// How long the name at `i` of the type's text `t` is, its module's before
+// it (`geo.P`); 0 where none starts.
+#test("[geo.P]", 1)[5]
+#test("[%vw.View]", 1)[8]
+#test("(A) -> B", 4)[0]
+fun name_length(t: str, i: int32) -> int32 {
+    var j = i
+    while j < t.len() && (is_type_char(t[j]) || (j > i && (t[j] == '.' || (t[j] >= '0' && t[j] <= '9')))) { j += 1 }
+    return j - i
+}
+
+fun is_type_char(c: uint8) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '%' || c == '$' || c >= 128u8
+}
+
+// Whether `d` declares a type or a trait.
+fun is_type_def(d: Def) -> bool {
+    return match d.kind {
+        DefKind.Global(k) => match k {
+            Struct | Enum | Interface | TypeAlias => true
+            _ => false
+        }
+        _ => false
+    }
+}
+
+fun is_type_param(d: Def) -> bool {
+    return match d.kind {
+        DefKind.TypeParam => true
+        _ => false
+    }
+}
+
+// Whether `e` is a number's literal without a suffix, whose type the
+// context picks.
+fun is_bare_literal(e: Expr) -> bool {
+    return match e.kind {
+        ExprKind.IntLit(v, suffix, is_char, big) => suffix.is_none() && !is_char
+        ExprKind.FloatLit(text, suffix) => suffix.is_none()
+        ExprKind.Unary(op, x) => is_bare_literal(x)
+        _ => false
+    }
+}
+
+// The lambda a trailing block holds alone, `each(xs) { (x) => … }`.
+fun lone_lambda(b: ExprOrBlock) -> Option<Expr> {
+    return match b {
+        EB_Block(bl) => if bl.stmts.len() != 1 { None } else {
+            match bl.stmts[0].kind {
+                StmtKind.ExprStmt(e) => match e.kind {
+                    ExprKind.Lambda(ps, ret, body, asy) => Some(e)
+                    _ => None
+                }
+                _ => None
+            }
+        }
+        _ => None
+    }
+}
+
+// Whether a `match` is what a list literal with an `if` or a `for` among
+// its elements lowers to (D316).
+fun is_list_build(arms: [MatchArm]) -> bool {
+    if arms.len() != 1 { return false }
+    return match arms[0].body {
+        EB_Block(b) => b.stmts.len() > 0 && (match b.stmts[0].kind {
+            StmtKind.VarDecl(k, name, ty, init) => name.starts_with("%list")
+            _ => false
+        })
+        _ => false
+    }
+}
+
+#test("Some")[true]
+#test("Key")[false]
+fun is_prelude_variant(v: str) -> bool {
+    return v == "Some" || v == "None" || v == "Ok" || v == "Err"
 }
 
 // Whether `e` is an implicit variant's receiver, the `.` of `.Fast` (D318).
@@ -2119,7 +2624,7 @@ fun prelude_details(tr: str) -> [str] {
 
 fun prelude_methods(tr: str) -> [Def] {
     let name = if tr == "Format" { "format" } else { "next" }
-    return prelude_details(tr).map((d) => Def { name: name, path: "", range: Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }, kind: DefKind.Global(SymKind.Method), detail: d, ty: "" })
+    return prelude_details(tr).map((d) => Def { name: name, path: "", range: no_range(), kind: DefKind.Global(SymKind.Method), detail: d, ty: "" })
 }
 
 fun kind_is_impl(k: SymKind) -> bool {
@@ -2195,27 +2700,6 @@ pub fun render_local(d: Def) -> str {
         DefKind.Global(k) => {},
     }
     return d.name
-}
-
-// A type parameter's bounds as hover shows them, `Zero + Add`, and back.
-#test(["Zero", "Add"])["Zero + Add"]
-#test([])[""]
-fun join_bounds(bs: [str]) -> str {
-    var out = ""
-    for b in bs {
-        if out != "" { out = out + " + " }
-        out = out + b
-    }
-    return out
-}
-
-#test("Zero + Add")[["Zero", "Add"]]
-#test("")[[]]
-fun split_bounds(s: str) -> [str] {
-    var out: [str] = []
-    if s == "" { return out }
-    for part in s.split(" + ") { out.push(part) }
-    return out
 }
 
 // What `--resolve` calls a declaration: a member of a type (a field, a

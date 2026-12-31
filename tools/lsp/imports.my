@@ -12,7 +12,7 @@ from ...selfhost.parser import parse_source, parse_source_lazy
 from ...selfhost.ast import DeclKind, ImportItem
 from ...selfhost.stdroot import EMBEDDED_ROOT
 from ...selfhost.embedded_std import embedded_paths
-from .symbols import Symbol, SymKind, Range, module_outline
+from .symbols import Symbol, SymKind, module_outline, no_range
 from .text import Pos
 
 // Where the cursor is in an import: `kind` 0 outside one, 1 in its module
@@ -298,10 +298,6 @@ fun item_name(it: ImportItem) -> str {
     }
 }
 
-fun no_range() -> Range {
-    return Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }
-}
-
 // The modules to offer at `spot` (in a module path) of the file `file`.
 pub fun module_candidates(spot: ImportSpot, file: str, opts: LoadOptions) -> [str] {
     if spot.dots == 0 && spot.segments.len() == 0 {
@@ -459,7 +455,7 @@ pub fun module_exports(spot: ImportSpot, file: str, opts: LoadOptions) -> [Symbo
     }
     var symbols: [Symbol] = []
     match module_outline(text) {
-        Some(s) => { symbols = s },
+        Some(o) => { symbols = o.0 },
         None => {},
     }
     var seen: [str: bool] = [:]

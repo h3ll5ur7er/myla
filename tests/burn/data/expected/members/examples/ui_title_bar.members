@@ -1,22 +1,22 @@
 36:24 filter  impl<T> [T]: fun filter(self, keep: (T) -> bool) -> [T] {  (lib/std/list.my)
-36:40 to_lower  ?
-36:51 contains  ?
+36:40 to_lower  impl str: fun to_lower(self) -> str {  (lib/std/str.my)
+36:51 contains  impl str: fun contains(self, needle: str) -> bool {  (lib/std/str.my)
 36:65 query  struct Towns: query: str,  (examples/ui_title_bar.my)
 36:71 to_lower  impl str: fun to_lower(self) -> str {  (lib/std/str.my)
 43:33 query  struct Towns: query: str,  (examples/ui_title_bar.my)
 44:32 dark  struct Towns: dark: bool,  (examples/ui_title_bar.my)
-50:47 Leading  ?
+50:47 Leading  pub enum HAlign { Leading, Center, Trailing }  (lib/ui/geometry.my)
 53:37 send  impl<M, D> Context<M, D>: fun send(self, m: M) -> Action {  (lib/ui/app.my)
 53:46 Dark  enum Msg: Dark(bool)  (examples/ui_title_bar.my)
 53:57 dark  struct Towns: dark: bool,  (examples/ui_title_bar.my)
 53:65 checked  impl View: fun checked(self, yes: bool = true) -> View {  (lib/ui/menu.my)
 53:78 dark  struct Towns: dark: bool,  (examples/ui_title_bar.my)
-55:63 window  ?
-55:70 request  ?
-55:79 Maximize  ?
+55:63 window  pub struct Env: window: WindowInfo,  (lib/ui/view.my)
+55:70 request  impl WindowInfo: fun request(self, r: WindowRequest) -> Action {  (lib/ui/titlebar.my)
+55:79 Maximize  pub enum WindowRequest: Maximize  (lib/std/window/window.my)
 55:90 disabled  impl View: fun disabled(self, yes: bool = true) -> View {  (lib/ui/view.my)
-55:101 window  ?
-55:108 maximized  ?
+55:101 window  pub struct Env: window: WindowInfo,  (lib/ui/view.my)
+55:108 maximized  pub struct WindowInfo: maximized: bool,  (lib/ui/titlebar.my)
 57:18 button_style  impl View: fun button_style(self, f: (ButtonState) -> View) -> View {  (lib/ui/view.my)
 57:34 plain  impl Env: pub fun plain(s: ButtonState) -> View {  (lib/ui/view.my)
 60:41 bind  impl<M, D> Context<M, D>: fun bind<T>(self, value: T, to: (T) -> M) -> Binding<T> {  (lib/ui/app.my)
@@ -27,9 +27,9 @@
 63:59 verbatim  impl View: fun verbatim(self, yes: bool = true) -> View {  (lib/ui/view.my)
 63:70 padding  impl View: fun padding(self, all: int = 8, h: int = -1, v: int = -1, top: int = -1, leading: int = -1, bottom: int = -1, trailing: int = -1) -> View {  (lib/ui/view.my)
 65:10 fill  impl View: fun fill(self, alignment: Alignment = Alignment.Center) -> View {  (lib/ui/view.my)
-65:27 TopLeading  ?
+65:27 TopLeading  pub enum Alignment { TopLeading, Top, TopTrailing, Leading, Center, Trailing, BottomLeading, Bottom, BottomTrailing }  (lib/ui/geometry.my)
 66:10 background  impl View: fun background(self, c: Color) -> View {  (lib/ui/view.my)
-66:22 Window  ?
+66:22 Window  pub enum Color: Window  (lib/ui/theme.my)
 67:10 theme  impl View: fun theme(self, t: Theme) -> View {  (lib/ui/view.my)
 67:24 dark  struct Towns: dark: bool,  (examples/ui_title_bar.my)
 73:15 preview  pub struct Preview: pub fun preview<S: Model<M, D>, M, D>(model: S, deps: D, title_bar: TitleBar = TitleBar.System) -> Preview {  (lib/ui/preview.my)
@@ -41,20 +41,20 @@
 79:15 type_into  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun type_into(var self, q: Query, s: str) {  (lib/ui/test.my)
 79:28 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
 80:16 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
-80:24 found  ?
+80:24 found  impl Towns: fun found(self) -> [str] {  (examples/ui_title_bar.my)
 82:21 find  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun find(var self, q: Query) -> Semantic {  (lib/ui/test.my)
 82:29 text  pub struct Query: pub fun text(s: str) -> Query {  (lib/ui/by.my)
-82:44 rect  ?
+82:44 rect  pub struct Semantic: rect: Rect,  (lib/ui/events.my)
 83:15 pointer_drag  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun pointer_drag(var self, x0: float, y0: float, x1: float, y1: float, steps: int = 4, n: int = 1, shift: bool = false) {  (lib/ui/test.my)
-83:34 x  ?
-83:49 y  ?
-83:64 x  ?
-83:80 y  ?
+83:34 x  pub struct Rect: x: float,  (lib/ui/geometry.my)
+83:49 y  pub struct Rect: y: float,  (lib/ui/geometry.my)
+83:64 x  pub struct Rect: x: float,  (lib/ui/geometry.my)
+83:80 y  pub struct Rect: y: float,  (lib/ui/geometry.my)
 84:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
 84:24 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
 85:16 window_requests  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun window_requests(self) -> [WindowRequest] {  (lib/ui/test.my)
-85:39 Move  ?
-85:46 Close  pub enum Event: Close  (lib/std/window/window.my)
+85:39 Move  pub enum WindowRequest: Move  (lib/std/window/window.my)
+85:46 Close  pub enum WindowRequest: Close  (lib/std/window/window.my)
 87:20 test  pub struct TestApp<S, M, D>: pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {  (lib/ui/test.my)
 87:60 size  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun size(self, w: int, h: int) -> TestApp<S, M, D> {  (lib/ui/test.my)
 87:75 title_bar  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun title_bar(self, t: TitleBar, title: str = "") -> TestApp<S, M, D> {  (lib/ui/test.my)
@@ -65,8 +65,6 @@
 94:24 args  pub fun args() -> [str] {  (lib/std/process.my)
 96:23 title  impl Options: fun title<L: Labelled>(self, t: L) -> Options {  (lib/ui/app.my)
 96:38 size  impl Options: fun size(self, w: int, h: int) -> Options {  (lib/ui/app.my)
-97:13 len  ?
-98:27 len  ?
 98:71 System  pub enum TitleBar: System  (lib/ui/titlebar.my)
 98:96 Own  pub enum TitleBar: Own  (lib/ui/titlebar.my)
 99:43 title_bar  impl Options: fun title_bar(self, t: TitleBar) -> Options {  (lib/ui/app.my)
@@ -86,4 +84,4 @@
 114:58 Own  pub enum TitleBar: Own  (lib/ui/titlebar.my)
 115:19 requested  impl Window: fun requested(self) -> [WindowRequest] {  (lib/std/window/window.my)
 118:16 state  impl Window: fun state(self) -> WindowState {  (lib/std/window/window.my)
-118:24 maximized  ?
+118:24 maximized  pub struct WindowState: maximized: bool,  (lib/std/window/window.my)

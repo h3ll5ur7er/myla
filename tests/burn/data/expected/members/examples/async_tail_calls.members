@@ -1,7 +1,5 @@
-23:20 len  ?
 24:16 yield  pub async fun yield() {  (lib/std/task.my)
 25:18 starts_with  impl str: fun starts_with(self, prefix: str) -> bool {  (lib/std/str.my)
-31:20 len  ?
 32:18 ends_with  impl str: fun ends_with(self, suffix: str) -> bool {  (lib/std/str.my)
 43:17 seen  actor Tally: seen: int,  (examples/async_tail_calls.my)
 43:41 seen  actor Tally: seen: int,  (examples/async_tail_calls.my)

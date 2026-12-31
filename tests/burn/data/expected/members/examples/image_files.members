@@ -14,7 +14,6 @@
 31:47 Gray  pub enum Layout: Gray  (lib/std/image/image.my)
 31:66 new  impl Format for ImageError: pub fun new<S: Sample>(width: int, height: int, layout: Layout, fill: S) -> Image<S> {  (lib/std/image/image.my)
 31:83 Gray  pub enum Layout: Gray  (lib/std/image/image.my)
-37:25 len  ?
 42:22 convert  impl<S: Sample> Image<S>: fun convert(self, layout: Layout) -> Image<S> {  (lib/std/image/image.my)
 42:37 Rgb  pub enum Layout: Rgb  (lib/std/image/image.my)
 46:19 encode  impl Plain: pub fun encode(img: Image8) -> [uint8] {  (lib/std/image/pnm.my)
@@ -28,16 +27,15 @@
 54:17 encode  struct Header: pub fun encode(img: Image8) -> [uint8] {  (lib/std/image/qoi.my)
 55:32 decode  struct Header: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/qoi.my)
 56:24 info  impl Parser: pub fun info(b: [uint8]) -> Result<ImageInfo, ImageError> {  (lib/std/image/bmp.my)
-57:20 format  ?
-57:32 width  ?
-57:42 height  ?
-57:53 layout  ?
-57:65 bit_depth  ?
+57:20 format  pub struct ImageInfo: format: str,  (lib/std/image/image.my)
+57:32 width  pub struct ImageInfo: width: int,  (lib/std/image/image.my)
+57:42 height  pub struct ImageInfo: height: int,  (lib/std/image/image.my)
+57:53 layout  pub struct ImageInfo: layout: Layout,  (lib/std/image/image.my)
+57:65 bit_depth  pub struct ImageInfo: bit_depth: int,  (lib/std/image/image.my)
 61:30 convert  impl<S: Sample> Image<S>: fun convert(self, layout: Layout) -> Image<S> {  (lib/std/image/image.my)
 61:45 Gray  pub enum Layout: Gray  (lib/std/image/image.my)
 62:23 to_str  pub fun to_str(b: [uint8]) -> str {  (lib/std/bytes.my)
 62:34 encode_as  impl Plain: pub fun encode_as(img: Image8, kind: Kind, ascii: bool = false) -> [uint8] {  (lib/std/image/pnm.my)
 62:55 Pgm  pub enum Kind: Pgm  (lib/std/image/pnm.my)
 62:67 split  impl str: fun split(self, sep: str) -> [str] {  (lib/std/str.my)
-63:17 len  ?
 69:47 decode  struct Header: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/qoi.my)

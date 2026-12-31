@@ -1273,6 +1273,149 @@ class TypeScenarios(LspRequestHelpers):
         uri = self.open("import std.simd as simd\nfun main() {\n    var xs = [1]\n    xs.store(0, 1)\n}\n", "simds.my")
         self.assertIn("/std/simd.my", self.defn(uri, 3, 8)["uri"])
 
+    def hovers(self, uri, text):
+        """What hover shows at each name a `^` in a comment below it points
+        at, where the comment gives it: `// ^ let r: Rect`."""
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            m = re.match(r"\s*//\s*\^ (.*)", line)
+            if not m:
+                code = i
+            else:
+                with self.subTest(line=code, name=lines[code].strip()):
+                    self.assertEqual(self.hover(uri, code, line.index("^")), m.group(1))
+
+    def test_a_type_is_what_its_declaration_s_file_means(self):
+        # MYLA-2580: a type's name was looked up in the file that reads the
+        # signature, which may have none, or another type of that name
+        round_ = self.write("round.my", "pub struct Rect { radius: int }\nimpl Rect {\n    fun big(self) -> bool { return self.radius > 9 }\n}\n")
+        self.write("flat.my", "pub struct Rect { width: int }\nimpl Rect {\n    fun big(self) -> bool { return self.width > 9 }\n}\n")
+        lib = self.write("lib.my", "from .round import Rect\nimport .round as rd\npub enum Ev {\n    Key(Rect)\n    Focus\n}\n"
+                                   "pub struct Box<T> { rect: Rect, tag: T, other: rd.Rect }\n"
+                                   "pub fun rect() -> Rect { return Rect { radius: 1 } }\n"
+                                   "pub fun take() -> [Ev] { return [] }\n"
+                                   "pub fun boxed<T>(tag: T) -> Box<T> { return Box { rect: rect(), tag: tag, other: rect() } }\n"
+                                   "pub fun send(e: Ev) -> int { return 1 }\n")
+        text = ("from .flat import Rect\n"
+                "from .lib import rect, take, boxed, send\n"
+                "enum Other { Key(int) }\n"
+                "enum Third { Key(int) }\n"
+                "fun main() {\n"
+                "    let r = rect()\n"
+                "    //  ^ let r: Rect\n"
+                "    print(r.radius)\n"
+                "    //      ^ radius: int\n"
+                "    let b = boxed(\"x\")\n"
+                "    //  ^ let b: Box<str>\n"
+                "    let o = b.other.big()\n"
+                "    //  ^ let o: bool\n"
+                "    let mine = Rect { width: 1 }\n"
+                "    print(mine.big())\n"
+                "    for e in take() {\n"
+                "        match e {\n"
+                "            Key(k) => print(k.radius)\n"
+                "            Focus => print(send(.Focus))\n"
+                "        }\n"
+                "    }\n"
+                "}\n")
+        uri = self.open(text)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        self.hovers(uri, text)
+        lines = text.splitlines()
+        for line, what, path, at in ((7, "radius", round_, rng(0, 18, 24)), (11, "other", lib, rng(6, 40, 45)), (11, "big", round_, rng(2, 8, 11)),
+                                     (14, "big", self.root + "/flat.my", rng(2, 8, 11)), (17, "Key", lib, rng(3, 4, 7)),
+                                     (17, "radius", round_, rng(0, 18, 24)), (18, "Focus", lib, rng(4, 4, 9)), (18, ".Focus", lib, rng(4, 4, 9))):
+            with self.subTest(line=line, what=what):
+                self.assertEqual(self.defn(uri, line, lines[line].index(what) + what.count(".")), {"uri": _uri(path), "range": at})
+
+    def test_values_typed_by_their_context(self):
+        # MYLA-1291: a lambda's parameters by the function type the call
+        # expects, the variables of a loop over pairs, an `if`'s and a
+        # `match`'s value, a generic call's result by what its lambda gives
+        text = ("import std.iter as iter\n"
+                "struct Card { size: int, name: str, tags: [str] }\n"
+                "struct Pair<A, B> { left: A, right: B }\n"
+                "fun with<T, U>(x: T, f: (T) -> U) -> U { return f(x) }\n"
+                "fun cards() -> [Card] { return [] }\n"
+                "fun main() {\n"
+                "    let by_name: [str: [Card]] = [:]\n"
+                "    let sizes = cards().filter((c) => c.name != \"\").map((d) => d.size as int64)\n"
+                "    //                          ^ c: Card\n"
+                "    //                                                   ^ d: Card\n"
+                "    //  ^ let sizes: [int64]\n"
+                "    let sorted = cards().sorted_by((a, b) => a.size < b.size)\n"
+                "    //                                         ^ size: int\n"
+                "    for (key, group) in by_name.items() {\n"
+                "    //        ^ let group: [Card]\n"
+                "        for (i, card) in group.enumerate() {\n"
+                "        //      ^ let card: Card\n"
+                "            print(card.name)\n"
+                "            //         ^ name: str\n"
+                "        }\n"
+                "    }\n"
+                "    for (i, name) in cards().iter() |> iter.map((e) => e.name) |> iter.enumerate() {\n"
+                "    //                                           ^ e: Card\n"
+                "    //      ^ let name: str\n"
+                "        print(name.len() + i)\n"
+                "    }\n"
+                "    let one = if sizes.len() > 1 { cards()[0] } else { sorted[0] }\n"
+                "    //  ^ let one: Card\n"
+                "    let found = match cards().find((c) => c.size > 1) {\n"
+                "    //  ^ let found: [str]\n"
+                "        None => []\n"
+                "        Some(c) => {\n"
+                "            let tags = c.tags\n"
+                "            tags\n"
+                "        }\n"
+                "    }\n"
+                "    let deep = with(one, (o) => {\n"
+                "    //  ^ let deep: Pair<str, Card>\n"
+                "        if o.size > 1 { return Pair { left: \"\", right: o } }\n"
+                "        return Pair { left: o.name, right: o }\n"
+                "    })\n"
+                "    print(deep.right.name)\n"
+                "    //               ^ name: str\n"
+                "    let first = Some(one).map((c) => c.tags)\n"
+                "    //  ^ let first: Option<[str]>\n"
+                "    let total = cards().fold(0i64, (sum, c) => sum + c.size as int64)\n"
+                "    //  ^ let total: int64\n"
+                "    let names = [for c in cards() { c.name }]\n"
+                "    //  ^ let names: [str]\n"
+                "    let twice = [1.5, 2.5].map((x) => 2.0f32)\n"
+                "    //  ^ let twice: [float32]\n"
+                "    print(f\"{found.len()} {first.is_some()} {total} {names.len()} {twice.len()}\")\n"
+                "}\n")
+        uri = self.open(text)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        self.hovers(uri, text)
+
+    def test_types_that_grow_and_impls_of_themselves(self):
+        # a type's text doubles with each line here, and the impl's `next`
+        # asks for its own item: the server says nothing of them and goes on
+        text = ("struct I { n: int }\nimpl<I: Iterator<T>, T> Iterator<T> for I {\n    fun next(var self) -> Option<T> { return None }\n}\n"
+                "fun main() {\n    let a0 = (1, 2)\n" + "".join(f"    let a{k + 1} = (a{k}, a{k})\n" for k in range(60))
+                + "    let it = I { n: 1 }\n    for x in it { print(x) }\n    let last = a60.0\n    let small = a1.0\n}\n")
+        uri = self.open(text)
+        lines = text.splitlines()
+        self.assertEqual(self.hover(uri, len(lines) - 2, 8), "let small: (int, int)")
+        self.assertEqual(self.hover(uri, len(lines) - 3, 8), "let last")
+
+    def test_completion_on_a_lambda_s_parameter(self):
+        text = ("struct Card { size: int, name: str }\nstruct Other { owner: str }\nfun main() {\n    let cards = [Card { size: 1, name: \"\" }]\n"
+                "    print(cards.any((c) => c.size > 1))\n}\n")
+        uri = self.open(text)
+        self.change(uri, text.replace("c.size > 1", "c."))
+        self.assertEqual(self.labels(uri, 4, 29), ["name", "size"])
+
+    def test_a_return_inside_a_lambda_is_the_lambda_s(self):
+        # `.Low` in the lambda is a Level's, not the function's Pitch
+        text = ("enum Pitch { Low, High }\nenum Level { Low, High }\nfun level(f: (int) -> Level) -> int { return 1 }\n"
+                "fun main_pitch() -> Pitch {\n    let n = level((x) => { return .Low })\n    return .Low\n}\n")
+        uri = self.open(text)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        self.assertEqual(self.defn(uri, 4, 36), {"uri": uri, "range": rng(1, 13, 16)})
+        self.assertEqual(self.defn(uri, 5, 12), {"uri": uri, "range": rng(0, 13, 16)})
+
     def test_references_to_a_field_skip_other_types(self):
         uri = self.open(TYPED)
         found = self.at("textDocument/references", uri, 0, 11, context={"includeDeclaration": False})
@@ -1676,8 +1819,8 @@ class TestResolutionCorpus(unittest.TestCase):
     def test_the_examples_members(self) -> None:
         """What each `x.f` and `x.m(…)` of an example resolves to, by its
         pinned file (`expected/members/`, MYLA-1111): the declaration, its
-        type and its file; `?` where the server can't tell, or the compiler
-        declares it (`xs.len()`). A gain or a loss
+        type and its file; `?` where the server can't tell (the compiler's own
+        methods, as `xs.len()`, are declared nowhere and left out). A gain or a loss
         of the resolver is a line of that file's diff."""
         files = sorted(glob.glob(os.path.join(_REPO, "examples", "*.my")))
         sections = self._resolve(*files)

@@ -1277,7 +1277,7 @@ impl Server {
     // the index would stay wrong until it changes once more.
     fun print_read(self, path: str) -> uint64 {
         return match self.known.get(path) {
-            Some(o) => fingerprint(o.text, o.symbols),
+            Some(o) => fingerprint(o),
             None => 0,
         }
     }
@@ -1307,23 +1307,12 @@ impl Server {
                 }
             },
         }
-        var symbols: [Symbol] = []
-        var outlined = false
-        match self.known.get(path) {
-            Some(o) => {
-                if o.text == text {
-                    symbols = o.symbols
-                    outlined = true
-                }
-            },
-            None => {},
-        }
-        if !outlined {
-            let o = outline_of(text)
-            symbols = o.symbols
+        var o = self.known.get(path).unwrap_or(Outline { text: "", symbols: [], imports: [] })
+        if o.text != text {
+            o = outline_of(text)
             self.known[path] = o
         }
-        let p = fingerprint(text, symbols)
+        let p = fingerprint(o)
         self.round.prints[path] = p
         return p
     }

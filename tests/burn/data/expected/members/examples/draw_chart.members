@@ -1,26 +1,20 @@
-19:17 chars  ?
 23:12 blank  pub struct Canvas: pub fun blank(width: int, height: int, background: Color) -> Canvas {  (lib/std/draw/canvas.my)
 23:30 rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
 26:17 c  fun to_text(c: Canvas) -> [str] {  (examples/draw_chart.my)
 26:19 image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)
-26:25 height  ?
+26:25 height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
 28:21 c  fun to_text(c: Canvas) -> [str] {  (examples/draw_chart.my)
 28:23 image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)
-28:29 width  ?
+28:29 width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
 29:28 image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)
-29:34 width  ?
+29:34 width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
 31:31 image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)
-31:37 data  ?
+31:37 data  pub struct Image<S>: data: [S],  (lib/std/image/image.my)
 31:64 image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)
-31:70 data  ?
+31:70 data  pub struct Image<S>: data: [S],  (lib/std/image/image.my)
 31:101 image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)
-31:107 data  ?
-32:16 append_char  ?
-34:15 push  ?
-34:23 build  ?
+31:107 data  pub struct Image<S>: data: [S],  (lib/std/image/image.my)
 44:17 values  fun points(values: [float32], height: float32, base: float32, x0: float32, step: float32) -> [Vec2] {  (examples/draw_chart.my)
-44:24 len  ?
-45:13 push  ?
 51:21 rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
 52:18 blank  pub struct Canvas: pub fun blank(width: int, height: int, background: Color) -> Canvas {  (lib/std/draw/canvas.my)
 52:38 rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
@@ -28,7 +22,6 @@
 55:7 line_aliased  impl Canvas: fun line_aliased(var self, x0: int, y0: int, x1: int, y1: int, color: Color) {  (lib/std/draw/canvas.my)
 56:7 line_aliased  impl Canvas: fun line_aliased(var self, x0: int, y0: int, x1: int, y1: int, color: Color) {  (lib/std/draw/canvas.my)
 59:17 sales  let sales = [0.3f32, 0.55f32, 0.4f32, 0.8f32, 0.65f32, 1.0f32]  (examples/draw_chart.my)
-59:23 len  ?
 61:11 fill  impl Canvas: fun fill(var self, path: Path, paint: Paint, rule: FillRule = FillRule.NonZero) {  (lib/std/draw/canvas.my)
 61:21 rect  impl Path: pub fun rect(x: float32, y: float32, w: float32, h: float32) -> Path {  (lib/std/draw/path.my)
 61:91 Solid  pub enum Paint: Solid(Color)  (lib/std/draw/paint.my)

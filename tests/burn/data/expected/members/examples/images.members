@@ -11,25 +11,22 @@
 33:17 size  fun scene(size: int) -> Image8 {  (examples/images.my)
 34:21 size  fun scene(size: int) -> Image8 {  (examples/images.my)
 35:17 set_color  impl<S: Sample> Image<S>: fun set_color(var self, x: int, y: int, c: Color) {  (lib/std/image/image.my)
-47:31 len  ?
 52:13 from_data  impl Format for ImageError: pub fun from_data<S: Sample>(width: int, height: int, layout: Layout, data: [S]) -> Result<Image<S>, ImageError> {  (lib/std/image/image.my)
 52:43 Gray  pub enum Layout: Gray  (lib/std/image/image.my)
 52:63 expect  impl<T, E> Result<T, E>: fun expect(self, msg: str) -> T {  (lib/std/option.my)
 55:17 img  fun text_lines(img: Image8) -> [str] {  (examples/images.my)
-55:21 height  ?
+55:21 height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
 57:22 row  impl<S: Sample> Image<S>: fun row(self, y: int) -> [S] {  (lib/std/image/image.my)
-60:13 push  ?
 67:32 convert  impl<S: Sample> Image<S>: fun convert(self, layout: Layout) -> Image<S> {  (lib/std/image/image.my)
 67:47 Gray  pub enum Layout: Gray  (lib/std/image/image.my)
 72:22 crop  impl<S: Sample> Image<S>: fun crop(self, r: Rect) -> Image<S> {  (lib/std/image/image.my)
 72:33 rect  impl<S: Sample> Pixels<S>: pub fun rect(x: int, y: int, w: int, h: int) -> Rect {  (lib/std/image/image.my)
 72:51 rotate90  impl<S: Sample> Image<S>: fun rotate90(self) -> Image<S> {  (lib/std/image/image.my)
-73:28 width  ?
-73:43 height  ?
+73:28 width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
+73:43 height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
 73:69 color_at  impl<S: Sample> Image<S>: fun color_at(self, x: int, y: int) -> Color {  (lib/std/image/image.my)
 76:19 quantize  impl Indexed: pub fun quantize(img: Image8, colors: int, dither: bool = true) -> Indexed {  (lib/std/image/image.my)
 78:16 palette  pub struct Indexed: palette: [Color],  (lib/std/image/image.my)
-79:15 push  ?
 81:28 join  impl [str]: fun join(self, sep: str) -> str {  (lib/std/list.my)
 82:17 q  let q = image.quantize(img, 4)  (examples/images.my)
 82:19 height  pub struct Indexed: height: int,  (lib/std/image/image.my)
@@ -39,6 +36,4 @@
 85:46 width  pub struct Indexed: width: int,  (lib/std/image/image.my)
 91:25 ansi  impl Nearest: pub fun ansi<S: Sample>(img: Image<S>, columns: int) -> str {  (lib/std/image/image.my)
 92:31 split  impl str: fun split(self, sep: str) -> [str] {  (lib/std/str.my)
-92:43 len  ?
 93:16 args  pub fun args() -> [str] {  (lib/std/process.my)
-93:23 len  ?

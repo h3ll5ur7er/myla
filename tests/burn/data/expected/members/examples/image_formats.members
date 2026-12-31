@@ -11,7 +11,6 @@
 44:30 height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
 44:43 layout  pub struct Image<S>: layout: Layout,  (lib/std/image/image.my)
 44:57 data  pub struct Image<S>: data: [S],  (lib/std/image/image.my)
-44:62 len  ?
 45:22 formats  impl Format for Format: pub fun formats() -> [Format] {  (lib/std/image/imageio.my)
 46:24 Jpeg  pub enum Format: Jpeg  (lib/std/image/imageio.my)
 49:28 encode  impl Format for Format: pub fun encode(img: Image8, f: Format, quality: int = 90) -> [uint8] {  (lib/std/image/imageio.my)
@@ -22,7 +21,6 @@
 55:48 Rgba  pub enum Layout: Rgba  (lib/std/image/image.my)
 58:25 lossless  impl Format: fun lossless(self) -> bool {  (lib/std/image/imageio.my)
 59:20 name  impl Format: fun name(self) -> str {  (lib/std/image/imageio.my)
-59:37 len  ?
 62:31 format_of  impl Format for Format: pub fun format_of(path: str) -> Option<Format> {  (lib/std/image/imageio.my)
 63:26 name  impl Format: fun name(self) -> str {  (lib/std/image/imageio.my)
 68:19 decode  impl Format for Format: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/imageio.my)

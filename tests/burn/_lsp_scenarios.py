@@ -387,7 +387,8 @@ class LspRequestScenarios(LspRequestHelpers):
                          "```myla\nview counter(label: str)\n```")
         self.assertEqual(self.at("textDocument/hover", uri, 13, 26)["contents"]["value"],
                          "```myla\nfun bump(by: int) -> Action\n```")
-        self.assertEqual(self.at("textDocument/hover", uri, 8, 24)["contents"]["value"], "```myla\nstate count\n```")
+        self.assertEqual(self.at("textDocument/hover", uri, 8, 24)["contents"]["value"], "```myla\nstate count: int\n```")
+        self.assertEqual(self.at("textDocument/hover", uri, 14, 33)["contents"]["value"], "```myla\nstate name: str\n```")
 
     def test_completion_inside_a_view_offers_its_state_and_helpers(self):
         uri = self.open(VIEW_SOURCE.replace("button(label, bump(count))", "button(label, bump(c))"))
@@ -693,6 +694,14 @@ class ProjectScenarios(LspRequestHelpers):
         self.assertEqual(got[uri], [])
         [msg] = got[self.geo_file("shapes.my")]
         self.assertIn("return type mismatch", msg)
+
+    def test_a_file_of_tests_imports_from_src(self):
+        # `myla test` loads the files of tests/ with src/ as the root too
+        self.write_in(self.root, "src/deep/part.my", "pub struct Part { size: int }\npub fun part() -> Part { return Part { size: 1 } }\n")
+        uri = self.open_src("tests/part_test.my", "from deep.part import part\n\nfun main() {\n    print(part().size)\n}\n")
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        self.assertEqual(self.at("textDocument/definition", uri, 3, 18),
+                         {"uri": _uri(os.path.join(self.root, "src/deep/part.my")), "range": rng(0, 18, 22)})
 
     def test_definition_and_hover_reach_into_the_dependency(self):
         uri = self.open_src("src/main.my", APP_MAIN)

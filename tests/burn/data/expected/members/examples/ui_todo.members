@@ -1,14 +1,11 @@
 56:21 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
 56:27 count  impl<T> [T]: fun count(self, pred: (T) -> bool) -> int {  (lib/std/list.my)
-56:45 done  ?
+56:45 done  pub struct Item: done: bool,  (examples/ui_todo.my)
 64:27 trim  impl str: fun trim(self) -> str {  (lib/std/str.my)
-65:22 len  ?
 66:26 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
-66:32 push  ?
 66:53 next  pub struct Todo: next: int,  (examples/ui_todo.my)
 67:26 next  pub struct Todo: next: int,  (examples/ui_todo.my)
 71:34 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
-71:40 len  ?
 72:29 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
 72:38 id  pub struct Item: id: int,  (examples/ui_todo.my)
 73:30 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
@@ -16,20 +13,19 @@
 77:34 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
 77:47 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
 77:53 filter  impl<T> [T]: fun filter(self, keep: (T) -> bool) -> [T] {  (lib/std/list.my)
-77:71 id  ?
+77:71 id  pub struct Item: id: int,  (examples/ui_todo.my)
 78:33 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
 78:46 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
 78:52 filter  impl<T> [T]: fun filter(self, keep: (T) -> bool) -> [T] {  (lib/std/list.my)
-78:71 done  ?
+78:71 done  pub struct Item: done: bool,  (examples/ui_todo.my)
 79:36 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
 79:55 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
-85:48 Leading  ?
+85:48 Leading  pub enum HAlign { Leading, Center, Trailing }  (lib/ui/geometry.my)
 87:18 font  impl View: fun font(self, f: Font) -> View {  (lib/ui/view.my)
 87:24 Title  pub enum Font: Title  (lib/ui/theme.my)
 88:32 send  impl<M, D> Context<M, D>: fun send(self, m: M) -> Action {  (lib/ui/app.my)
 88:41 Add  pub enum Msg: Add(str)  (examples/ui_todo.my)
 91:30 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
-91:36 len  ?
 92:31 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
 94:31 title  pub struct Item: title: str,  (examples/ui_todo.my)
 94:41 bind  impl<M, D> Context<M, D>: fun bind<T>(self, value: T, to: (T) -> M) -> Binding<T> {  (lib/ui/app.my)
@@ -44,14 +40,13 @@
 99:18 accessibility_label  impl View: fun accessibility_label<L: Labelled>(self, l: L) -> View {  (lib/ui/view.my)
 99:49 title  pub struct Item: title: str,  (examples/ui_todo.my)
 100:18 drop_target  impl View: fun drop_target(self, accepts: (DragPayload) -> bool, on_drop: (DragPayload, DropInfo) -> Action) -> View {  (lib/ui/dnd.my)
-100:48 kind  ?
+100:48 kind  pub struct DragPayload: kind: str,  (lib/ui/dnd.my)
 100:87 send  impl<M, D> Context<M, D>: fun send(self, m: M) -> Action {  (lib/ui/app.my)
 100:96 Move  pub enum Msg: Move(str, int)  (examples/ui_todo.my)
-100:103 text  ?
+100:103 text  pub struct DragPayload: text: str,  (lib/ui/dnd.my)
 101:18 key  impl View: fun key(self, s: str) -> View {  (lib/ui/view.my)
 101:28 id  pub struct Item: id: int,  (examples/ui_todo.my)
 103:21 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
-103:27 len  ?
 104:39 foreground  impl View: fun foreground(self, c: Color) -> View {  (lib/ui/view.my)
 104:51 SecondaryText  pub enum Color: SecondaryText  (lib/ui/theme.my)
 107:30 left  impl Todo: fun left(self) -> int {  (examples/ui_todo.my)
@@ -63,50 +58,40 @@
 111:47 ClearDone  pub enum Msg: ClearDone  (examples/ui_todo.my)
 112:22 disabled  impl View: fun disabled(self, yes: bool = true) -> View {  (lib/ui/view.my)
 112:36 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
-112:42 len  ?
 112:56 left  impl Todo: fun left(self) -> int {  (examples/ui_todo.my)
 115:10 padding  impl View: fun padding(self, all: int = 8, h: int = -1, v: int = -1, top: int = -1, leading: int = -1, bottom: int = -1, trailing: int = -1) -> View {  (lib/ui/view.my)
 116:10 frame  impl View: fun frame(self, width: int = -1, height: int = -1, min_width: int = -1, max_width: int = -1, min_height: int = -1, max_height: int = -1, alignment: Alignment = Alignment.Center) -> View {  (lib/ui/view.my)
-116:75 TopLeading  ?
-126:11 draft  ?
+116:75 TopLeading  pub enum Alignment { TopLeading, Top, TopTrailing, Leading, Center, Trailing, BottomLeading, Bottom, BottomTrailing }  (lib/ui/geometry.my)
 135:18 on_submit  impl View: fun on_submit(self, action: Action) -> View {  (lib/ui/controls.my)
 136:18 id  impl View: fun id(self, s: str) -> View {  (lib/ui/view.my)
 138:18 disabled  impl View: fun disabled(self, yes: bool = true) -> View {  (lib/ui/view.my)
-138:33 trim  ?
-138:40 len  ?
+138:33 trim  impl str: fun trim(self) -> str {  (lib/std/str.my)
 150:18 id  pub struct Item: id: int,  (examples/ui_todo.my)
-151:19 push  ?
-153:18 push  ?
-156:14 len  ?
 159:10 insert  impl<T> [T]: fun insert(var self, i: int, v: T) {  (lib/std/list.my)
 159:20 clamp  impl int32: fun clamp(self, lo: int32, hi: int32) -> int32 {  (lib/std/int.my)
-159:34 len  ?
 173:7 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
-173:13 push  ?
 174:7 next  pub struct Todo: next: int,  (examples/ui_todo.my)
 182:15 update  impl Model<Msg, ()> for Todo: fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {  (examples/ui_todo.my)
 182:26 Add  pub enum Msg: Add(str)  (examples/ui_todo.my)
 183:15 update  impl Model<Msg, ()> for Todo: fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {  (examples/ui_todo.my)
 183:26 Add  pub enum Msg: Add(str)  (examples/ui_todo.my)
 184:14 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
-184:20 len  ?
 184:36 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
 184:45 title  pub struct Item: title: str,  (examples/ui_todo.my)
 185:15 update  impl Model<Msg, ()> for Todo: fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {  (examples/ui_todo.my)
 185:26 ClearDone  pub enum Msg: ClearDone  (examples/ui_todo.my)
 186:14 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
-186:20 len  ?
 186:36 left  impl Todo: fun left(self) -> int {  (examples/ui_todo.my)
 192:34 size  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun size(self, w: int, h: int) -> TestApp<S, M, D> {  (lib/ui/test.my)
 193:15 drag  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun drag(var self, source: Query, to: Query) {  (lib/ui/dnd.my)
 193:23 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
 193:55 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
 194:16 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
-194:24 items  ?
-194:33 title  ?
+194:24 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
+194:33 title  pub struct Item: title: str,  (examples/ui_todo.my)
 195:16 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
-195:24 items  ?
-195:33 title  ?
+195:24 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
+195:33 title  pub struct Item: title: str,  (examples/ui_todo.my)
 202:19 light  pub struct Theme: pub fun light() -> Theme {  (lib/ui/theme.my)
 202:31 dark  pub struct Theme: pub fun dark() -> Theme {  (lib/ui/theme.my)
 203:38 size  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun size(self, w: int, h: int) -> TestApp<S, M, D> {  (lib/ui/test.my)
@@ -117,18 +102,13 @@
 212:23 title  impl Options: fun title<L: Labelled>(self, t: L) -> Options {  (lib/ui/app.my)
 212:38 size  impl Options: fun size(self, w: int, h: int) -> Options {  (lib/ui/app.my)
 212:53 font_file  impl Options: fun font_file(self, path: str) -> Options {  (lib/ui/app.my)
-213:13 len  ?
 215:44 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
-215:50 len  ?
-220:25 len  ?
 221:20 headless  struct Typing: pub fun headless(width: int, height: int, scale: float, framed: bool = true) -> Window {  (lib/std/window/window.my)
 224:31 parse_event  impl Format for Event: pub fun parse_event(line: str) -> Result<Event, str> {  (lib/std/window/window.my)
 225:15 inject  impl Window: fun inject(var self, e: Event) {  (lib/std/window/window.my)
 229:18 items  pub struct Todo: items: [Item],  (examples/ui_todo.my)
-229:24 len  ?
 229:43 left  impl Todo: fun left(self) -> int {  (examples/ui_todo.my)
 229:63 presented  impl Window: fun presented(self) -> int {  (lib/std/window/window.my)
-230:13 len  ?
 231:21 write_bytes  pub fun write_bytes(path: str, b: [uint8]) -> Result<(), IoError> {  (lib/std/fs.my)
 231:46 encode  struct Pass: pub fun encode(img: Image8, level: int = 6, filter: Filter = Filter.Adaptive) -> [uint8] {  (lib/std/image/png.my)
 231:58 picture  impl Window: fun picture(self) -> Image8 {  (lib/std/window/window.my)

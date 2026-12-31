@@ -1,29 +1,6 @@
-25:16 keys  ?
-43:14 len  ?
-49:14 len  ?
 57:13 get  impl<K: Eq + Hash, V> [K: V]: fun get(self, k: K) -> Option<V> {  (lib/std/map.my)
 68:13 get  impl<K: Eq + Hash, V> [K: V]: fun get(self, k: K) -> Option<V> {  (lib/std/map.my)
-80:10 contains  ?
-90:7 remove  ?
-91:7 remove  ?
-92:14 len  ?
-99:7 remove  ?
-111:14 len  ?
-120:7 remove  ?
-136:14 contains  ?
-148:16 keys  ?
 162:10 x  struct Point { x: int, y: int }  (examples/maps.my)
 163:17 x  struct Point { x: int, y: int }  (examples/maps.my)
 163:26 y  struct Point { x: int, y: int }  (examples/maps.my)
-172:10 push  ?
-174:7 remove  ?
-185:13 len  ?
-190:13 len  ?
-191:7 remove  ?
-192:13 len  ?
-193:13 contains  ?
-194:13 contains  ?
 196:13 get  impl<K: Eq + Hash, V> [K: V]: fun get(self, k: K) -> Option<V> {  (lib/std/map.my)
-202:16 keys  ?
-211:7 remove  ?
-213:13 len  ?

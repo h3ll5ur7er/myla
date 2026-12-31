@@ -37,7 +37,7 @@
 145:25 left_ms  struct Timer: left_ms: int64,  (examples/ui_timer.my)
 147:65 left_ms  struct Timer: left_ms: int64,  (examples/ui_timer.my)
 148:18 font  impl View: fun font(self, f: Font) -> View {  (lib/ui/view.my)
-148:24 LargeTitle  ?
+148:24 LargeTitle  pub enum Font: LargeTitle  (lib/ui/theme.my)
 149:18 foreground  impl View: fun foreground(self, c: Color) -> View {  (lib/ui/view.my)
 149:45 Danger  pub enum Color: Danger  (lib/ui/theme.my)
 149:67 Text  pub enum Color: Text  (lib/ui/theme.my)
@@ -66,7 +66,6 @@
 170:10 padding  impl View: fun padding(self, all: int = 8, h: int = -1, v: int = -1, top: int = -1, leading: int = -1, bottom: int = -1, trailing: int = -1) -> View {  (lib/ui/view.my)
 178:18 update  impl Model<Msg, any Clock> for Timer: fun update(var self, msg: Msg, cx: Context<Msg, any Clock>) -> [Job] {  (examples/ui_timer.my)
 178:29 Start  enum Msg: Start  (examples/ui_timer.my)
-179:17 len  ?
 179:33 running  struct Timer: running: bool,  (examples/ui_timer.my)
 180:15 update  impl Model<Msg, any Clock> for Timer: fun update(var self, msg: Msg, cx: Context<Msg, any Clock>) -> [Job] {  (examples/ui_timer.my)
 180:26 Tick  enum Msg: Tick(int64)  (examples/ui_timer.my)
@@ -77,14 +76,13 @@
 183:26 Tick  enum Msg: Tick(int64)  (examples/ui_timer.my)
 184:14 left_ms  struct Timer: left_ms: int64,  (examples/ui_timer.my)
 184:33 running  struct Timer: running: bool,  (examples/ui_timer.my)
-184:46 len  ?
 190:18 test  pub struct TestApp<S, M, D>: pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {  (lib/ui/test.my)
 190:40 size  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun size(self, w: int, h: int) -> TestApp<S, M, D> {  (lib/ui/test.my)
 191:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
 191:24 by  module lib/ui/by.my
 191:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
 193:16 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
-193:24 running  ?
+193:24 running  struct Timer: running: bool,  (examples/ui_timer.my)
 193:39 exists  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun exists(var self, q: Query) -> bool {  (lib/ui/test.my)
 193:49 by  module lib/ui/by.my
 193:52 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
@@ -93,7 +91,7 @@
 194:29 text  pub struct Query: pub fun text(s: str) -> Query {  (lib/ui/by.my)
 195:15 settle  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun settle(var self) {  (lib/ui/test.my)
 196:17 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
-196:25 running  ?
+196:25 running  struct Timer: running: bool,  (examples/ui_timer.my)
 197:16 exists  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun exists(var self, q: Query) -> bool {  (lib/ui/test.my)
 197:26 by  module lib/ui/by.my
 197:29 text  pub struct Query: pub fun text(s: str) -> Query {  (lib/ui/by.my)
@@ -110,13 +108,13 @@
 206:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
 208:15 settle  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun settle(var self) {  (lib/ui/test.my)
 209:16 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
-209:24 left_ms  ?
+209:24 left_ms  struct Timer: left_ms: int64,  (examples/ui_timer.my)
 209:48 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
-209:56 running  ?
+209:56 running  struct Timer: running: bool,  (examples/ui_timer.my)
 210:16 find  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun find(var self, q: Query) -> Semantic {  (lib/ui/test.my)
 210:24 by  module lib/ui/by.my
 210:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
-210:39 disabled  ?
+210:39 disabled  pub struct Semantic: disabled: bool,  (lib/ui/events.my)
 217:18 test  pub struct TestApp<S, M, D>: pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {  (lib/ui/test.my)
 217:41 size  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun size(self, w: int, h: int) -> TestApp<S, M, D> {  (lib/ui/test.my)
 218:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
@@ -142,7 +140,6 @@
 241:23 title  impl Options: fun title<L: Labelled>(self, t: L) -> Options {  (lib/ui/app.my)
 241:38 size  impl Options: fun size(self, w: int, h: int) -> Options {  (lib/ui/app.my)
 241:53 font_file  impl Options: fun font_file(self, path: str) -> Options {  (lib/ui/app.my)
-242:13 len  ?
 244:53 left_ms  struct Timer: left_ms: int64,  (examples/ui_timer.my)
 249:20 headless  struct Typing: pub fun headless(width: int, height: int, scale: float, framed: bool = true) -> Window {  (lib/std/window/window.my)
 252:31 parse_event  impl Format for Event: pub fun parse_event(line: str) -> Result<Event, str> {  (lib/std/window/window.my)

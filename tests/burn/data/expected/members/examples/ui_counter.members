@@ -40,14 +40,12 @@
 89:23 title  impl Options: fun title<L: Labelled>(self, t: L) -> Options {  (lib/ui/app.my)
 89:40 size  impl Options: fun size(self, w: int, h: int) -> Options {  (lib/ui/app.my)
 89:55 font_file  impl Options: fun font_file(self, path: str) -> Options {  (lib/ui/app.my)
-90:13 len  ?
 92:42 count  struct Counter: count: int,  (examples/ui_counter.my)
 97:20 headless  struct Typing: pub fun headless(width: int, height: int, scale: float, framed: bool = true) -> Window {  (lib/std/window/window.my)
 99:31 parse_event  impl Format for Event: pub fun parse_event(line: str) -> Result<Event, str> {  (lib/std/window/window.my)
 100:15 inject  impl Window: fun inject(var self, e: Event) {  (lib/std/window/window.my)
 104:24 count  struct Counter: count: int,  (examples/ui_counter.my)
 104:38 presented  impl Window: fun presented(self) -> int {  (lib/std/window/window.my)
-105:13 len  ?
 106:21 write_bytes  pub fun write_bytes(path: str, b: [uint8]) -> Result<(), IoError> {  (lib/std/fs.my)
 106:46 encode  struct Pass: pub fun encode(img: Image8, level: int = 6, filter: Filter = Filter.Adaptive) -> [uint8] {  (lib/std/image/png.my)
 106:58 picture  impl Window: fun picture(self) -> Image8 {  (lib/std/window/window.my)

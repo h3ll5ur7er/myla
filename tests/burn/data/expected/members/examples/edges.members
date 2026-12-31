@@ -1,10 +1,6 @@
-31:29 chars  ?
-32:35 len  ?
 36:51 Gray  pub enum Layout: Gray  (lib/std/image/image.my)
 39:17 img  fun row_text(img: Image8, y: int) -> str {  (examples/edges.my)
 39:21 width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
-40:12 append  ?
-42:15 build  ?
 46:29 new  impl Format for ImageError: pub fun new<S: Sample>(width: int, height: int, layout: Layout, fill: S) -> Image<S> {  (lib/std/image/image.my)
 46:48 Gray  pub enum Layout: Gray  (lib/std/image/image.my)
 47:17 img  var img: Image8 = image.new(40, 17, Layout.Gray, 0u8)  (examples/edges.my)
@@ -22,22 +18,20 @@
 59:17 shapes  let shapes = img |> imgproc.threshold(t) |> imgproc.components()  (examples/edges.my)
 59:24 count  pub struct Components: count: int,  (lib/std/image/imgproc/pixels.my)
 60:24 stats  pub struct Components: stats: [Region],  (lib/std/image/imgproc/pixels.my)
-61:22 area  ?
-61:41 bbox  ?
-61:46 w  ?
-61:52 bbox  ?
-61:57 h  ?
-61:67 bbox  ?
-61:72 x  ?
-61:79 bbox  ?
-61:84 y  ?
-61:99 centroid  ?
+61:22 area  pub struct Region: area: int,  (lib/std/image/imgproc/pixels.my)
+61:41 bbox  pub struct Region: bbox: Rect,  (lib/std/image/imgproc/pixels.my)
+61:46 w  pub struct Rect: w: int,  (lib/std/image/image.my)
+61:52 bbox  pub struct Region: bbox: Rect,  (lib/std/image/imgproc/pixels.my)
+61:57 h  pub struct Rect: h: int,  (lib/std/image/image.my)
+61:67 bbox  pub struct Region: bbox: Rect,  (lib/std/image/imgproc/pixels.my)
+61:72 x  pub struct Rect: x: int,  (lib/std/image/image.my)
+61:79 bbox  pub struct Region: bbox: Rect,  (lib/std/image/imgproc/pixels.my)
+61:84 y  pub struct Rect: y: int,  (lib/std/image/image.my)
+61:99 centroid  pub struct Region: centroid: Vec2,  (lib/std/image/imgproc/pixels.my)
 63:25 resize  struct Coeffs: pub fun resize<S: Sample>(img: Image<S>, w: int, h: int, filter: Filter = Filter.Bilinear) -> Image<S> {  (lib/std/image/imgproc/geometry.my)
 63:52 Filter  pub enum Filter {  (lib/std/image/imgproc/pixels.my)
-63:59 Area  ?
+63:59 Area  pub enum Filter: Area  (lib/std/image/imgproc/pixels.my)
 64:17 small  let small = imgproc.resize(img, 20, 4, imgproc.Filter.Area)  (examples/edges.my)
 64:23 height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
 66:21 small  let small = imgproc.resize(img, 20, 4, imgproc.Filter.Area)  (examples/edges.my)
 66:27 width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
-67:16 append_char  ?
-69:22 build  ?

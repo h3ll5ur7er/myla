@@ -1,7 +1,7 @@
 // projects.my: how the language server loads a document (MYLA-97). A
 // document inside a project (a `myla.toml` in its directory or above) is
 // loaded as `myla check` loads it: with the project's packages and, under
-// `src/`, with `src/` as the project root (the project model of
+// `src/` or `tests/`, with `src/` as the project root (the project model of
 // selfhost/project.my, MYLA-93). Git dependencies count as far as they are
 // checked out in `.myla/deps/`: the server never fetches. A manifest that
 // doesn't load is reported on the manifest, and the document is loaded
@@ -47,7 +47,8 @@ pub fun context_of(path: str, stdlib: str, overrides: [str: str]) -> Context {
     opts.packages = loader_packages(p)
     for pkg in opts.packages { dirs.push(pkg.1) }
     let src = p.root.dir + "/src"
-    if is_inside(src, path) { opts.root = src }
+    // (a test sees the program's modules too, as `myla test` loads it)
+    if is_inside(src, path) || is_inside(p.root.dir + "/tests", path) { opts.root = src }
     // a file of a dependency's checkout: its package's src/ is the root
     for pkg in p.deps {
         if is_inside(pkg.dir + "/src", path) { opts.root = pkg.dir + "/src" }
