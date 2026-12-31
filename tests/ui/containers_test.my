@@ -7,6 +7,7 @@
 // runners.
 
 import std.test as t
+import std.task as task
 from std.window import Event, Button, Key
 import ui
 from ui import by, Role, SplitKeep
@@ -309,4 +310,89 @@ async fun a_tree_of_100000_nodes_builds_what_it_shows() {
     t.expect_eq(open.find(by.id("big")).value, f"0,{103000 * 24 - 240}")
     open.fresh()
     t.expect(alive_of(open.rt.element) <= small + 10)
+}
+
+// ---- a tree listed once a body (MYLA-1355) ------------------------------------
+
+struct Counted {
+    // a permit for each time the last root's children were asked for
+    asked: task.Notifier,
+    open: [str],
+    bound: bool,
+    at: int,
+}
+
+impl ui.Model<int, ()> for Counted {
+    fun update(var self, msg: int, cx: ui.Context<int, ()>) -> [ui.Job] {
+        self.at = msg
+        return []
+    }
+
+    fun body(self, cx: ui.Context<int, ()>) -> ui.View {
+        var rs: [int] = []
+        for i in 0..100 {
+            rs.push(i)
+        }
+        let asked = self.asked
+        let extra = self.at
+        let tr = ui.tree(rs, (n: int) => {
+            if n == 99 {
+                asked.notify_one()
+            }
+            return if n < 100 { [1000 + n * 10, 1001 + n * 10 + extra] } else { [] }
+        }, (n) => n) { (n) => ui.text(f"Node {n}") }
+            .row_height(24)
+        return ui.vstack(spacing: 0) {
+            (if self.bound { tr.expansion(ui.constant(self.open)) } else { tr }).id("tree").frame(width: 200, height: 200)
+            ui.button("Next", cx.send(self.at + 1))
+        }
+    }
+}
+
+// How often the last root's children were asked for since the last call.
+async fun times(n: task.Notifier) -> int {
+    var c = 0
+    while await n.wait_timeout(0) {
+        c += 1
+    }
+    return c
+}
+
+// (the last root is expanded and never in view, so only the listing asks
+// for its children)
+#test
+async fun a_tree_lists_its_nodes_once_a_body() {
+    let asked = task.notifier()
+    var app = ui.test(Counted { asked: asked, open: ["99"], bound: true, at: 0 }, ()).size(200, 240)
+    app.fresh()
+    t.expect_eq(await times(asked), 1)
+    // the wheel and the pointer build rows, from the same listing
+    await app.scroll(by.id("tree"), 0.0, 3.0)
+    app.fresh()
+    await app.pointer_to(20.0, 50.0)
+    app.fresh()
+    t.expect(app.find(by.id("tree")).value != "0,0")
+    t.expect_eq(await times(asked), 0)
+    // a new body lists again, though its keys are the same
+    await app.press(by.label("Next"))
+    app.fresh()
+    t.expect_eq(await times(asked), 1)
+    await app.key(.Tab)
+    await app.key(.End)
+    app.fresh()
+    t.expect_eq(app.count(by.text("Node 1992")), 1)
+    asked.close()
+}
+
+#test
+async fun a_tree_lists_again_when_a_node_opens() {
+    let asked = task.notifier()
+    var app = ui.test(Counted { asked: asked, open: [], bound: false, at: 0 }, ()).size(200, 240)
+    await app.press(by.label("0"))
+    app.fresh()
+    t.expect_eq(app.count(by.text("Node 1000")), 1)
+    await app.press(by.label("0"))
+    app.fresh()
+    t.expect_eq(app.count(by.text("Node 1000")), 0)
+    asked.close()
 }

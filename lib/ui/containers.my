@@ -22,7 +22,8 @@
 // that is expanded, indented under it with a disclosure mark. `children`
 // is called only for expanded nodes and for the rows built (to know
 // whether to draw the mark), so a tree of 100,000 nodes costs what its
-// expanded part does. Expansion is the element's own state, or a
+// expanded part does; the nodes are listed once for a body and a set of
+// keys, not at each frame (a wheel's notch, a hover). Expansion is the element's own state, or a
 // binding's of the keys expanded (`.expansion(b)`); the disclosure mark
 // toggles a node, and on a focused tree with a selection the right arrow
 // expands (then goes to the first child), the left collapses (then goes
@@ -33,6 +34,7 @@
 // list asks `Matcher.tree_spec` and `Engine.note_tree`. What it keeps is
 // `PaneWorld`, lent with the scroll views' state (`ScrollWorld.panes`).
 
+import std.task as task
 from std.window import Event, Key, Modifiers
 from .geometry import Rect, Point, Size, Proposal, INFINITY, rect, size, num
 from .theme import Color
@@ -121,8 +123,11 @@ pub fun pane_tag(p: PaneKind) -> str {
 
 // A tree's settings (in a list's `ListSpec.tree`; internal): how to list
 // the nodes shown for a set of expanded keys, the binding's keys and
-// action if it has one, and what the matcher made for this frame.
+// action if it has one, and what the matcher made for this frame. `made`
+// names the call of `tree` this one comes from: its copies list the same
+// nodes for the same keys (a closed notifier, whose number no later one has).
 pub struct TreeSpec {
+    priv made: task.Notifier,
     priv flatten: ([str: bool]) -> TreeRows,
     priv bound: Option<[str]>,
     priv set: Option<([str]) -> Action>,
@@ -131,9 +136,10 @@ pub struct TreeSpec {
 }
 
 // The nodes a tree shows, in order (internal): each one's key, depth and
-// parent's index (-1 for a root); whether the one at an index has children,
-// and its row's view.
+// parent's index (-1 for a root), the keys expanded; whether the one at an
+// index has children, and its row's view.
 pub struct TreeRows {
+    priv open: [str: bool],
     priv keys: [str],
     priv depths: [int],
     priv parents: [int],
@@ -228,10 +234,12 @@ pub fun tree<T, K: Format>(roots: [T], children: (T) -> [T], key: (T) -> K, row:
                 }
             }
         }
-        return TreeRows { keys: keys, depths: depths, parents: parents,
+        return TreeRows { open: open, keys: keys, depths: depths, parents: parents,
                           has_kids: (i: int) => children(items[i]).len() > 0, build: (i: int) => row(items[i]) }
     }
-    return tree_list(TreeSpec { flatten: flat, bound: None, set: None, rows: None, open: [] })
+    let made = task.notifier()
+    made.close()
+    return tree_list(TreeSpec { made: made, flatten: flat, bound: None, set: None, rows: None, open: [] })
 }
 
 // A list whose rows the tree `t` makes (the matcher writes its closures).
@@ -336,9 +344,10 @@ pub struct GripInfo {
     priv set: Option<(float) -> Action>,
 }
 
-// A tree at the last layout: the keys expanded, the binding's action if
-// it has one, its rows.
+// A tree at the last layout: which it was (`TreeSpec.made`), the keys
+// expanded, the binding's action if it has one, its rows.
 pub struct TreeInfo {
+    priv made: task.Notifier,
     priv open: [str],
     priv set: Option<([str]) -> Action>,
     priv rows: TreeRows,
@@ -477,33 +486,45 @@ impl Matcher {
             Some(ks) => ks
             None => self.scroll.panes.expanded.get(eid).unwrap_or([])
         }
-        var set: [str: bool] = [:]
-        for k in open {
-            set[k] = true
-        }
-        let f = t.flatten
-        let rows = f(set)
+        let rows = self.tree_rows(t, eid, open)
         var s = given
         s.count = rows.keys.len()
         s.key_at = (i: int) => rows.keys[i]
         s.find = (k: str) => rows.keys.index_of(k).unwrap_or(-1)
-        s.build = (i: int) => tree_row(rows, i, set)
+        s.build = (i: int) => tree_row(rows, i)
         var nt = t
         nt.rows = Some(rows)
         nt.open = open
         s.tree = Some(nt)
         return s
     }
+
+    // The rows of the tree `t` with the keys `open` expanded: the last
+    // layout's when it laid out the same (a wheel's notch, a hover: the body
+    // is the same), else listed.
+    priv fun tree_rows(self, t: TreeSpec, eid: int, open: [str]) -> TreeRows {
+        if let Some(was) = self.scroll.panes.trees.get(eid) {
+            if was.made == t.made && was.open == open {
+                return was.rows
+            }
+        }
+        var set: [str: bool] = [:]
+        for k in open {
+            set[k] = true
+        }
+        let f = t.flatten
+        return f(set)
+    }
 }
 
 // The row `i` of a tree: indented by its depth, its disclosure mark (room
 // for one when it has no children), its view.
-fun tree_row(rows: TreeRows, i: int, open: [str: bool]) -> View {
+fun tree_row(rows: TreeRows, i: int) -> View {
     let depth = rows.depths[i]
     let k = rows.keys[i]
     let has = rows.has_kids(i)
     let build = rows.build
-    let mark = if has { view_of(Kind.Pane(PaneKind.Disclosure(k, open.contains(k)), [])) } else { empty().frame(width: MARK, height: MARK) }
+    let mark = if has { view_of(Kind.Pane(PaneKind.Disclosure(k, rows.open.contains(k)), [])) } else { empty().frame(width: MARK, height: MARK) }
     return hstack(spacing: 4) {
         empty().frame(width: depth * INDENT, height: 1)
         mark
@@ -647,7 +668,7 @@ impl Engine {
     priv fun note_tree(var self, eid: int, spec: ListSpec) {
         if let Some(t) = spec.tree {
             if let Some(rows) = t.rows {
-                self.scroll.panes.next_trees[eid] = TreeInfo { open: t.open, set: t.set, rows: rows }
+                self.scroll.panes.next_trees[eid] = TreeInfo { made: t.made, open: t.open, set: t.set, rows: rows }
             }
         }
     }
