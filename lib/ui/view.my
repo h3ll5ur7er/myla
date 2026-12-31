@@ -9,7 +9,7 @@ import std.font as font
 import std.hash as hash
 import std.data.json as json
 from std.data.json import ToJson, FromJson
-from .fonts import Typeface, typeface
+from .fonts import Typeface, Drawn, typeface
 from std.image import Image8
 from .geometry import Insets, HAlign, VAlign, Alignment, INFINITY
 from .theme import Theme, Color, Font
@@ -406,7 +406,13 @@ pub struct Env {
     scale: float,
     face: Option<font.Font>,
     faces: Typeface,
+    // the family code is drawn with, and all the window draws with so far
+    // (`FontBook`), from which a theme's family is taken by name
+    code: Typeface,
+    priv families: [Typeface],
     font: Font,
+    // whether text is bold (`.bold()`), whatever its style's weight
+    bold: Option<bool>,
     foreground: Option<Color>,
     disabled: bool,
     line_limit: int,
@@ -486,6 +492,7 @@ pub enum Mod {
     Foreground(Color)
     Disabled(bool)
     LineLimit(int)
+    Bold(bool)
     ButtonStyle((ButtonState) -> View)
     SetTheme(Theme)
     Environment(str, str)
@@ -540,9 +547,24 @@ pub fun env(t: Theme, scale: float, face: Option<font.Font>) -> Env {
 
 // The environment of a window whose text is drawn with the faces `tf`.
 pub fun env_for(t: Theme, scale: float, tf: Typeface) -> Env {
-    return Env { theme: t, scale: scale, face: tf.regular, faces: tf, font: Font.Body, foreground: None, disabled: false,
+    let e = Env { theme: t, scale: scale, face: tf.regular, faces: tf, code: tf, families: [tf], font: Font.Body, bold: None, foreground: None, disabled: false,
                  line_limit: 0, button_style: prominent, values: [:], axis: Axis.Vertical, hidden: false,
                  styles: default_styles(), now: 0i64, edit: no_edit_port(), fp: 0u64, lang: lang_of([]), window: no_window(), reduce_motion: false, tinted: false }
+    return e.with_families([tf])
+}
+
+// The family among `families` that was asked for as `name`, else (and for
+// `""`) the first.
+fun family_named(families: [Typeface], name: str) -> Typeface {
+    if name.len() > 0 {
+        let key = name.to_lower()
+        for tf in families {
+            if tf.asked == key {
+                return tf
+            }
+        }
+    }
+    return families[0]
 }
 
 // The environment inside `v`, placed where the environment is `e`: its
@@ -594,9 +616,16 @@ pub fun env_with(e: Env, m: Mod) -> Env {
             out.line_limit = n
             out.fp = hash.new().add_u64(e.fp).add_u64(0x4c494e45u64).add_i32(n).finish()
         }
+        Bold(on) => {
+            out.bold = Some(on)
+            out.fp = hash.new().add_u64(e.fp).add_u64(0x424f4c44u64).add_bool(on).finish()
+        }
         ButtonStyle(f) => { out.button_style = f }
         SetTheme(t) => {
             out.theme = t
+            if t.family != e.theme.family {
+                out = out.with_families(e.families)
+            }
             out.fp = hash.new().add_u64(e.fp).add(t).finish()
         }
         Environment(k, val) => {
@@ -747,6 +776,28 @@ fun bitmap_px(px: float, scale: float) -> int {
 }
 
 impl Env {
+    // The environment of a window that draws with `families`, the first by
+    // default: the theme's families taken from them.
+    fun with_families(self, families: [Typeface]) -> Env {
+        var e = self
+        e.families = families
+        e.faces = family_named(families, self.theme.family.text)
+        e.face = e.faces.regular
+        e.code = family_named(families, self.theme.family.code)
+        return e
+    }
+
+    // Whether text of the style `f` is bold here: as the nearest `.bold()`
+    // says, else by the style's weight in the theme.
+    fun is_bold(self, f: Font) -> bool {
+        return self.bold.unwrap_or(self.theme.weight_of(f) >= 600)
+    }
+
+    // The face text of the environment's style is drawn with.
+    fun drawn(self) -> Drawn {
+        return self.faces.styled(self.is_bold(self.font), false)
+    }
+
     // How high this many lines of text are here, in whole points. For a size
     // that must hold text, whatever the font.
     fun text_height(self, f: Font = Font.Body, lines: int = 1) -> int {
@@ -777,7 +828,9 @@ impl Env {
         let px = self.theme.size_of(f) as float
         let k = self.scale
         var device = 0.0
-        match self.face {
+        // (a monospaced bold is as wide as the regular)
+        let style = if self.faces.monospaced { 0 } else { self.faces.styled(self.is_bold(f), false).index }
+        match if style == 0 { self.face } else { self.faces.face(style) } {
             Some(face) => { device = ((font.layout(face, s, (px * k) as float32).width as float) - 0.001).ceil() }
             None => {
                 let (tw, _) = draw.text_size(s, bitmap_px(px, k))
@@ -976,6 +1029,13 @@ impl View {
 
     fun font(self, f: Font) -> View {
         return self.with(Mod.SetFont(f))
+    }
+
+    // The text inside is bold, or with `false` not. Without it, a text's
+    // style decides: `.Headline` is bold, the others are regular, unless your
+    // theme says otherwise.
+    fun bold(self, yes: bool = true) -> View {
+        return self.with(Mod.Bold(yes))
     }
 
     fun foreground(self, c: Color) -> View {

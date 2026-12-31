@@ -47,7 +47,7 @@ From the system:
 
 ```myla fragment
 if let Some(info) = font.find("DejaVu Sans", 400, false) {
-    let f = font.parse(fs.read_bytes(info.path)?, info.index)?
+    let f = font.open(info.path, info.index)
 }
 ```
 
@@ -56,6 +56,8 @@ if let Some(info) = font.find("DejaVu Sans", 400, false) {
 | `find(family: str, weight: int, italic: bool) -> Option<FaceInfo>` | an installed font; `""` for the system's usual one. The weight is 400 for regular, 700 for bold |
 | `scan(dirs: [str]) -> [FaceInfo]` | all fonts in these folders |
 | `find_in(faces: [FaceInfo], family: str, weight: int, italic: bool) -> Option<FaceInfo>` | the same as `find` in such a list. To find several, scan once and use this |
+| `open(path: str, index: int = 0) -> Option<Font>` | the font in a file. It leaves the shapes of the letters in the file and reads each when it is drawn, so that a Chinese font of 16 MB takes less than half a megabyte. `None` if the file isn't there or can't be used; the file must stay where it is |
+| `info.covers(cs: [char]) -> [bool]` | which of these characters a font in the list has |
 | `system_dirs() -> [str]`, `default_families() -> [str]` | where the system keeps fonts; the names tried for the usual one |
 
 A `FaceInfo` has `path`, `index`, `family`, `style`, `weight` and `italic`. WebAssembly has no system fonts.
@@ -213,6 +215,9 @@ c.fill_masks(cache.masks(l, 10.0, 10.0), ink)
 | `font_set(faces: [Font]) -> FontSet` | a set; the first font decides the height of the lines |
 | `set.layout(text, px, opts)`, `set.measure(text, px)` | as above, with each sign from the first font that has it |
 | `set.face_for(c: char) -> int` | which font that is |
+| `f.with_fallback(faces: [Font]) -> Font` | the font with others behind it: `layout`, `measure` and `glyph_cache` then work as with a set |
+| `f.face(i: int) -> Font`, `f.faces() -> [Font]` | the font that a sign of a layout comes from (`Placed.face`); all of them |
+| `lacking(f: Font, text: str) -> [char]` | the characters of a text that none of them has |
 | `choose(faces: [Font], weight: int, italic: bool) -> Option<Font>` | of the fonts of one family, the one nearest to what you want |
 
 Bold and italic are fonts of their own, usually in files of their own.
@@ -242,7 +247,7 @@ A letter followed by a combining accent, `e\u{301}`, is drawn as the one letter 
 ## Pitfalls
 
 - **`parse` takes the file's bytes**, not its path.
-- **A character the font lacks** is drawn as a box. Use a `FontSet` with a second font for symbols and emoji.
+- **A character the font lacks** is drawn as a box. Put a second font behind it with `with_fallback`, or use a `FontSet`.
 - **Most `.otf` files** are `Unsupported`. Look for the `.ttf` version.
 - **Arabic, Hebrew and Indian scripts** need more than this module does.
 - **Slow text**: keep a glyph cache, or every letter is computed again.

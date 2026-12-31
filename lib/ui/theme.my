@@ -6,6 +6,7 @@
 
 import std.image as image
 import std.data.toml as toml
+from std.data.toml import Toml, ToToml, FromToml
 
 // A colour by its role, or a literal one (0 to 255 a channel).
 #derive(Eq, Hash)
@@ -69,6 +70,28 @@ pub struct TextStyles {
     line_height: int,
 }
 
+// The text styles' weights: 400 is regular, 700 bold. From 600 on, a text is
+// drawn bold; `.bold()` on a view goes before it.
+#derive(Eq, Hash, Toml)
+pub struct Weights {
+    large_title: int,
+    title: int,
+    headline: int,
+    body: int,
+    callout: int,
+    caption: int,
+}
+
+// The font families of text and of code (Markdown's code, `span(…).code()`,
+// a monospaced editor), by name: one the program names itself
+// (`Options.named_font`) or one the system has. `""`, and a family that isn't
+// found, is the font the window draws with.
+#derive(Eq, Hash, Toml)
+pub struct Families {
+    text: str,
+    code: str,
+}
+
 // The spacing scale, in points.
 #derive(Eq, Hash, Toml)
 pub struct Spacing {
@@ -101,6 +124,8 @@ pub struct Theme {
     name: str,
     colors: Colors,
     text: TextStyles,
+    weight: Weights,
+    family: Families,
     spacing: Spacing,
     radius: Radii,
     control: ControlSizes,
@@ -108,6 +133,14 @@ pub struct Theme {
 
 fun text_styles() -> TextStyles {
     return TextStyles { large_title: 28, title: 22, headline: 15, body: 15, callout: 14, caption: 12, line_height: 100 }
+}
+
+fun weights() -> Weights {
+    return Weights { large_title: 400, title: 400, headline: 700, body: 400, callout: 400, caption: 400 }
+}
+
+fun families() -> Families {
+    return Families { text: "", code: "" }
 }
 
 fun spacing() -> Spacing {
@@ -138,7 +171,7 @@ pub fun light() -> Theme {
             accent: "#004fb3", on_accent: "#ffffff", border: "#c7c7cc", separator: "#d1d1d6",
             danger: "#ac000e", success: "#188236", shadow: "#00000040",
         },
-        text: text_styles(), spacing: spacing(), radius: radii(), control: control_sizes(),
+        text: text_styles(), weight: weights(), family: families(), spacing: spacing(), radius: radii(), control: control_sizes(),
     }
 }
 
@@ -151,18 +184,34 @@ pub fun dark() -> Theme {
             accent: "#71b3ff", on_accent: "#000000", border: "#434345", separator: "#38383a",
             danger: "#ff9087", success: "#30d158", shadow: "#00000080",
         },
-        text: text_styles(), spacing: spacing(), radius: radii(), control: control_sizes(),
+        text: text_styles(), weight: weights(), family: families(), spacing: spacing(), radius: radii(), control: control_sizes(),
     }
 }
 
 // A theme read from TOML (every key named, as `light()` would write it
-// with `theme_to_toml`), or why not.
+// with `theme_to_toml`), or why not. Only the tables `[weight]` and
+// `[family]` may be left out: they are then `light()`'s.
 #test("name = 1")[Err("theme: expected a string, found the integer 1")]
+#test("name =")[Err("theme: expected a value")]
 pub fun theme_from_toml(text: str) -> Result<Theme, str> {
-    return match toml.decode<Theme>(text) {
+    return match decoded(text) {
         Ok(t) => Ok(t)
         Err(e) => Err(f"theme: {e.message()}")
     }
+}
+
+fun decoded(text: str) -> Result<Theme, toml.TomlError> {
+    let doc = toml.parse(text)?
+    let own = light().to_toml()
+    var ms = toml.members(doc, "Theme")?
+    for name in ["weight", "family"] {
+        if toml.field(doc, name).is_none() {
+            if let Some(t) = toml.field(own, name) {
+                ms.push((name, t))
+            }
+        }
+    }
+    return Theme.from_toml(Toml.Table(ms))
 }
 
 // A theme as TOML.
@@ -227,11 +276,44 @@ impl Theme {
             Size(n) => n
         }
     }
+
+    // A text style's weight: 400 regular, 700 bold.
+    #test(light(), Font.Headline)[700]
+    #test(light(), Font.Title)[400]
+    #test(light(), Font.Size(15))[400]
+    fun weight_of(self, f: Font) -> int {
+        let w = self.weight
+        return match f {
+            LargeTitle => w.large_title
+            Title => w.title
+            Headline => w.headline
+            Body => w.body
+            Callout => w.callout
+            Caption => w.caption
+            Size(_) => 400
+        }
+    }
 }
 
 #test
 fun a_theme_goes_through_toml() {
     let back = theme_from_toml(theme_to_toml(dark()))
     assert(back == Ok(dark()))
-    assert(theme_from_toml(theme_to_toml(light())) == Ok(light()))
+    var named = light()
+    named.family = Families { text: "Inter", code: "Hack" }
+    named.weight.title = 700
+    assert(theme_from_toml(theme_to_toml(named)) == Ok(named))
+}
+
+// A theme written before there were weights and families still reads.
+#test
+fun a_theme_without_weights_and_families() {
+    let text = theme_to_toml(dark())
+    let at = text.find("[weight]").expect("the weights")
+    let end = text.find("[spacing]").expect("the spacing")
+    let short = text[:at] + text[end:]
+    assert(!short.contains("headline = 700") && theme_from_toml(short) == Ok(dark()))
+    // a table that is there has all its keys, and so do the others
+    assert(theme_from_toml(short + "\n[family]\ntext = \"Inter\"\n").is_err())
+    assert(theme_from_toml(text[:end]).is_err())
 }

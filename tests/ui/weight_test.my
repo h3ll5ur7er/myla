@@ -1,0 +1,134 @@
+// The weight of a text (MYLA-1412, D981): `.bold()` for any view, a weight for
+// each text style in the theme; and the families a theme names for text and
+// for code (MYLA-1415).
+
+import std.image as image
+import ui
+from ui import Model, Context, Job, View, Typeface, Font, Theme, vstack, text, text_field, text_editor, button, rich_text, span, light, with_env
+from ui.app import file_typeface
+from ui.view import env_for
+from ui.fonts import carried, typeface
+
+enum Msg {
+    Typed(str)
+}
+
+struct Page {
+    view: () -> View,
+}
+
+impl Model<Msg, ()> for Page {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return self.view()
+    }
+}
+
+fun shown(tf: Typeface, view: () -> View, t: Theme = light()) -> image.Image<uint8> {
+    var a = ui.test(Page { view: view }, ()).typeface(tf).theme(t).size(260, 60).scale(2.0)
+    return a.picture()
+}
+
+// The test font with a real bold.
+fun two_faces() -> Typeface {
+    return file_typeface("tests/burn/data/images/fonts/MylaTestSans.ttc").expect("the test collection")
+}
+
+#test
+fun a_bold_text_is_the_bold_face() {
+    let tf = two_faces()
+    let as_bold = typeface(tf.bold)
+    let line = "Weights ij"
+    // laid out in the bold face too: it is wider
+    for view in [() => text(line), () => text(line).font(.Title), () => rich_text([span(line)]), () => text_field(line, ui.constant("")),
+                 () => text_field("", ui.constant(line)), () => text_editor(ui.constant(line)), () => text_editor(ui.constant(line)).monospaced()] {
+        let heavy = shown(tf, () => view().bold())
+        assert(heavy.data == shown(as_bold, view).data && heavy.data != shown(tf, view).data)
+        assert(shown(tf, () => view().bold(false).bold()).data == shown(tf, view).data, "the innermost says it")
+    }
+    // without a bold face, the regular one struck twice, as wide as it was
+    let one = typeface(tf.regular)
+    let struck = shown(one, () => text(line).bold())
+    assert(struck.data != shown(one, () => text(line)).data && struck.data == shown(one, () => rich_text([span(line).bold()])).data)
+}
+
+#test
+fun the_theme_says_a_style_s_weight() {
+    let tf = two_faces()
+    let of = (f: Font) => (() => text("Weights").font(f))
+    let is_bold = (f: Font, t: Theme) => shown(tf, of(f), t).data == shown(tf, () => text("Weights").font(f).bold(), t).data
+    assert(is_bold(.Headline, light()))
+    for f in [Font.LargeTitle, .Title, .Body, .Callout, .Caption, .Size(15)] {
+        assert(!is_bold(f, light()))
+    }
+    // a headline is as large as the body: only its weight differs
+    assert(shown(tf, () => text("Weights").font(.Headline).bold(false)).data == shown(tf, () => text("Weights")).data)
+    var t = light()
+    t.weight.headline = 400
+    t.weight.title = 600
+    assert(!is_bold(.Headline, t) && is_bold(.Title, t))
+    // a span of the style too
+    assert(shown(tf, () => rich_text([span("Weights").font(.Title)]), t).data == shown(tf, () => rich_text([span("Weights").font(.Title).bold()]), t).data)
+}
+
+// A width asked for in `with_env` is the bold text's where the text is bold.
+#test
+fun a_bold_text_s_width() {
+    let tf = two_faces()
+    let line = "Weights and widths of a line"
+    let e = env_for(light(), 1.0, tf)
+    assert(e.text_width(line, .Headline) == env_for(light(), 1.0, typeface(tf.bold)).text_width(line, .Body))
+    assert(e.text_width(line, .Headline) > e.text_width(line, .Body))
+}
+
+#test
+fun a_theme_names_its_families() {
+    let sans = two_faces()
+    let mono = carried()
+    var t = light()
+    t.family.text = "prose"
+    t.family.code = "Myla Mono"
+    let pages: [() -> View] = [() => text("Title -> ij").font(.Headline), () => rich_text([span("a"), span("b").italic(), span("c").bold()]),
+                               () => text_field("", ui.constant("typed")), () => button("Go", ui.no_action()), () => text_editor(ui.constant("one two"))]
+    let code: [() -> View] = [() => rich_text([span("a -> b").code()]), () => rich_text([span("ij").monospaced()]), () => text_editor(ui.constant("a -> b")).monospaced()]
+    let named = (view: () -> View, own: Typeface) => {
+        var a = ui.test(Page { view: view }, ()).typeface(own).named_font("Prose", sans).theme(t).size(260, 60).scale(2.0)
+        return a.picture()
+    }
+    for v in pages {
+        assert(named(v, mono).data == shown(sans, v).data && named(v, mono).data != shown(mono, v).data)
+    }
+    // code in the carried font, whatever the window's own font is
+    for v in code {
+        assert(named(v, sans).data == shown(mono, v).data && named(v, sans).data != shown(sans, v).data)
+    }
+    // without names, and with one that isn't there, the window's own
+    assert(shown(mono, pages[0]).data == named(() => text("Title -> ij").font(.Headline).theme(light()), mono).data)
+    var lost = light()
+    lost.family.text = "Nowhere"
+    assert(shown(mono, pages[0], lost).data == shown(mono, pages[0]).data)
+}
+
+// A theme for a part of the window has its family there alone, found when
+// that part first shows.
+#test
+fun a_part_s_theme_has_its_own_family() {
+    var t = light()
+    t.family.text = "Prose"
+    // (in a frame, so that its font moves nothing)
+    let below = () => text("below").frame(width: 80, height: 24)
+    let part = (inner: View) => vstack() {
+        text("above")
+        inner
+    }
+    var a = ui.test(Page { view: () => part(below().theme(t)) }, ()).typeface(carried()).named_font("prose", two_faces()).size(120, 60)
+    let both = a.picture()
+    assert(both.data != shown(carried(), () => part(below())).data)
+    var top = ui.test(Page { view: () => part(below().hidden().theme(t)) }, ()).typeface(carried()).named_font("prose", two_faces()).size(120, 60)
+    var own = ui.test(Page { view: () => part(below().hidden()) }, ()).typeface(carried()).size(120, 60)
+    // the line above is drawn as ever
+    assert(top.picture().data == own.picture().data)
+}

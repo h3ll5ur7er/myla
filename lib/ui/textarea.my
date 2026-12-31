@@ -35,7 +35,7 @@ import std.list as list_m
 from std.window import Event, Key, Button, Modifiers, Cursor, Composition
 from .geometry import Rect, Size, Proposal, rect, size, num
 from .theme import Color, Theme
-from .fonts import Typeface
+from .fonts import Typeface, Drawn
 from .view import View, Kind, Env, Action, Role, view_of, no_action, zstack, AccessState, state_bit, labelled
 from .lang import Labelled
 from .binding import Binding
@@ -47,7 +47,7 @@ from .scroll import ScrollState, ScrollInfo, ScrollAxes, fresh_state, clamped, r
 from .words import word_before, word_after, word_at
 from .textfield import printable, underlines, spot_in, BLINK_NS
 from .controls import faded
-from .richtext import GlyphRun, glyph_run, DocState, ParaLayout, ParaPlaced, RichSel, TextPos, DocText
+from .richtext import GlyphRun, glyph_run, strike_of, DocState, ParaLayout, ParaPlaced, RichSel, TextPos, DocText
 
 // ---- positions and edits ------------------------------------------------
 
@@ -392,7 +392,16 @@ pub struct AreaState {
     priv mono: bool,
     // what lines are laid out with (`params` names it: a change empties
     // the cache), the row's height, the gutter's width, a cell's
+    // the font lines are laid out with, what it is drawn as (its number,
+    // whether it is struck twice for a bold), what `configure` made it of,
+    // whether its family looks for missing characters, and those that were
+    // missing in the lines laid out since the world last took them
     priv face: Option<font.Font>,
+    priv number: int,
+    priv strike: bool,
+    priv made: str,
+    priv seeks: bool,
+    priv missing: [char],
     priv px: float,
     priv scale: float,
     priv line_height: float32,
@@ -464,6 +473,11 @@ pub struct TextWorld {
     // the typeface's packed faces decoded so far, by number (`face_of`);
     // the painter takes them over (`Painter.share`)
     decoded: [int: font.Font],
+    // what the layout found missing, for the runtime to look for
+    // (`Runtime.find_fonts`): characters no font has, and families a theme
+    // names
+    priv missing: [char],
+    priv unknown: [str],
     // what the last layout (`frame`, the engine's count) placed: the
     // paragraphs where their text is, by element, and the actions of
     // `.on_double_click` views (ui/controls.my)
@@ -500,7 +514,7 @@ pub struct TextWorld {
 }
 
 pub fun text_world() -> TextWorld {
-    return TextWorld { areas: [:], docs: [:], runs: [:], paras: [:], tables: [:], link_owner: [:], code: [:], decoded: [:],
+    return TextWorld { areas: [:], docs: [:], runs: [:], paras: [:], tables: [:], link_owner: [:], code: [:], decoded: [:], missing: [], unknown: [],
                        frame: -1, placed: [:], doubles: [:], sels: [:], active: 0, held: 0, scope: 0, texts: [:],
                        pending: None, pend_x: 0.0, pend_y: 0.0, edits: None, clip: true, can: [:], last_text: 0, cursors: [:] }
 }
@@ -516,19 +530,52 @@ impl TextWorld {
         }
     }
 
-    // The face number `index` of `tf` (`Typeface.styled`), one it holds
-    // packed decoded once.
+    // The face `index` of `tf` (`Typeface.styled`), one it holds packed
+    // decoded once.
     priv fun face_of(var self, tf: Typeface, index: int) -> Option<font.Font> {
-        if let Some(known) = self.decoded.get(index) {
+        if index == 0 {
+            return tf.regular
+        }
+        let number = tf.number_of(index)
+        if let Some(known) = self.decoded.get(number) {
             return Some(known)
         }
         let f = tf.face(index)
         if let Some(made) = f {
             if tf.is_packed(index) {
-                self.decoded[index] = made
+                self.decoded[number] = made
             }
         }
         return f
+    }
+
+    // The characters of `text`, laid out with the font `f` of `tf`, that
+    // show as boxes noted, if the window looks for them. For a text laid out
+    // anew: what is kept was looked at then.
+    priv fun note(var self, tf: Typeface, f: font.Font, text: str) {
+        if tf.seeks {
+            self.missing.extend(missed_in(f, text))
+        }
+    }
+
+    // The families the theme of `e` names that the window doesn't have
+    // noted.
+    priv fun note_families(var self, e: Env) {
+        for (name, tf) in [(e.theme.family.text, e.faces), (e.theme.family.code, e.code)] {
+            if name.len() > 0 && tf.asked != name.to_lower() && !self.unknown.contains(name) {
+                self.unknown.push(name)
+            }
+        }
+    }
+
+    // What was laid out and decoded with the fonts so far forgotten: there
+    // are more now.
+    priv fun forget_fonts(var self) {
+        self.runs = [:]
+        self.paras = [:]
+        self.tables = [:]
+        self.code = [:]
+        self.decoded = [:]
     }
 
     // `f` with its ligatures on (`Typeface.ligatures`, which keep a glyph
@@ -542,6 +589,17 @@ impl TextWorld {
         self.code[key] = made
         return made
     }
+}
+
+// The characters of `text` that `f` shows as boxes; none for ASCII, which
+// isn't looked at.
+fun missed_in(f: font.Font, text: str) -> [char] {
+    for i in 0..text.len() {
+        if text[i] >= 0x80u8 {
+            return font.lacking(f, text)
+        }
+    }
+    return []
 }
 
 fun face_key(f: font.Font) -> str {
@@ -570,7 +628,7 @@ pub fun new_area(value: str) -> AreaState {
     let ls = split_lines(value)
     let end = pos(ls.len() - 1, ls[^1].len())
     return AreaState { lines: ls, caret: end, anchor: end, goal: -1.0, value: value, sent: value, port: 0, set: no_set,
-                       editable: true, indent: true, wrap: true, mono: false, face: None, px: 15.0, scale: 1.0, line_height: 1.0f32,
+                       editable: true, indent: true, wrap: true, mono: false, face: None, number: 0, strike: false, made: "", seeks: false, missing: [], px: 15.0, scale: 1.0, line_height: 1.0f32,
                        row: 17.0, cell: 8.0, gutter: 0.0, wrap_w: 0.0, wrap_px: 0, params: "", rows: list_m.filled(ls.len(), 0),
                        tops: [], tops_ok: false, avg: 7.0, measured_w: 0.0, measured_b: 0, widest: 0.0, cache: [:],
                        text_x: 0.0, text_y: 0.0, view: rect(0.0, 0.0, 0.0, 0.0), since: 0i64, undo: [], redo: [], kept: 0,
@@ -758,27 +816,31 @@ impl AreaState {
     }
 
     // The metrics of the environment `e` for a scrolling part `width`
-    // points wide; the layouts and the rows measured forgotten when they
-    // change.
-    priv fun configure(var self, e: Env, spec: AreaSpec, width: float, code: Option<font.Font>) {
+    // points wide, its text in `face`, the one number `style.index` of the
+    // family `tf` (with its ligatures on if `liga`); the layouts and the
+    // rows measured forgotten when they change.
+    priv fun configure(var self, e: Env, spec: AreaSpec, width: float, tf: Typeface, style: Drawn, face: Option<font.Font>, liga: bool) {
         let t = e.theme
         let px = t.size_of(e.font) as float
         let k = e.scale
         self.wrap = spec.wrap
         self.mono = spec.mono
         self.line_height = (t.text.line_height as float32) / 100.0f32
-        let family = match e.face {
+        self.seeks = tf.seeks
+        self.strike = style.strike
+        let family = match tf.regular {
             Some(f) => f.family
             None => ""
         }
-        // with ligatures, the face with them on (the same glyphs and metrics)
-        let face = if code.is_some() { code } else { e.face }
-        let liga = code.is_some()
-        if px != self.px || k != self.scale || family != self.params.split("|")[0] || self.face.is_none() != e.face.is_none() || liga != self.params.ends_with("|l") {
+        let made = f"{family}|{tf.stamp()}|{style.index}|{px}|{k}|{self.line_height}|{if liga { "l" } else { "" }}"
+        if made != self.made {
+            self.made = made
             self.face = face
+            self.number = tf.number_of(style.index)
             self.px = px
             self.scale = k
-            match e.face {
+            // (ligatures leave the metrics as they are)
+            match face {
                 Some(f) => {
                     let probe = font.layout(f, "M\nM", (px * k) as float32, font.layout_options().with_line_height(self.line_height))
                     let (_, y0, _) = probe.caret(0)
@@ -796,7 +858,7 @@ impl AreaState {
         self.gutter = if spec.numbers { ((digits(self.lines.len()) as float) * self.cell + 16.0).round() } else { 0.0 }
         self.wrap_w = if spec.wrap && self.face.is_some() { (width - self.gutter - 2.0 * INSET).max(self.cell) } else { 0.0 }
         self.wrap_px = (self.wrap_w * k).floor() as int
-        let params = f"{family}|{px}|{k}|{self.wrap_px}|{self.mono}|{self.line_height}|{if liga { "l" } else { "" }}"
+        let params = f"{made}|{self.wrap_px}|{self.mono}"
         if params != self.params {
             self.params = params
             self.cache = [:]
@@ -816,6 +878,11 @@ impl AreaState {
             Some(known) => known
             None => {
                 let made = self.make_layout(s)
+                if self.seeks {
+                    if let Some(f) = self.face {
+                        self.missing.extend(missed_in(f, s))
+                    }
+                }
                 if self.cache.len() >= CACHE_MOST {
                     self.cache = [:]
                 }
@@ -1330,10 +1397,20 @@ pub fun cell_layout(face: Option<font.Font>, text: str, px: float32, cell: float
                 let w = widths[q].max(1)
                 var off = starts[q]
                 for c in text[starts[q]:end_q] {
-                    let g = at_byte[off]
+                    var g = at_byte[off]
                     if (c as int) > 32 && g >= 0 {
-                        let a = (f.advance(g) as float32) * f.scale(px)
-                        glyphs.push(Placed { glyph: g, x: x + ((w as float32) * cell - a) / 2.0f32, y: ascent + (r as float32) * spacing, offset: off, face: 0 })
+                        var from_face = 0
+                        var a = (f.advance(g) as float32) * f.scale(px)
+                        if g == 0 {
+                            // another font's, if one behind this has it
+                            let (n, other) = behind(f, c)
+                            if n > 0 {
+                                from_face = n
+                                g = other
+                                a = (f.face(n).advance(g) as float32) * f.face(n).scale(px)
+                            }
+                        }
+                        glyphs.push(Placed { glyph: g, x: x + ((w as float32) * cell - a) / 2.0f32, y: ascent + (r as float32) * spacing, offset: off, face: from_face })
                     }
                     off += c_len(c)
                 }
@@ -1348,6 +1425,19 @@ pub fun cell_layout(face: Option<font.Font>, text: str, px: float32, cell: float
     let n = if text.len() == 0 { 0 } else { rows }
     return TextLayout { glyphs: glyphs, width: widest, height: ascent + descent + ((rows - 1) as float32) * spacing, lines: n, px: px,
                              text_lines: lines, stops: stops, ascent: ascent, descent: descent, truncated: false }
+}
+
+// The first font behind `f` (`with_fallback`) that has `c`, as `Font.face`
+// numbers it, and its glyph; `(0, 0)` for none.
+fun behind(f: font.Font, c: char) -> (int, int) {
+    let faces = f.faces()
+    for n in 1..faces.len() {
+        let g = faces[n].glyph(c)
+        if g != 0 {
+            return (n, g)
+        }
+    }
+    return (0, 0)
 }
 
 // A soft hyphen, which shows only where a line ends at it.
@@ -1507,13 +1597,22 @@ impl Engine {
         st.editable = !spec.read_only && !e.disabled
         st.indent = spec.indent
         st.reconcile(spec.value)
-        var code: Option<font.Font> = None
-        if let Some(f) = e.face {
-            if ligatures_on(e, spec.mono) {
-                code = Some(self.scroll.text.code_face(f, e.faces.ligatures))
+        let tf = if spec.mono { e.code } else { e.faces }
+        let style = tf.styled(e.is_bold(e.font), false)
+        let liga = ligatures_on(e, spec.mono)
+        var face = self.scroll.text.face_of(tf, style.index)
+        if liga {
+            if let Some(f) = face {
+                face = Some(self.scroll.text.code_face(f, tf.ligatures))
             }
         }
-        st.configure(e, spec, r.width, code)
+        self.scroll.text.note_families(e)
+        if let Some(f) = face {
+            if spec.value.len() == 0 {
+                self.scroll.text.note(tf, f, spec.placeholder)
+            }
+        }
+        st.configure(e, spec, r.width, tf, style, face, liga)
         let focused = self.focused == eid && !e.disabled
         let axes = if st.wrap_w > 0.0 { ScrollAxes.Vertical } else { ScrollAxes.Both }
         var ss = self.scroll.states.get(eid).unwrap_or(fresh_state(axes))
@@ -1614,6 +1713,8 @@ impl Engine {
             self.scroll.again = true
         }
         self.scroll.states[eid] = ss
+        self.scroll.text.missing.extend(st.missing)
+        st.missing = []
         self.scroll.text.areas[whole] = st
         return AreaPlaced { pre: [Op.PushClip(Outline { rect: r, radius: 0.0, oval: false })], post: self.bars(eid, ss, true, e, inner),
                             role: Role.TextArea, label: spec.placeholder, value: bounded(st.settled().lines),
@@ -1637,7 +1738,8 @@ impl AreaState {
             let label = f"{i + 1}"
             let w = (label.len() as float) * self.cell
             ops.push(Op.Text(TextRun { text: label, px: self.px, rect: rect(port.x + self.gutter - 8.0 - w, top, w + 2.0, self.row),
-                                       color: th.color(if here { Color.Text } else { Color.SecondaryText }), wrap: 1000000000.0, lines: 1 }))
+                                       color: th.color(if here { Color.Text } else { Color.SecondaryText }), wrap: 1000000000.0, lines: 1,
+                                       face: self.number, strike: self.strike }))
         }
         let band = rect(text_area.x, top, text_area.width, h)
         ops.push(Op.PushClip(Outline { rect: band, radius: 0.0, oval: false }))
@@ -1661,7 +1763,10 @@ impl AreaState {
         }
         let ink = th.color(Color.Text)
         if self.lines[i].len() > 0 {
-            ops.push(Op.Glyphs(glyph_run(self.lines[i], l, self.text_x, top, k, ink)))
+            var g = glyph_run(self.lines[i], l, self.text_x, top, k, ink)
+            g.face = self.number
+            g.bold = if self.strike { strike_of(self.px * k) } else { 0.0 }
+            ops.push(Op.Glyphs(g))
             if let Some(p) = self.pre {
                 if p.at.line == i {
                     ops.extend(self.compose_ops(p, l, top, ink))
@@ -1669,7 +1774,8 @@ impl AreaState {
             }
         } else if i == 0 && self.lines.len() == 1 && spec.placeholder.len() > 0 {
             ops.push(Op.Text(TextRun { text: spec.placeholder, px: self.px, rect: rect(self.text_x, top, text_area.width, self.row),
-                                       color: th.color(Color.SecondaryText), wrap: 1000000000.0, lines: 1 }))
+                                       color: th.color(Color.SecondaryText), wrap: 1000000000.0, lines: 1,
+                                       face: self.number, strike: self.strike }))
         }
         ops.push(Op.PopClip)
         return ops

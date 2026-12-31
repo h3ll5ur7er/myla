@@ -43,6 +43,9 @@ pub struct TestApp<S, M, D> {
     rt: Runtime<S, M, D>,
     priv theme: Theme,
     priv faces: Typeface,
+    // the families named and the folders to look in (`Options`' own)
+    priv named: [(str, Typeface)],
+    priv folders: [str],
     priv width: int,
     priv height: int,
     scale: float,
@@ -85,7 +88,7 @@ pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {
     rt.keep_said = true
     rt.reduce_motion(true)
     return TestApp { rt: rt, theme: light(),
-                     faces: typeface(face), width: 320, height: 240, scale: 1.0, clock_ms: 0i64, win: window.headless(1, 1, 1.0), bar: system_bar(), served: false }
+                     faces: typeface(face), named: [], folders: [], width: 320, height: 240, scale: 1.0, clock_ms: 0i64, win: window.headless(1, 1, 1.0), bar: system_bar(), served: false }
 }
 
 impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
@@ -94,6 +97,7 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
         let px = ((self.width as float) * self.scale) as int
         let py = ((self.height as float) * self.scale) as int
         t.rt = runtime_with(self.rt.model, self.rt.cx.deps, self.theme, self.faces, px, py, self.scale)
+        t.rt.use_fonts(self.named, self.folders)
         t.rt.set_lang(self.rt.lang())
         t.rt.hearing = true
         t.rt.keep_said = true
@@ -129,6 +133,23 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
     fun typeface(self, tf: Typeface) -> TestApp<S, M, D> {
         var t = self
         t.faces = tf
+        return t.remake()
+    }
+
+    // A family under the name by which a theme asks for it, as
+    // `Options.named_font` gives it a run.
+    fun named_font(self, name: str, tf: Typeface) -> TestApp<S, M, D> {
+        var t = self
+        t.named.push((name, tf))
+        return t.remake()
+    }
+
+    // The folders where the window looks for the families its theme names and
+    // for characters its font lacks. A test looks nowhere unless it says so,
+    // never in the machine's.
+    fun font_folders(self, folders: [str]) -> TestApp<S, M, D> {
+        var t = self
+        t.folders = folders
         return t.remake()
     }
 

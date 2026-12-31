@@ -25,7 +25,6 @@ from .theme import Theme, Color, light
 from .view import View
 from .app import Model, Context, Job, Runtime, runtime_with
 from .fonts import Typeface
-from .paint import painter_for
 from .layout import NEVER
 from .motion import MotionSetting, motion_reduced
 from .events import Semantic, semantics, semantics_of, slot_around, view_slot_around
@@ -336,10 +335,7 @@ async fun preview_loop<S: Model<M, D>, M, D>(start: Runtime<S, M, D>, win: Windo
                         }
                         Retheme(t) => {
                             if !s.own_theme {
-                                rt.env.theme = t
-                                rt.painter = painter_for(rt.width, rt.height, rt.env.scale, rt.env.faces, t.color(Color.Window))
-                                rt.full = true
-                                rt.look_dirty = true
+                                rt.set_theme(t)
                             }
                         }
                         Relocale(tag) => {

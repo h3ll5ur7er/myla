@@ -9,6 +9,9 @@
 import std.bytes as bytes
 import std.compress as compress
 import std.font as font
+from std.font import FaceInfo
+import std.fs as fs
+import std.list as list_m // `extend`
 from .mylamono import myla_mono
 
 // The carried font's family name.
@@ -28,6 +31,14 @@ pub struct Typeface {
     monospaced: bool,
     ligatures: [str],
     priv packed: [PackedFace],
+    // which of a window's families it is (`FontBook`; 0 the one it draws
+    // with by default), the lower-case name it was asked for by, the fonts
+    // behind each of its own, and whether a character none of them has is
+    // to be looked for
+    priv number: int,
+    priv asked: str,
+    priv others: [font.Font],
+    priv seeks: bool,
 }
 
 // A face as a font module holds it (scripts/gen_ui_font.py): deflated, and
@@ -76,7 +87,34 @@ impl Typeface {
         if let Some(f) = self.ready(index) {
             return Some(f)
         }
-        return self.packed_at(index).map<font.Font>(unpack)
+        let others = self.others
+        return self.packed_at(index).map<font.Font>((p) => unpack(p).with_fallback(others))
+    }
+
+    // The same family with these fonts behind it: a character that it lacks
+    // is drawn from the first of them that has it. On a page, which can't
+    // look at the system's fonts, this is how a program brings its own.
+    fun with_fallback(self, faces: [font.Font]) -> Typeface {
+        var t = self
+        let behind = (f: Option<font.Font>) => f.map<font.Font>((g) => g.with_fallback(faces))
+        t.regular = behind(self.regular)
+        t.bold = behind(self.bold)
+        t.italic = behind(self.italic)
+        t.bold_italic = behind(self.bold_italic)
+        t.others = faces
+        return t
+    }
+
+    // The number a window knows the face `index` of this family by
+    // (`GlyphRun.face`): four for each family.
+    fun number_of(self, index: int) -> int {
+        return 4 * self.number + index
+    }
+
+    // What tells this family's layouts from another's and from its own with
+    // fewer fonts behind it, for the keys of what is kept.
+    fun stamp(self) -> int {
+        return 1000 * self.number + self.others.len()
     }
 
     // The same faces, every one decoded.
@@ -122,7 +160,8 @@ pub fun typeface(regular: Option<font.Font>, bold: Option<font.Font> = None, ita
         Some(f) => is_monospaced(f)
         None => false
     }
-    return Typeface { regular: regular, bold: bold, italic: italic, bold_italic: bold_italic, monospaced: mono, ligatures: ligatures, packed: [] }
+    return Typeface { regular: regular, bold: bold, italic: italic, bold_italic: bold_italic, monospaced: mono, ligatures: ligatures, packed: [],
+                      number: 0, asked: "", others: [], seeks: false }
 }
 
 // Whether `f` gives "i", "M", "0" and " " one advance.
@@ -198,6 +237,250 @@ pub fun decode95(s: str, n: int) -> [uint8] {
     return if b.len() > n { b[:n] } else { b }
 }
 
+// ---- a window's families, and where a missing character is found --------------
+
+// The families a window draws with and the fonts behind them: the family it
+// draws with by default (number 0), those its themes name, each looked for
+// once, and the fonts found for characters none of them had. It reads the
+// folders when something is first missing, and not before: a window that
+// needs nothing more pays nothing.
+pub struct FontBook {
+    families: [Typeface],
+    // the families the program named itself (`Options.named_font`)
+    priv named: [(str, Typeface)],
+    // where to look, and what was there
+    priv folders: [str],
+    priv there: Option<[FaceInfo]>,
+    // the names and the characters looked for already
+    priv sought: [str: bool],
+    priv missed: [char: bool],
+    // the fonts behind the families, and the files of those found
+    priv others: [font.Font],
+    priv taken: [FaceInfo],
+    // whether the carried font was asked for a missing character
+    priv own: bool,
+}
+
+// A window's families, `tf` alone at first. What is missing is looked for in
+// `folders`; `[]` looks nowhere.
+pub fun font_book(tf: Typeface, named: [(str, Typeface)] = [], folders: [str] = []) -> FontBook {
+    var first = tf
+    first.number = 0
+    first.asked = ""
+    first.seeks = folders.len() > 0
+    return FontBook { families: [first], named: named, folders: folders, there: None, sought: [:], missed: [:], others: tf.others, taken: [], own: false }
+}
+
+// The languages whose writing shares characters that each draws its own way.
+#derive(Eq)
+enum Han {
+    Japanese
+    Korean
+    Traditional
+    Simplified
+}
+
+// Whose way to draw the characters `cs` in: kana and hangul say it, else the
+// first of the window's locales that is one of these, else China's.
+#test(['日', 'の'], ["de"])[Han.Japanese]
+#test(['한'], ["ja"])[Han.Korean]
+#test(['日'], ["de", "ja-JP", "zh-TW"])[Han.Japanese]
+#test(['日'], ["ko"])[Han.Korean]
+#test(['日'], ["zh-Hant-HK"])[Han.Traditional]
+#test(['日'], ["zh-TW"])[Han.Traditional]
+#test(['日'], ["zh-CN", "ja"])[Han.Simplified]
+#test(['日'], [])[Han.Simplified]
+fun writing_of(cs: [char], tags: [str]) -> Han {
+    for c in cs {
+        let v = c as int
+        if v >= 0x3041 && v <= 0x30FF || v >= 0x31F0 && v <= 0x31FF {
+            return Han.Japanese
+        }
+        if v >= 0xAC00 && v <= 0xD7A3 || v >= 0x1100 && v <= 0x11FF || v >= 0x3131 && v <= 0x318E {
+            return Han.Korean
+        }
+    }
+    for t in tags {
+        let parts = t.to_lower().replace("_", "-").split("-")
+        if parts[0] == "ja" {
+            return Han.Japanese
+        }
+        if parts[0] == "ko" {
+            return Han.Korean
+        }
+        if parts[0] == "zh" {
+            return if parts.any((p) => p == "tw" || p == "hk" || p == "mo" || p == "hant") { Han.Traditional } else { Han.Simplified }
+        }
+    }
+    return Han.Simplified
+}
+
+// The families asked first for a missing character, on Windows and on Linux:
+// those of the writing `h`, the system's usual ones, the symbols', and the
+// other writings'.
+fun usual_families(h: Han) -> [str] {
+    let of = (w: Han) => match w {
+        Japanese => ["Yu Gothic UI", "Meiryo UI", "Meiryo", "Noto Sans CJK JP", "Noto Sans JP", "IPAPGothic", "IPAGothic", "TakaoPGothic", "VL PGothic"]
+        Korean => ["Malgun Gothic", "Noto Sans CJK KR", "Noto Sans KR", "NanumGothic", "UnDotum", "Baekmuk Dotum"]
+        Traditional => ["Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC", "WenQuanYi Micro Hei", "WenQuanYi Zen Hei", "Droid Sans Fallback"]
+        Simplified => ["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", "WenQuanYi Micro Hei", "WenQuanYi Zen Hei", "Droid Sans Fallback"]
+    }
+    var out = of(h)
+    out.extend(font.default_families())
+    out.extend(["Segoe UI Symbol", "Segoe UI Emoji", "Noto Sans Symbols", "Noto Sans Symbols2", "Symbola"])
+    for w in [Han.Simplified, Han.Japanese, Han.Korean, Han.Traditional] {
+        if w != h {
+            out.extend(of(w))
+        }
+    }
+    return out
+}
+
+// The fonts of `there` in the order in which they are asked for a missing
+// character: the families `first`, in their order, then the others, upright
+// and regular ones before bold and slanted ones, sans serifs before serifs.
+fun asked_in_order(there: [FaceInfo], first: [str]) -> [FaceInfo] {
+    var out: [FaceInfo] = []
+    for name in first {
+        if let Some(i) = font.find_in(there, name, 400, false) {
+            out.push(i)
+        }
+    }
+    let rank = (i: FaceInfo) => (if i.italic { 4 } else { 0 }) + (if i.weight < 300 || i.weight > 500 { 2 } else { 0 })
+        + (if i.family.contains("Serif") { 1 } else { 0 })
+    for r in 0..8 {
+        for i in there {
+            if rank(i) == r && !out.contains(i) {
+                out.push(i)
+            }
+        }
+    }
+    return out
+}
+
+impl FontBook {
+    // The fonts of the folders, read once.
+    priv fun installed(var self) -> [FaceInfo] {
+        if let Some(known) = self.there {
+            return known
+        }
+        let found = font.scan(self.folders)
+        self.there = Some(found)
+        return found
+    }
+
+    // The families of these names looked for, each once: whether one more is
+    // there now.
+    fun find_families(var self, names: [str]) -> bool {
+        var more = false
+        for name in names {
+            let key = name.to_lower()
+            if key.len() == 0 || self.sought.contains(key) {
+                continue
+            }
+            self.sought[key] = true
+            var tf: Option<Typeface> = None
+            for (n, given) in self.named {
+                if tf.is_none() && n.to_lower() == key {
+                    tf = Some(given)
+                }
+            }
+            if tf.is_none() && key == CARRIED_FAMILY.to_lower() {
+                tf = Some(carried())
+            }
+            if tf.is_none() && self.folders.len() > 0 {
+                tf = family_among(self.installed(), name)
+            }
+            if let Some(found) = tf {
+                if found.others.len() > 0 {
+                    // those it brings are behind every family
+                    self.others.extend(found.others)
+                    self.share()
+                }
+                var t = found.with_fallback(self.others)
+                t.number = self.families.len()
+                t.asked = key
+                t.seeks = self.folders.len() > 0
+                self.families.push(t)
+                more = true
+            }
+        }
+        return more
+    }
+
+    // Fonts looked for that have the characters `cs`, each looked for once:
+    // whether there is one more behind the families now. `tags` are the
+    // window's locales.
+    fun find_characters(var self, cs: [char], tags: [str]) -> bool {
+        if self.folders.len() == 0 {
+            return false
+        }
+        var left: [char] = []
+        for c in cs {
+            if !self.missed.contains(c) {
+                self.missed[c] = true
+                left.push(c)
+            }
+        }
+        let had = self.others.len()
+        if left.len() > 0 && !self.own {
+            // what comes with the library before what the system has
+            self.own = true
+            let mine = carried_regular()
+            if left.any((c) => mine.glyph(c) != 0) {
+                self.others.push(mine)
+                left = left.filter((c) => mine.glyph(c) == 0)
+            }
+        }
+        if left.len() > 0 {
+            for info in asked_in_order(self.installed(), usual_families(writing_of(left, tags))) {
+                if left.len() == 0 {
+                    break
+                }
+                if self.taken.contains(info) {
+                    continue
+                }
+                let has = info.covers(left)
+                if !has.contains(true) {
+                    continue
+                }
+                if let Some(f) = font.open(info.path, info.index) {
+                    self.taken.push(info)
+                    self.others.push(f)
+                    left = left.filter((c) => f.glyph(c) == 0)
+                }
+            }
+        }
+        if self.others.len() == had {
+            return false
+        }
+        self.share()
+        return true
+    }
+
+    // The fonts found put behind every family.
+    priv fun share(var self) {
+        let others = self.others
+        self.families = self.families.map<Typeface>((t) => t.with_fallback(others))
+    }
+}
+
+// The family `name` ("" the system's sans serif) of the fonts `there`: its
+// face nearest weight 400, upright, its face nearest 700 when that is 600 or
+// more, and the italic ones where it has them.
+pub fun family_among(there: [FaceInfo], name: str) -> Option<Typeface> {
+    let info = font.find_in(there, name, 400, false)?
+    let regular = font.open(info.path, info.index)?
+    return Some(typeface(Some(regular), face_among(there, info.family, true, false), face_among(there, info.family, false, true),
+                         face_among(there, info.family, true, true)))
+}
+
+// The family's face of a style, None when the nearest isn't one.
+fun face_among(there: [FaceInfo], family: str, bold: bool, italic: bool) -> Option<font.Font> {
+    let i = font.find_in(there, family, if bold { 700 } else { 400 }, italic)?
+    return if (i.weight >= 600) == bold && i.italic == italic { font.open(i.path, i.index) } else { None }
+}
+
 #test
 fun the_carried_faces_parse() {
     let t = carried().unpacked()
@@ -211,6 +494,48 @@ fun the_carried_faces_parse() {
         }
     }
     assert(t.monospaced)
+}
+
+// A folder with the carried font's regular face and a file that is no font; the
+// test font lacks box drawing.
+#test
+fun a_book_finds_what_is_missing_once() {
+    let dir = fs.make_temp_dir().expect("a folder")
+    assert(fs.write_bytes(f"{dir}/mono.ttf", carried_regular().data).is_ok() && fs.write_bytes(f"{dir}/no.ttf", [1u8, 2u8]).is_ok())
+    let tf = typeface(Some(font.parse(fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf").expect("the test font"), 0).expect("a font")))
+    var b = font_book(tf, folders: [dir])
+    // nothing is read before something is missing
+    assert(b.families.len() == 1 && b.families[0].seeks && b.there.is_none())
+    assert(b.find_characters(['─', '\u{5D0}'], []))
+    // the carried font first, then what the folders have (no Hebrew here)
+    assert(b.families[0].others.len() == 1 && b.there.expect("read").len() == 1 && b.taken.len() == 0)
+    let f = b.families[0].regular.expect("a face")
+    assert(font.layout(f, "─", 20.0).glyphs[0].face == 1 && font.lacking(f, "─\u{5D0}") == ['\u{5D0}'])
+    // looked for once
+    assert(!b.find_characters(['\u{5D0}', '─'], []))
+    // a family by its name, whatever its case; the program's own first; one that isn't there, once
+    assert(b.find_families(["MYLA mono", ""]) && b.families.len() == 2 && b.families[1].asked == "myla mono" && b.families[1].number == 1)
+    assert(b.families[1].others.len() == 1 && !b.find_families(["Myla Mono", "Nothing"]))
+    assert(fs.remove_dir_all(dir).is_ok())
+    var c = font_book(carried(), named: [("Mine", tf.with_fallback([carried_regular()]))])
+    assert(!c.find_characters(['\u{5D0}'], []) && c.find_families(["mine", "DejaVu Sans"]) && c.families.len() == 2)
+    assert(c.families[0].others.len() == 1 && c.families[1].stamp() == 1001 && c.families[1].number_of(3) == 7)
+}
+
+// A file's name, family, weight and slope, as a scan gives them.
+fun info(family: str, weight: int, italic: bool) -> FaceInfo {
+    return FaceInfo { path: f"{family}{weight}{italic}", index: 0, family: family, style: "", weight: weight, italic: italic }
+}
+
+#test
+fun fonts_are_asked_in_order() {
+    let there = [info("B Serif", 400, false), info("C", 700, false), info("A", 400, true), info("A", 400, false), info("Meiryo", 400, false)]
+    let names = asked_in_order(there, ["None", "meiryo"]).map<str>((i) => i.path)
+    assert(names == ["Meiryo400false", "A400false", "B Serif400false", "C700false", "A400true"])
+    // the writing's own families before the system's usual ones, the other writings' after
+    let ja = usual_families(Han.Japanese)
+    assert(ja[0] == "Yu Gothic UI" && !ja[:9].contains("Malgun Gothic") && ja[20:].contains("Malgun Gothic"))
+    assert(usual_families(Han.Korean)[0] == "Malgun Gothic")
 }
 
 #test
