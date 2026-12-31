@@ -139,7 +139,9 @@ impl Parser {
                         self.started = true
                     }
                     if s == S_CHUNK_SIZE || s == S_CHUNK_END {
-                        if partial > MAX_CHUNK_LINE {
+                        // (a CR at the end may be the line's, its LF to come)
+                        let cr = if partial > 0 && data[n - 1] == CR { 1 } else { 0 }
+                        if partial - cr > MAX_CHUNK_LINE {
                             self.fail(HttpError.BadChunk)
                         }
                     } else if partial > self.max_head - self.seen {
@@ -344,11 +346,27 @@ impl Parser {
         }
         let codings = tokens(self.headers.get_all("Transfer-Encoding"))
         if codings.len() > 0 {
+            var times = 0
             for c in codings {
                 if c != "chunked" && c != "identity" {
                     self.fail(HttpError.Unsupported(f"transfer coding {c}"))
                     return
                 }
+                if c == "chunked" {
+                    times += 1
+                }
+            }
+            // a request chunked twice: what stands between the two readings
+            // of its end could be another request (RFC 9112, section 6.1;
+            // responses with the field twice are common, and read as once)
+            if self.request && times > 1 {
+                self.fail(HttpError.BadHeader)
+                return
+            }
+            // HTTP/1.0 has no chunks: whoever passed them on may not have
+            // read them, so the connection ends with the message
+            if (if self.request { self.third } else { self.first }) == "HTTP/1.0" {
+                self.close_after = true
             }
             if self.headers.has("Content-Length") {
                 // both: the length is ignored, and the connection can't be
