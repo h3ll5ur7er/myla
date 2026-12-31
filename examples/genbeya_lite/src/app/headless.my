@@ -158,8 +158,6 @@ pub async fun measure(root: str) -> Result<[str], str> {
     out.push(f"a wheel's notch in '{longest.status}' ({longest.cards.len()} cards, offset {offset} after 10): {spread(notch_ms)} ms")
     var pick_ms: [int64] = []
     let rows = t.nodes().filter((s) => s.role == ui.Role.Row).len()
-    // the selection moved with the arrow: a press after the wheel can land
-    // a row off (MYLA-1323)
     await t.press(by.id(f"card-{longest.cards[10].key}"))
     let start = t.model().open
     for i in 0..5 {

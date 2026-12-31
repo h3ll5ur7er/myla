@@ -98,10 +98,8 @@ pub fun board_view(b: State, asks: BoardAsks) -> View {
             for i in 0..columns.len() {
                 column.column_view(columns[i], column_asks(asks, i))
                     .frame(width: w, max_height: INFINITY)
-                    // the sideways bar's zone (11 points along the
-                    // bottom, live while the pointer is over the board)
-                    // stays below the cards: a press there moves the
-                    // board (MYLA-1323)
+                    // room for the sideways bar, drawn over the board's
+                    // bottom while the pointer is on it
                     .padding(bottom: 12)
             }
         }
