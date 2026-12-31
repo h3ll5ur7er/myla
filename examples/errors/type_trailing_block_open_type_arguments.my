@@ -1,0 +1,10 @@
+//~ type error: the '(K, [K: V]) -> Result<V, K>' expected there leaves K, V open
+//~ span: { (n, known) => Ok(n) }
+// Nothing says what a generic function's type parameters are: the block's
+// parameters written with their types would, and so would the call's own type
+// arguments (MYLA-1112). It said "nothing is expected there".
+import std.collections.cache as cache
+
+fun main() {
+    var m = cache.recursive() { (n, known) => Ok(n) }
+}

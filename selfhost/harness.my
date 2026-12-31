@@ -58,7 +58,7 @@ pub struct Harness { source: str, cases: [Case], is_async: bool }
 // (its declarations `decls`): None when no case of it is selected by
 // `only`.
 pub fun harness_source(text: str, ch: Checker, decls: [Decl], only: str) -> Option<Harness> {
-    var g = Gen { ch: ch, text: text, line_starts: line_starts(text), out: StringBuilder(), imports: [], type_keys: [], type_imports: [], public: None, has_async: false, cases: [], case_async: [], case_code: StringBuilder(), next_alias: 0, shown_done: [], op_tr: "" }
+    var g = Gen { ch: ch, text: text, line_starts: line_starts(text), out: StringBuilder(), type_keys: [], has_async: false, cases: [], case_async: [], case_code: StringBuilder(), shown_done: [], op_tr: "" }
     var blanked: [SrcSpan] = []
     var k = 0
     for d in decls {
@@ -102,7 +102,6 @@ pub fun harness_source(text: str, ch: Checker, decls: [Decl], only: str) -> Opti
     sb.append("\n\n// ---- the harness of `myla test --native` ----\n")
     sb.append("import std.test as __myla_t\nfrom std.test import Case as __myla_Case\n")
     sb.append("from std.process import args as __myla_args\n")
-    for imp in g.imports { sb.append(imp) }
     sb.append(g.out.build())
     sb.append(g.case_code.build())
     // the dispatcher and the entry: a case's function found in two steps,
@@ -182,8 +181,7 @@ pub fun runner_case(c: Case) -> TCase {
 }
 
 // The generator's state: the checked program, the text and where its
-// lines start; the import lines added (a type of another module by an
-// alias), the helpers written (`out`, one equality and one repr per type,
+// lines start; the helpers written (`out`, one equality and one repr per type,
 // keyed by the type's name), the cases and their code.
 struct Gen {
     op_tr: str,              // the operator trait of the impl whose methods are being read, "" for none (D200)
@@ -191,15 +189,11 @@ struct Gen {
     text: str,
     line_starts: [int32],
     out: StringBuilder,
-    imports: [str],
     type_keys: [str],
-    type_imports: [(str, str)],   // a qualified type name -> its alias here
-    public: Option<[str: str]>,   // the checker's `public_names`, once a type is imported
     has_async: bool,
     cases: [Case],
     case_async: [bool],
     case_code: StringBuilder,
-    next_alias: int32,
     shown_done: [int32],
 }
 
@@ -207,7 +201,7 @@ struct Gen {
 // written nothing yet: the receiver of `Gen`'s `#test` cases (MYLA-184). A
 // builder has no `==`, so it has no case of its own.
 fun gen_on(text: str) -> Gen {
-    return Gen { ch: checker_on(text), text: text, line_starts: line_starts(text), out: StringBuilder(), imports: [], type_keys: [], type_imports: [], public: None, has_async: false, cases: [], case_async: [], case_code: StringBuilder(), next_alias: 0, shown_done: [], op_tr: "" }
+    return Gen { ch: checker_on(text), text: text, line_starts: line_starts(text), out: StringBuilder(), type_keys: [], has_async: false, cases: [], case_async: [], case_code: StringBuilder(), shown_done: [], op_tr: "" }
 }
 
 impl Gen {
@@ -422,12 +416,11 @@ impl Gen {
         return name
     }
 
-    // `t` written as a type here: a struct or enum of another module by an
-    // alias, imported for it.
+    // `t` written as a type here.
     #test(gen_on("fun f() {}"), Type.TTuple([Type.TStr]))["(str,)"] // a 1-tuple keeps its comma
     #test(gen_on("fun f() {}"), Type.TMap(Type.TStr, Type.TList(Type.TInt(32, true))))["[str: [int32]]"]
     #test(gen_on("fun f() {}"), Type.TFunc([Type.TInt(32, true)], None))["(int32) -> ()"]
-    #test(gen_on("fun f() {}"), Type.TStruct("std$fs$IoError", []))["__myla_t1"] // another module's type by an alias
+    #test(gen_on("fun f() {}"), Type.TStruct("std$fs$IoError", []))["std$fs$IoError"] // another module's type
     fun type_text(var self, t: Type) -> str {
         return match t {
             Type.TInt(w, s) => type_name(t),
@@ -457,33 +450,19 @@ impl Gen {
         }
     }
 
-    // A named type with its arguments: the name as this file sees it, or
-    // an alias of a qualified one (`std$fs$IoError` imported `from std.fs
-    // import IoError as __myla_t1`).
+    // A named type with its arguments, by the checker's name for it: another
+    // module's as `std$fs$IoError`, which only generated text may write
+    // (`parse_generated`). So it is the very type, exported or not
+    // (MYLA-2356), of an internal module, or of a library's module beside
+    // the program's own of that path (MYLA-1278).
+    #test(gen_on("fun f() {}"), "std$fs$IoError", [])["std$fs$IoError"]
     #test(gen_on("fun f() {}"), "Box", [Type.TStr, Type.TBool])["Box<str, bool>"]
     #test(gen_on("fun f() {}"), "P", [])["P"]
     fun named_type(var self, n: str, args: [Type]) -> str {
-        var base = n
-        if is_qualified(n) { base = self.alias_of(n) }
-        if args.len() == 0 { return base }
+        if args.len() == 0 { return n }
         var parts: [str] = []
         for a in args { parts.push(self.type_text(a)) }
-        return format("{}<{}>", base, join(parts, ", "))
-    }
-
-    #test(gen_on("fun f() {}"), "std$fs$IoError")["__myla_t1"]
-    fun alias_of(var self, qualified: str) -> str {
-        for pair in self.type_imports { if pair.0 == qualified { return pair.1 } }
-        self.next_alias = self.next_alias + 1
-        let alias = format("__myla_t{}", self.next_alias)
-        // from where this file can import it: the public module that passes
-        // on what an internal one of its package has (MYLA-2355)
-        let public = self.public.unwrap_or_else(() => self.ch.public_names())
-        self.public = Some(public)
-        let (module, name) = split_qualified(public.get_or(qualified, qualified))
-        self.imports.push(format("from {} import {} as {}\n", module, name, alias))
-        self.type_imports.push((qualified, alias))
-        return alias
+        return format("{}<{}>", n, join(parts, ", "))
     }
 
     // --- the helpers of a type --------------------------------------------
@@ -634,14 +613,12 @@ impl Gen {
     }
 
     // The enum's name in a pattern here: "" for `Option` and `Result`
-    // (their variants stand alone), else the name or its alias.
+    // (their variants stand alone), else the name.
     #test(gen_on("enum E { A }"), "Option")[""] // its variants stand alone
     #test(gen_on("enum E { A }"), "E")["E"]
-    #test(gen_on("enum E { A }"), "std$data$json$JsonErrorKind")["__myla_t1"]
-    fun enum_path(var self, en: str) -> str {
-        if en == "Option" || en == "Result" { return "" }
-        if is_qualified(en) { return self.alias_of(en) }
-        return en
+    #test(gen_on("enum E { A }"), "std$data$json$JsonErrorKind")["std$data$json$JsonErrorKind"]
+    fun enum_path(self, en: str) -> str {
+        return if en == "Option" || en == "Result" { "" } else { en }
     }
 }
 
@@ -732,50 +709,6 @@ pub fun is_qualified(name: str) -> bool {
         i = i + 1
     }
     return false
-}
-
-// A qualified name as its module's import path and the name: `std$fs$IoError`
-// is (`std.fs`, `IoError`); a module above the project root (`up$up$a$b`,
-// one `up` per level) is imported relatively, `...a.b`.
-#test("std$fs$IoError")[("std.fs", "IoError")]
-#test("util$strings$Shout")[("util.strings", "Shout")]
-#test("up$up$selfhost$diag$Note")[("...selfhost.diag", "Note")]
-#test("ui$$view$View")[("ui.view", "View")]
-fun split_qualified(q: str) -> (str, str) {
-    var parts: [str] = []
-    var word = StringBuilder()
-    var i = 0
-    while i < q.len() {
-        if q[i] == '$' {
-            // (`ui$$view`, a program's own module of `ui`, is `ui.view`)
-            if i == 0 || q[i - 1] != '$' { parts.push(word.build()) }
-            word = StringBuilder()
-        } else { word.append_byte(word_byte(q, i)) }
-        i = i + 1
-    }
-    let name = word.build()
-    var ups = 0
-    while ups < parts.len() && parts[ups] == "up" { ups = ups + 1 }
-    var module = StringBuilder()
-    if ups > 0 {
-        var d = 0
-        while d <= ups {
-            module.append(".")
-            d = d + 1
-        }
-    }
-    var k = ups
-    while k < parts.len() {
-        if k > ups { module.append(".") }
-        module.append(parts[k])
-        k = k + 1
-    }
-    return (module.build(), name)
-}
-
-#test("ab", 1)[98]
-fun word_byte(q: str, i: int32) -> uint8 {
-    return q[i]
 }
 
 // The byte offset of each line's start.

@@ -1,8 +1,8 @@
 HASH 4 1 "#" end=4:2
 IDENT 4 2 "derive" end=4:8
 LPAREN 4 8 "(" end=4:9
-IDENT 4 9 "Ord" end=4:12
-RPAREN 4 12 ")" end=4:13
+IDENT 4 9 "Format" end=4:15
+RPAREN 4 15 ")" end=4:16
 NEWLINE 5 1 "\\n" end=5:1
 STRUCT 5 1 "struct" end=5:7
 IDENT 5 8 "P" end=5:9

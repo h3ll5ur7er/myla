@@ -1,0 +1,6 @@
+type error: cannot derive Ord for struct 'Q': field 'w' has type 'W<T>', which is Ord only where 'T: Hash'
+  --> examples/errors/type_derive_ord_generic_field_needs_bound.my:9:1
+  |
+9 | struct Q<T> { w: W<T> }
+  | ^^^^^^^^^^^^^^^^^^^^^^^
+help: write the impl instead: 'impl<T: Ord + Hash> Ord for Q<T>'

@@ -1,2 +1,2 @@
-(struct "P" [(field "x" (tref "int" []))] [(attr "derive" [(name "Ord")] nil)] [] false)
+(struct "P" [(field "x" (tref "int" []))] [(attr "derive" [(name "Format")] nil)] [] false)
 (fun "main" [] nil (block []) [] [] nil false)

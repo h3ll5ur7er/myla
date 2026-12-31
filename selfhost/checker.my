@@ -590,19 +590,20 @@ fun generic_name(n: str, args: [Type]) -> str {
 }
 
 // How a message names the package `pkg` (`Loader.package_of`, D395;
-// the program's by its name, `program_package`, D400).
+// the program's by its name, `program_package`, D400, as the program: a
+// package may have the same name, D988).
 #test("std")["the standard library"]
 #test("ui")["the UI library"]
 #test("nn")["the neural network library"]
 #test("pkg:geo")["package 'geo'"]
-#test("prog:genbeya_lite")["package 'genbeya_lite'"]
+#test("prog:genbeya_lite")["the program 'genbeya_lite'"]
 #test("")["the program"] // a program without a name
 pub fun package_words(pkg: str) -> str {
     if pkg == "std" { return "the standard library" }
     if pkg == "ui" { return "the UI library" }
     if pkg == "nn" { return "the neural network library" }
     if pkg.starts_with("pkg:") { return format("package '{}'", pkg[4:]) }
-    if pkg.starts_with("prog:") { return format("package '{}'", pkg[5:]) }
+    if pkg.starts_with("prog:") { return format("the program '{}'", pkg[5:]) }
     return "the program"
 }
 
@@ -2590,6 +2591,97 @@ fun is_lambda(e: Expr) -> bool {
     }
 }
 
+// Whether `e` is a lambda as written, not a trailing block.
+#test(expr_of("(x) => x"))[true]
+#test(last_arg("f() { (x) => x }"))[false]
+fun is_plain_lambda(e: Expr) -> bool {
+    return match e.kind { ExprKind.Lambda(ps, rt, body, asy) => true, _ => false }
+}
+
+// The last argument of the call `src` is, for cases on trailing blocks.
+fun last_arg(src: str) -> Expr {
+    let args = call_args_of(expr_of(src))
+    return args[args.len() - 1]
+}
+
+// The lambda a trailing block `b` is, when its one statement is a lambda
+// (`{ (x) => … }`); None for a block that is a body.
+fun block_lambda(b: Block) -> Option<Expr> {
+    if b.stmts.len() != 1 { return None }
+    return match b.stmts[0].kind {
+        StmtKind.ExprStmt(x) => if is_plain_lambda(x) { Some(x) } else { None },
+        _ => None,
+    }
+}
+
+#test
+fun a_trailing_blocks_parameters() {
+    let names = (src: str) => lambda_params(last_arg(src)).map((p) => p.name)
+    assert(names("f((x, y) => x)") == ["x", "y"], "a lambda's")
+    assert(names("f(1) { (x) => x }") == ["x"], "a block's that is a lambda")
+    assert(names("f(1) { 2 }") == [], "a block's that is a value")
+    assert(names("f(1) { g()\n(x) => x }") == [], "a block's of two statements")
+    assert(block_lambda(block_of("{ 2 }")).is_none() && block_lambda(block_of("{ (x) => x }")).is_some(), "only a lambda is one")
+}
+
+#test
+fun annotated_parameters_solve_a_functions() {
+    var c = checker_on("")
+    let pt = Type.TFunc([Type.TParam("K"), Type.TList(Type.TParam("V"))], None)
+    let known = [Subst { name: "K", ty: Type.TStr }]
+    let solved = (r: Result<[Subst], CheckErr>) => type_name(subst_type(pt, r.unwrap_or([])))
+    assert(solved(c.annotated(expr_of("(n: int, s: [bool]) => n"), pt, [])) == "(int32, [bool]) -> ()", "both")
+    assert(solved(c.annotated(expr_of("(n, s: [bool]) => n"), pt, known)) == "(str, [bool]) -> ()", "one, beside a known one")
+    assert(solved(c.annotated(expr_of("(n: int) => n"), pt, [])) == "(K, [V]) -> ()", "none where the counts differ")
+    assert(c.annotated(expr_of("(n: Nope, s) => n"), pt, []).is_err(), "an unknown type is its error")
+}
+
+// The parameters of the lambda `e`, or of the one that the trailing block
+// `e` is; none for another block.
+fun lambda_params(e: Expr) -> [Param] {
+    return match e.kind {
+        ExprKind.Lambda(ps, rt, body, asy) => ps,
+        ExprKind.Binary(op, l, r) => match r.kind {
+            ExprKind.Lambda(ps, rt, ExprOrBlock.EB_Block(b), asy) => match block_lambda(b) { Some(x) => lambda_params(x), None => [] },
+            _ => [],
+        },
+        _ => [],
+    }
+}
+
+// The error of the trailing block `e` for a parameter of type `pt` that
+// the type parameters known so far (`subst`) leave open (MYLA-1112).
+#test(last_arg("f() { (x) => x }"), Type.TFunc([Type.TParam("K"), Type.TParam("T")], Some(Type.TParam("U"))), [Subst { name: "T", ty: Type.TStr }])["a block after a call is its last argument, but the '(K, str) -> U' expected there leaves K open: write its parameters with their types, '{ (a: …, b: …) => … }', or give the call its type arguments"]
+#test(last_arg("f() { 1 }"), Type.TList(Type.TParam("T")), [])["a block after a call is its last argument, but the '[T]' expected there leaves T open: give the call its type arguments"]
+fun open_block_text(e: Expr, pt: Type, subst: [Subst]) -> str {
+    let ft = strip_async(pt)
+    let is_fun = match ft { Type.TFunc(ps, r) => true, _ => false }
+    var open: [str] = []
+    for t in if is_fun { func_params_of(ft) } else { [pt] } {
+        for n in type_params_named(t) { if !subst_has(subst, n) && !contains_str(open, n) { open.push(n) } }
+    }
+    var how = ""
+    if is_fun { how = f"write its parameters with their types, '{block_head(func_params_of(ft).len(), true)}', or " }
+    return f"a block after a call is its last argument, but the '{type_name(subst_type(pt, subst))}' expected there leaves {open.join(", ")} open: {how}give the call its type arguments"
+}
+
+#test(expr_of("x"), Type.TParam("T"), [])[terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 2 }, "a block after a call is its last argument, but the 'T' expected there leaves T open: give the call its type arguments")]
+fun open_block(e: Expr, pt: Type, subst: [Subst]) -> CheckErr {
+    return terr_at(e.line, e.col, e.sp, open_block_text(e, pt, subst))
+}
+
+// How a trailing block of `n` parameters starts, with their types' places
+// where `typed`.
+#test(2, false)["{ (a, b) => … }"]
+#test(1, true)["{ (a: …) => … }"]
+#test(7, false)["{ (a, b, c, d, e, f, p6) => … }"]
+fun block_head(n: int32, typed: bool) -> str {
+    let letters = ["a", "b", "c", "d", "e", "f"]
+    var names: [str] = []
+    for i in 0..n { names.push((if i < letters.len() { letters[i] } else { f"p{i}" }) + if typed { ": …" } else { "" }) }
+    return f"{{ ({names.join(", ")}) => … }}"
+}
+
 #test(Type.TStr)[false]
 #test(Type.TParam("A"))[true]
 #test(Type.TParam("B"))[true]
@@ -3192,6 +3284,7 @@ pub struct Checker {
     prelude_from: int32,            // the first node id of the prelude's declarations, which every module sees
     std_impls: [int32: DeclOrigin], // the standard library's impls by node id (the loader's): their methods are its code (MYLA-320); and an entry std module's functions (MYLA-388)
     mutating_calls: [int32: str],   // the calls of a `var self` method in an actor's methods, by node id, with the method (`Tin.take`; "" through a bound): D95 counts one on a field of `self` as a change of it (MYLA-394)
+    async_methods: [AsyncMethod],   // the actors' async methods checked, but for those that silence it: D95's walks wait for every body (MYLA-2560)
     renames: [int32: str],          // a callee's node id -> the name it stands for, put in by `fill_in`: `cancel` inside std.task is `std$task$cancel` (MYLA-388)
     // `#allow` (D161): the warnings the function being checked silences
     // (`primitive`, `primitive:__poll`, `reentrancy`), and the impl block's
@@ -3309,7 +3402,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         call_kind: "", call_kind_id: -1, targs_taken: -1, open_at: -1, col_open: [], col_lits: [], builders: [], tp_fields: [:], tp_fields_ready: false, prelude_needed: false, lazy_prelude: [:], call_target: "", call_mutates: false, fun_name: "", handovers: [:], become_words: [], trait_handovers: [], become_values: [], fn_links: [], call_fn: Type.TBool,
         actors: [:], conc_line: 0, conc_col: 0, conc_sp: no_span(), conc_node: -1, in_async: false, self_assignable: false, actor_self: "", builtin_as_method: false, cur_key: "",
         lams: [], awaited: [:], call_key: "", call_trait: "", call_async: false, awaitable: [:], plain_awaits: [:], suspended: -1, task_init: false, task_base: 0, task_own: -1, in_guard: false, neg_lit: -1,
-        task_line: 0, task_col: 0, task_sp: no_span(), task_node: -1, passes_frames: false, bcodes: builtin_codes(), fill_decls: [:], renames: [:], mutating_calls: [:],
+        task_line: 0, task_col: 0, task_sp: no_span(), task_node: -1, passes_frames: false, bcodes: builtin_codes(), fill_decls: [:], renames: [:], mutating_calls: [:], async_methods: [],
     }
 }
 
@@ -5896,7 +5989,11 @@ impl Checker {
     // MYLA-1192): so `sender(Msg.Progress)` solves `sender<T>(f: (T) ->
     // Msg)`'s `T`. A generic enum's arguments are taken from what `pt`
     // knows (`apply(1, Option.Some)`); none known is an error here, where
-    // the variant is.
+    // the variant is. A lambda's or a trailing block's annotated parameters
+    // solve what `pt` leaves open (`annotated`, MYLA-1112), and a block that
+    // is left without a type is an error that names what is open.
+    #test(checker_on(""), expr_of("(n: int, s) => n"), Type.TFunc([Type.TParam("K"), Type.TStr], Some(Type.TEnum("Result", [Type.TStr, Type.TParam("K")]))), [])[Ok(Some(Type.TFunc([Type.TInt(32, true), Type.TStr], Some(Type.TEnum("Result", [Type.TStr, Type.TInt(32, true)])))))]
+    #test(checker_on(""), expr_of("(n: int, s) => n"), Type.TFunc([Type.TParam("K"), Type.TParam("V")], None), [])[Ok(None)] // V is open
     #test(checker_on("enum E { A, B(int) }"), expr_of("E.B"), Type.TFunc([Type.TParam("T")], Some(Type.TEnum("E", []))), [])[Ok(Some(Type.TFunc([Type.TInt(32, true)], Some(Type.TEnum("E", [])))))]
     #test(checker_on("enum E { A, B(int) }"), expr_of("E.B"), Type.TParam("T"), [])[Ok(None)]
     #test(checker_on("enum E { A, B(int) }"), expr_of("E.A"), Type.TFunc([Type.TParam("T")], Some(Type.TEnum("E", []))), [])[Ok(None)]
@@ -5904,8 +6001,13 @@ impl Checker {
     #test(checker_on("enum W<T> { V(T) }"), expr_of("W.V"), Type.TFunc([Type.TStr], Some(Type.TParam("U"))), [])[Ok(Some(Type.TFunc([Type.TStr], Some(Type.TEnum("W", [Type.TStr])))))]
     #test(checker_on("enum E { A, B(int) }"), expr_of("x"), Type.TFunc([Type.TParam("T")], Some(Type.TEnum("E", []))), [])[Ok(None)]
     fun arg_hint_of(var self, arg: Expr, pt: Type, subst: [Subst]) -> Result<Option<Type>, CheckErr> {
-        let h = arg_hint(pt, subst, is_lambda(arg))
+        var h = arg_hint(pt, subst, is_lambda(arg))
         match h { Some(t) => { return Ok(h) }, None => {} }
+        if is_lambda(arg) {
+            h = arg_hint(pt, self.annotated(arg, pt, subst)?, true)
+            if is_none_type(h) && !is_plain_lambda(arg) { return Err(open_block(arg, pt, subst)) }
+            return Ok(h)
+        }
         let known = known_part(pt, subst)
         let nps = match known { Type.TFunc(ps, r) => ps.len(), _ => { return Ok(None) } }
         let result = match known { Type.TFunc(ps, r) => r, _ => None }
@@ -5924,6 +6026,19 @@ impl Checker {
             return Err(terr_at(arg.line, arg.col, arg.sp, format("cannot infer type argument(s) {} for '{}.{}' as a function: the '{}' expected here leaves them open; write a lambda with its parameter's type, or give the call its type arguments", join_strs(missing, ", "), named.0, named.1, type_name(subst_type(pt, subst)))))
         }
         return Ok(Some(subst_type(own, found)))
+    }
+
+    // `subst` with what the annotated parameters of `arg`, a lambda or a
+    // trailing block that is one, say of the parameter type `pt`.
+    fun annotated(var self, arg: Expr, pt: Type, subst: [Subst]) -> Result<[Subst], CheckErr> {
+        let params = lambda_params(arg)
+        let wanted = func_params_of(strip_async(pt))
+        var out = subst
+        if params.len() != wanted.len() { return Ok(out) }
+        for i in 0..params.len() {
+            if let Some(te) = params[i].ty { out = unify_param(wanted[i], self.resolve0(te)?, out).subst }
+        }
+        return Ok(out)
     }
 
     // The enum and variant `arg` names without arguments, if it names one:
@@ -5983,32 +6098,24 @@ impl Checker {
         var ret: Option<TypeExpr> = None
         var body = ExprOrBlock.EB_Block(b)
         var explicit = false
-        if b.stmts.len() == 1 {
-            match b.stmts[0].kind {
-                StmtKind.ExprStmt(x) => {
-                    match x.kind {
-                        ExprKind.Lambda(ps, rt, bd, asy) => {
-                            params = ps
-                            ret = rt
-                            body = bd
-                            explicit = true
-                        },
-                        _ => { body = ExprOrBlock.EB_Expr(x) },
-                    }
+        match block_lambda(b) {
+            Some(x) => match x.kind {
+                ExprKind.Lambda(ps, rt, bd, asy) => {
+                    params = ps
+                    ret = rt
+                    body = bd
+                    explicit = true
                 },
                 _ => {},
-            }
+            },
+            None => {
+                if b.stmts.len() == 1 {
+                    match b.stmts[0].kind { StmtKind.ExprStmt(x) => { body = ExprOrBlock.EB_Expr(x) }, _ => {} }
+                }
+            },
         }
         if !explicit && nparams > 0 {
-            let letters = ["a", "b", "c", "d", "e", "f"]
-            var names = ""
-            var i = 0
-            while i < nparams {
-                if i > 0 { names = names + ", " }
-                names = names + (if i < letters.len() { letters[i] } else { format("p{}", i) })
-                i += 1
-            }
-            return Err(terr_at(e.line, e.col, e.sp, format("the block is a function of {} parameter(s): write them first, '{{ ({}) => … }}'", nparams, names)))
+            return Err(terr_at(e.line, e.col, e.sp, f"the block is a function of {nparams} parameter(s): write them first, '{block_head(nparams, false)}'"))
         }
         let fun_lam = Expr { id: e.id, line: lam.line, col: lam.col, sp: lam.sp, kind: ExprKind.Lambda(params, ret, body, is_async) }
         let t = self.expect_value(fun_lam, expected)?
@@ -6512,7 +6619,7 @@ impl Checker {
                 }
                 if !type_eq(rt, lt) && !has_error(rt) { wanted = format("{}<{}>", trnm, type_name(rt)) }
             }
-            return Err(terr_at(e.line, e.col, e.sp, format("operator '{}' is not defined for '{}': it needs 'impl {} for {}'{}", op, type_name(lt), wanted, type_name(lt), if_str(trnm == "Eq", " (or '#derive(Eq)')", ""))))
+            return Err(terr_at(e.line, e.col, e.sp, format("operator '{}' is not defined for '{}': it needs 'impl {} for {}'{}", op, type_name(lt), wanted, type_name(lt), if trnm == "Eq" { " (or '#derive(Eq)')" } else if trnm == "Ord" && is_struct_or_enum(lt) { " (or '#derive(Eq, Ord)')" } else { "" })))
         }
         // the left side's type for the right one's, `opt == None` (MYLA-379)
         let rt = match known_rt {
@@ -6997,7 +7104,8 @@ impl Checker {
                     Some(ct) => { return self.not_trait_why(ct.0, ct.1) },
                     None => {},
                 }
-                // only `Eq` and `Hash` of these traits are derivable (MYLA-507: `#derive(Ord)`)
+                // only `Eq`, `Hash` and `Ord` of these traits are derivable, the last beside `Eq`
+                if is_struct_or_enum(et) && trnm == "Ord" { return format("'{}' isn't Ord (it needs 'impl Ord for {}' or '#derive(Eq, Ord)')", type_name(et), type_name(et)) }
                 if is_struct_or_enum(et) && (trnm == "Eq" || trnm == "Hash") { return format("'{}' isn't {} (it needs 'impl {} for {}' or '#derive({})')", type_name(et), trnm, trnm, type_name(et), trnm) }
                 if is_struct_or_enum(et) { return format("'{}' isn't {} (it needs 'impl {} for {}')", type_name(et), trnm, trnm, type_name(et)) }
                 if is_type_param(et) { return format("'{}' isn't {} (it needs the bound '{}: {}')", type_name(et), trnm, type_name(et), trnm) }
@@ -10437,6 +10545,24 @@ fun all_hash_types(ts: [Type], hash_names: [str]) -> bool {
     return true
 }
 
+// Whether `t` is `Ord` for a derived impl's field, the structs and enums
+// among `ord_names` being so (D985): what `<` takes, so no `bool`, tuple or list.
+#test(Type.TFloat(64), [])[true]
+#test(Type.TBool, [])[false]
+#test(Type.TList(Type.TStr), [])[false]
+#test(Type.TEnum("E", [Type.TStr]), ["E"])[true]
+#test(Type.TEnum("E", [Type.TBool]), ["E"])[false]
+#test(Type.TStruct("P", []), ["E"])[false]
+fun is_ord_type(t: Type, ord_names: [str]) -> bool {
+    return match t {
+        Type.TStruct(n, a) => contains_str(ord_names, n) && a.all((x) => is_ord_type(x, ord_names)),
+        Type.TEnum(n, a) => contains_str(ord_names, n) && a.all((x) => is_ord_type(x, ord_names)),
+        Type.TParam(n) => true,
+        Type.TError => true,          // has had its error (MYLA-110)
+        _ => primitive_default_trait(t, "Ord"),
+    }
+}
+
 // Whether `t` is or holds a generic struct or enum, whose impl's bounds a
 // derived impl's field may not meet (MYLA-507).
 #test(Type.TTuple([Type.TStr, Type.TList(Type.TEnum("Option", [Type.TStr]))]))[true]
@@ -10585,6 +10711,77 @@ fun derived_eq_src(name: str, tps: [str], parts: [(str, int32)]) -> str {
     }
     sb.append("    }\n}\n")
     return sb.build()
+}
+
+// The source of a derived `impl Ord` (D985, MYLA-1082) of the struct or enum
+// `name` with the type parameters `tps`, each bounded by `Ord`: `parts` are
+// a struct's fields, or an enum's variants (`derived_parts`), and `types`
+// each one's field type or payload. The fields (payloads) in turn, the first
+// that differs deciding; an enum's variants by their place first.
+#test("P", [], [("x", -1), ("q", -1)], [[Type.TStr], [Type.TStruct("Q", [])]])["impl Ord for P {\n    fun cmp(self, other: P) -> int {\n        if self.x < other.x { return -1 }\n        if other.x < self.x { return 1 }\n        let c1 = self.q.cmp(other.q)\n        if c1 != 0 { return c1 }\n        return 0\n    }\n}\n"]
+#test("m$U", ["T"], [], [])["impl<T: Ord> Ord for m$U<T> {\n    fun cmp(self, other: m$U<T>) -> int {\n        return 0\n    }\n}\n"]
+#test("E", [], [("A", 0), ("B", 0)], [[], []])["impl Ord for E {\n    fun cmp(self, other: E) -> int {\n        let mine = match self {\n            A => 0\n            B => 1\n        }\n        let theirs = match other {\n            A => 0\n            B => 1\n        }\n        if mine != theirs { return if mine < theirs { -1 } else { 1 } }\n        return 0\n    }\n}\n"]
+#test("One", ["T"], [("A", 1)], [[Type.TParam("T")]])["impl<T: Ord> Ord for One<T> {\n    fun cmp(self, other: One<T>) -> int {\n        match self {\n            A(field0) => match other {\n                A(other0) => {\n                    if field0 < other0 { return -1 }\n                    if other0 < field0 { return 1 }\n                }\n            }\n        }\n        return 0\n    }\n}\n"]
+#test("E", [], [("A", 1), ("B", 0)], [[Type.TChar], []])["impl Ord for E {\n    fun cmp(self, other: E) -> int {\n        let mine = match self {\n            A(_) => 0\n            B => 1\n        }\n        let theirs = match other {\n            A(_) => 0\n            B => 1\n        }\n        if mine != theirs { return if mine < theirs { -1 } else { 1 } }\n        match self {\n            A(field0) => match other {\n                A(other0) => {\n                    if field0 < other0 { return -1 }\n                    if other0 < field0 { return 1 }\n                }\n                _ => {}\n            }\n            _ => {}\n        }\n        return 0\n    }\n}\n"]
+fun derived_ord_src(name: str, tps: [str], parts: [(str, int32)], types: [[Type]]) -> str {
+    let full = with_params(name, tps)
+    var sb = StringBuilder()
+    sb.append(f"impl{bounded_params(tps, "Ord")} Ord for {full} {{\n    fun cmp(self, other: {full}) -> int {{\n")
+    let is_enum = parts.len() > 0 && parts[0].1 >= 0
+    if !is_enum {
+        for i in 0..parts.len() { sb.append(derived_cmp_src("        ", i, f"self.{parts[i].0}", f"other.{parts[i].0}", types[i][0])) }
+    } else {
+        if parts.len() > 1 {
+            for (local, value) in [("mine", "self"), ("theirs", "other")] {
+                sb.append(f"        let {local} = match {value} {{\n")
+                for i in 0..parts.len() { sb.append(f"            {variant_pattern(parts[i], "")} => {i}\n") }
+                sb.append("        }\n")
+            }
+            sb.append("        if mine != theirs { return if mine < theirs { -1 } else { 1 } }\n")
+        }
+        // another variant's arm, unless there is none (an unreachable one is an error)
+        var arms = 0
+        var body = StringBuilder()
+        for i in 0..parts.len() {
+            if parts[i].1 == 0 { continue }
+            arms += 1
+            body.append(f"            {variant_pattern(parts[i], "field")} => match other {{\n                {variant_pattern(parts[i], "other")} => {{\n")
+            for k in 0..parts[i].1 { body.append(derived_cmp_src("                    ", k, f"field{k}", f"other{k}", types[i][k])) }
+            body.append("                }\n")
+            if parts.len() > 1 { body.append("                _ => {}\n") }
+            body.append("            }\n")
+        }
+        if arms > 0 {
+            sb.append("        match self {\n")
+            sb.append(body.build())
+            if arms < parts.len() { sb.append("            _ => {}\n") }
+            sb.append("        }\n")
+        }
+    }
+    sb.append("        return 0\n    }\n}\n")
+    return sb.build()
+}
+
+// The lines of a derived `cmp` that compare `a` with `b`, the `k`-th pair,
+// of type `t`: a struct or enum by its `cmp`, once (twice with `<` at each
+// level would double the work of a tree with its depth).
+#test("  ", 0, "a.x", "b.x", Type.TStr)["  if a.x < b.x { return -1 }\n  if b.x < a.x { return 1 }\n"]
+#test("", 2, "a.x", "b.x", Type.TEnum("E", []))["let c2 = a.x.cmp(b.x)\nif c2 != 0 { return c2 }\n"]
+fun derived_cmp_src(indent: str, k: int32, a: str, b: str, t: Type) -> str {
+    if is_struct_or_enum(t) { return f"{indent}let c{k} = {a}.cmp({b})\n{indent}if c{k} != 0 {{ return c{k} }}\n" }
+    return f"{indent}if {a} < {b} {{ return -1 }}\n{indent}if {b} < {a} {{ return 1 }}\n"
+}
+
+// The pattern of the variant `p` (its name and its payload's length), the
+// payloads bound to `field0`, `field1`, …, or `_` where `field` is "".
+#test(("B", 2), "other")["B(other0, other1)"]
+#test(("B", 2), "")["B(_, _)"]
+#test(("A", 0), "other")["A"]
+fun variant_pattern(p: (str, int32), field: str) -> str {
+    if p.1 == 0 { return p.0 }
+    var names: [str] = []
+    for k in 0..p.1 { names.push(if field == "" { "_" } else { f"{field}{k}" }) }
+    return f"{p.0}({names.join(", ")})"
 }
 
 // `name` with its type parameters, as a type: `Pair<A, B>`, `P`.
@@ -10909,6 +11106,8 @@ impl Checker {
                         if is_se {
                             self.broken_impls["Eq\t" + decl_kind_name(decl)] = true
                             self.broken_impls["Hash\t" + decl_kind_name(decl)] = true
+                            self.broken_impls["Ord\t" + decl_kind_name(decl)] = true
+                            self.lost_methods["cmp"] = true
                             self.mark_json_broken(decl_kind_name(decl))
                         }
                     },
@@ -10918,11 +11117,13 @@ impl Checker {
         if targets.len() == 0 { return Ok(0) }
         var eq_targets: [Decl] = []
         var hash_targets: [Decl] = []
+        var ord_targets: [Decl] = []
         var json_targets: [Decl] = []
         var toml_targets: [Decl] = []
         for d in targets {
             if derives(decl_attrs(d), "Eq") { eq_targets.push(d) }
             if derives(decl_attrs(d), "Hash") { hash_targets.push(d) }
+            if derives(decl_attrs(d), "Ord") { ord_targets.push(d) }
             if derives(decl_attrs(d), "Json") { json_targets.push(d) }
             if derives(decl_attrs(d), "Toml") { toml_targets.push(d) }
         }
@@ -10982,6 +11183,7 @@ impl Checker {
             self.note_derived(-1, decl, "Eq", "Eq")
         }
         if hash_targets.len() > 0 { self.derive_hashes(hash_targets, eq_names)? }
+        if ord_targets.len() > 0 { self.derive_orders(ord_targets, eq_names)? }
         if json_targets.len() > 0 { self.derive_serial(json_serial(), json_targets)? }
         if toml_targets.len() > 0 { self.derive_serial(toml_serial(), toml_targets)? }
         return Ok(0)
@@ -11084,6 +11286,77 @@ impl Checker {
         return Ok(0)
     }
 
+    // `#derive(Ord)` (D985, MYLA-1082) of each of `targets`: an `impl Ord`
+    // written for it as source (`derived_ord_src`). The type must be `Eq`
+    // (`eq_names`, derived or written), as a `Hash` one, and its fields `Ord`.
+    fun derive_orders(var self, targets: [Decl], eq_names: [str]) -> Result<int32, CheckErr> {
+        var ord_names: [str] = []
+        for d in targets { ord_names.push(decl_kind_name(d)) }
+        var lost = false
+        var explicit: [str: bool] = [:]
+        for d in self.impl_decls {
+            if let Some(nm) = impl_target_name(d, "Ord") {
+                if !contains_str(ord_names, nm) { ord_names.push(nm) }
+                if !self.names_a_type(nm) { lost = true }
+                explicit[nm] = true
+            }
+        }
+        for decl in targets {
+            self.cur_decl = decl.id
+            let name = decl_kind_name(decl)
+            if explicit.contains(name) {
+                self.record_beside_impl(decl, name, "Ord", "Ord", "Ord")?
+                continue
+            }
+            var failed = self.broken_impls.contains("Eq\t" + name)   // with its own error
+            if !failed && !contains_str(eq_names, name) {
+                self.record(terr_at(decl.line, decl.col, decl.sp, f"cannot derive Ord for '{name}': it isn't Eq; derive both, '#derive(Eq, Ord)', or write 'impl Eq for {name}'"))?
+                failed = true
+            }
+            let types = self.derived_types(name)
+            if !failed {
+                if let Some(e) = self.not_ord(decl, name, types, ord_names) {
+                    if !lost { self.record(e)? }
+                    failed = true
+                }
+            }
+            if failed {
+                self.broken_impls["Ord\t" + name] = true
+                self.lost_methods["cmp"] = true
+                continue
+            }
+            self.add_derived_impl(derived_ord_src(name, self.type_params_of(name), self.derived_parts(name), types), "Ord", decl)
+        }
+        return Ok(0)
+    }
+
+    // The types beside `derived_parts`: a struct's fields' each, or each
+    // variant's payload.
+    #test(checker_on("enum E { A, B(int, str) }"), "E")[[[], [Type.TInt(32, true), Type.TStr]]]
+    #test(checker_on("struct P { x: int, y: str }"), "P")[[[Type.TInt(32, true)], [Type.TStr]]]
+    fun derived_types(self, name: str) -> [[Type]] {
+        let si = self.struct_idx(name)
+        if si >= 0 { return self.structs[si].fields.map((f) => [f.ty]) }
+        let ei = self.enum_idx(name)
+        return if ei >= 0 { self.enums[ei].variants.map((v) => v.payload) } else { [] }
+    }
+
+    // The error of `#derive(Ord)` on `name` for its first field or payload
+    // (`types`) that isn't `Ord`.
+    #test(checker_on("struct P { x: int, b: bool }"), decl_of("fun f() { }"), "P", [[Type.TInt(32, true)], [Type.TBool]], ["P"])[Some(terr_at(1, 1, SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 12 }, "cannot derive Ord for struct 'P': field 'b' has type 'bool', which isn't Ord"))]
+    #test(checker_on("enum E { A, B(E) }"), decl_of("fun f() { }"), "E", [[], [Type.TEnum("E", [])]], ["E"])[None]
+    fun not_ord(self, decl: Decl, name: str, types: [[Type]], ord_names: [str]) -> Option<CheckErr> {
+        let parts = self.derived_parts(name)
+        for i in 0..types.len() {
+            for k in 0..types[i].len() {
+                if is_ord_type(types[i][k], ord_names) { continue }
+                let what = if parts[i].1 < 0 { f"struct '{name}': field '{parts[i].0}'" } else { f"enum '{name}': payload #{k} of variant '{parts[i].0}'" }
+                return Some(terr_at(decl.line, decl.col, decl.sp, f"cannot derive Ord for {what} has type '{type_name(types[i][k])}', which isn't Ord"))
+            }
+        }
+        return None
+    }
+
     // The type parameters of the struct or enum `name`.
     #test(checker_on("enum E<T> { A(T) }"), "E")[["T"]]
     #test(checker_on("struct P { x: int }"), "P")[[]]
@@ -11157,8 +11430,8 @@ impl Checker {
         var failed: [str: bool] = [:]     // the derives that failed, `origin\tderive`
         for dv in self.derived {
             if failed.len() > 0 {
-                // the other impl of a failed `Json` derive, or a `Hash` whose type's `Eq` failed
-                if failed.contains(f"{dv.origin}\t{dv.derive}") || (dv.derive == "Hash" && failed.contains(f"{dv.origin}\tEq")) {
+                // the other impl of a failed `Json` derive, or a `Hash` or `Ord` whose type's `Eq` failed
+                if failed.contains(f"{dv.origin}\t{dv.derive}") || ((dv.derive == "Hash" || dv.derive == "Ord") && failed.contains(f"{dv.origin}\tEq")) {
                     self.skip_derived(dv)
                     continue
                 }
@@ -11201,6 +11474,7 @@ impl Checker {
     // (MYLA-110), and its methods' bodies aren't checked.
     fun skip_derived(var self, dv: DerivedImpl) {
         self.broken_impls[dv.trait_name + "\t" + dv.name] = true
+        if dv.derive == "Ord" { self.lost_methods["cmp"] = true }
         if dv.impl_id < 0 { return }
         var i = 0
         while i < self.method_decl_ids.len() {
@@ -11593,7 +11867,7 @@ impl Checker {
         if attr.args.len() == 0 { return Err(terr_at(attr.line, attr.col, attr.sp, "'#derive' needs at least one trait, e.g. #derive(Eq)")) }
         for a in attr.args {
             match a.kind {
-                ExprKind.Name(id) => { if !contains_str(derivable_names(), id) { return Err(terr_at(a.line, a.col, a.sp, format("cannot derive '{}': only 'Eq', 'Hash', 'Json' and 'Toml' are derivable", id))) } },
+                ExprKind.Name(id) => { if !contains_str(derivable_names(), id) { return Err(terr_at(a.line, a.col, a.sp, format("cannot derive '{}': only 'Eq', 'Hash', 'Ord', 'Json' and 'Toml' are derivable", id))) } },
                 _ => { return Err(terr_at(a.line, a.col, a.sp, "'#derive' arguments must be trait names")) },
             }
         }
@@ -11663,9 +11937,9 @@ pub fun attribute_names() -> [str] {
 }
 
 // The traits `#derive` writes.
-#test()[["Eq", "Hash", "Json", "Toml"]]
+#test()[["Eq", "Hash", "Ord", "Json", "Toml"]]
 pub fun derivable_names() -> [str] {
-    return ["Eq", "Hash", "Json", "Toml"]
+    return ["Eq", "Hash", "Ord", "Json", "Toml"]
 }
 
 // The warnings `#allow` can silence (D161), each by the name its output
@@ -13098,6 +13372,7 @@ impl Checker {
         self.hand_to_impls()
         self.check_become_words()
         self.check_instance_growth()
+        if self.errs.len() == 0 { self.warn_reentrancy() }
         if self.errs.len() > 0 { return Err(unmangled_all(self.errs, self.known_names())) }
         if self.warnings.len() > 0 { self.warnings = unmangled_all(sort_by_place(self.warnings), self.known_names()) }
         return Ok(0)
@@ -13417,28 +13692,37 @@ impl Checker {
         self.allowed = allowed_warnings(concat_attrs(fd.attributes, self.impl_allows))
         match self.check_function(fd) {
             Ok(x) => {
-                // an actor's async method: its state changed after an `await`
-                // on the strength of what was read before it (D95, MYLA-146)
-                if fd.is_async && self.actor_self != "" {
-                    match fd.body {
-                        Some(b) => {
-                            let (changes, examines) = self.self_effects(self.actor_self)
-                            var r = new_reentrancy(changes, examines, self.mutating_calls, self.plain_awaits)
-                            r.block(b)
-                            if r.waiting.len() > 0 {
-                                var steady: [str: bool] = [:]
-                                for w in r.waiting { if w.method != "" && self.keeps_field(w.field, w.method) { steady[w.field + " " + w.method] = true } }
-                                r.settle((field, flag) => self.left_alone(fd.name, field, flag), (field, method) => steady.contains(field + " " + method))
-                            }
-                            if !contains_str(self.allowed, "reentrancy") {
-                                for w in r.out { self.warnings.push(CheckErr { line: w.line, col: w.col, sp: w.sp, msg: w.msg, decl: id, notes: w.notes }) }
-                            }
-                        },
-                        None => {},
-                    }
+                if fd.is_async && self.actor_self != "" && !contains_str(self.allowed, "reentrancy") {
+                    self.async_methods.push(AsyncMethod { decl: id, fd: fd, key: self.actor_self })
                 }
             },
             Err(e) => { self.note(e) },
+        }
+    }
+
+    // The reentrancy warnings of the actors' async methods: state changed
+    // after an `await` on the strength of what was read before it (D95,
+    // MYLA-146). Once every body is checked, as only that tells which calls
+    // change what they are called on (`mutating_calls`), also in a method
+    // declared further down (MYLA-2560).
+    fun warn_reentrancy(var self) {
+        var effects: ([str: [str]], [str: [str]]) = ([:], [:])
+        var of = ""
+        for m in self.async_methods {
+            let Some(b) = m.fd.body else { continue }
+            if m.key != of {
+                of = m.key
+                effects = self.self_effects(of)
+            }
+            self.actor_self = m.key
+            var r = new_reentrancy(effects.0, effects.1, self.mutating_calls, self.plain_awaits)
+            r.block(b)
+            if r.waiting.len() > 0 {
+                var steady: [str: bool] = [:]
+                for w in r.waiting { if w.method != "" && self.keeps_field(w.field, w.method) { steady[w.field + " " + w.method] = true } }
+                r.settle((field, flag) => self.left_alone(m.fd.name, field, flag), (field, method) => steady.contains(field + " " + method))
+            }
+            for w in r.out { self.warnings.push(CheckErr { line: w.line, col: w.col, sp: w.sp, msg: w.msg, decl: m.decl, notes: w.notes }) }
         }
     }
 
@@ -13788,6 +14072,17 @@ fun derived_error_at(src: str) -> (int32, int32, str, bool) {
 #test("struct H { s: int }\ntrait Hash { fun hash(self, h: H) -> H }\nimpl Hash for float64 { fun hash(self, h: H) -> H { return h } }\nstruct Q { m: [(int, float): int] }")[[]]
 #test("fun f<T>(x: T) -> [T: int] { return [x: 1] }")[["map key type must be Eq and Hash, found 'T': it needs the bound 'T: Eq + Hash'"]]
 #test("#derive(Eq, Hash)\nstruct P { x: float }")[[]]
+// `#derive(Ord)` (D985, MYLA-1082): what isn't `Ord`, and what needs a
+// bound the derive doesn't give
+#test("#derive(Ord)\nstruct P { x: int }")[["cannot derive Ord for 'P': it isn't Eq; derive both, '#derive(Eq, Ord)', or write 'impl Eq for P'"]]
+#test("#derive(Eq, Ord)\nstruct P { x: int, on: bool }")[["cannot derive Ord for struct 'P': field 'on' has type 'bool', which isn't Ord"]]
+#test("#derive(Eq, Ord)\nenum E { A, B(int, [int]) }")[["cannot derive Ord for enum 'E': payload #1 of variant 'B' has type '[int32]', which isn't Ord"]]
+#test("#derive(Eq, Ord)\nstruct P { x: int }\nimpl Ord for P { fun cmp(self, other: P) -> int { return 0 } }")[["type 'P' both derives Ord and has an explicit 'impl Ord for P'"]]
+#test("#derive(Eq, Ord)\nstruct W<T> { v: T }\nstruct N { x: int }\nfun f(a: W<N>) -> bool { return a < a }")[["operator '<' is not defined for 'W<N>': 'N' isn't Ord (it needs 'impl Ord for N' or '#derive(Eq, Ord)')"]]
+#test("#derive(Eq, Ord)\nstruct P { m: [str: int] }\nfun f(a: P) -> bool { return a < a }")[["cannot derive Eq for struct 'P': field 'm' has type '[str: int32]', which is not Eq"]] // and nothing of Ord
+#test("#derive(Eq, Ord)\nstruct Q { on: bool }\n#derive(Eq, Ord)\nstruct P { q: Q }\nfun f(a: P) -> bool { return a < a && a.q.cmp(a.q) < 1 }")[["cannot derive Ord for struct 'Q': field 'on' has type 'bool', which isn't Ord"]] // nor of what holds one
+#test("#derive(Eq, Ord)\nstruct Q<T> { m: [T] }\n#derive(Eq, Ord)\nstruct P<T> { q: Q<T> }")[["cannot derive Ord for struct 'Q': field 'm' has type '[T]', which isn't Ord"]]
+#test("#derive(Eq)\nstruct P { x: int }\nfun f(a: P) -> bool { return a < a }")[["operator '<' is not defined for 'P': it needs 'impl Ord for P' (or '#derive(Eq, Ord)')"]]
 #test("#derive(Hash)\nstruct P { x: int }")[["cannot derive Hash for 'P': it isn't Eq; derive both, '#derive(Eq, Hash)', or write 'impl Eq for P'"]]
 // a string's characters in a `for`, strings ordered and `Ord`, a char's
 // distance and moves (MYLA-318)
@@ -13941,6 +14236,8 @@ fun errors_of(src: str) -> [str] {
 #test("actor P { n: int }\nimpl P { fun charge(var self) -> int { return 1 } }\nactor S { items: [int] }\nimpl S { async fun sell(var self, p: P) -> int { let ok = self.items.len() > 0 && await p.charge() > 0 && self.items.pop() > 0\nreturn 0 } }")[["'self.items' was checked before an 'await' and is changed after it: another call to this actor may have changed it meanwhile"]]
 #test("actor P { n: int }\nimpl P { fun charge(var self) -> int { return 1 } }\nactor S { items: [int] }\nimpl S { async fun sell(var self, p: P) -> int { if self.items.len() == 0 { return 0 }\nlet paid = await p.charge()\nif self.items.len() > 0 && self.items.pop() > 0 { return 1 }\nlet ok = self.items.len() > 0 && self.items.pop() > 0\nreturn 0 } }")[[]]
 #test("actor P { n: int }\nimpl P { fun charge(var self) -> int { return 1 } }\nactor S { items: [int] }\nimpl S { async fun sell(var self, p: P) -> int { if self.items.len() == 0 { return 0 }\nlet x = self.items.pop() + await p.charge()\nreturn x } }")[[]]
+// a change made in a method declared after the async one (MYLA-2560)
+#test("actor P { n: int }\nimpl P { fun charge(var self) -> int { return 1 } }\nstruct C { n: int }\nimpl C { fun bump(var self) { self.n += 1 } }\nactor S { c: C }\nimpl S { async fun sell(var self, p: P) -> int { if self.c.n > 9 { return 0 }\nlet paid = await p.charge()\nself.take()\nreturn 1 }\nfun take(var self) { self.c.bump() } }")[["'self.c' was checked before an 'await' and is changed after it: another call to this actor may have changed it meanwhile"]]
 fun warnings_of(src: str) -> [str] {
     var out: [str] = []
     for w in checker_on(src).warnings { out.push(w.msg) }
@@ -15948,6 +16245,10 @@ struct Flow { checked: [str: Seen], locals: [str: Taint], off: [str], held: str,
 // A way that leaves a block: what it knew there, and whether it stays in the
 // function (`break`, `continue`).
 struct Exit { flow: Flow, in_loop: bool }
+
+// An async method (of the declaration `decl`) of the actor with the key `key`,
+// with its body.
+struct AsyncMethod { decl: int32, fd: FunData, key: str }
 
 // An awaited `var self` call on a field of the state (MYLA-2552), a warning
 // unless nothing can be lost (`Reentrancy.settle`): the method it calls

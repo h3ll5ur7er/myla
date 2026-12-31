@@ -251,7 +251,7 @@ selfhost/ast.my 43 44
 selfhost/astcache.my 53 57
 selfhost/builtins.my 19 19
 selfhost/check_main.my 1 2
-selfhost/checker.my 558 725
+selfhost/checker.my 573 740
 selfhost/codegen.my 215 248
 selfhost/diag.my 20 21
 selfhost/driver.my 21 45
@@ -260,7 +260,7 @@ selfhost/fetch.my 7 14
 selfhost/fieldloads.my 9 14
 selfhost/floatlit_main.my 0 0
 selfhost/gen_main.my 0 1
-selfhost/harness.my 29 33
+selfhost/harness.my 26 30
 selfhost/harness_set.my 3 8
 selfhost/hoist.my 17 19
 selfhost/i18n_cmd.my 13 28
@@ -277,7 +277,7 @@ selfhost/ir_wasm.my 15 16
 selfhost/ir_x86.my 61 112
 selfhost/lex_main.my 0 0
 selfhost/lexer.my 57 58
-selfhost/loader.my 140 188
+selfhost/loader.my 141 189
 selfhost/loopchecks.my 35 109
 selfhost/lowbits.my 12 17
 selfhost/lower.my 143 250
@@ -286,7 +286,7 @@ selfhost/object_code.my 7 38
 selfhost/objects.my 17 38
 selfhost/ownership.my 4 5
 selfhost/parse_main.my 4 7
-selfhost/parser.my 162 216
+selfhost/parser.my 164 218
 selfhost/partmoves.my 33 38
 selfhost/play_main.my 1 3
 selfhost/preview_cmd.my 4 12

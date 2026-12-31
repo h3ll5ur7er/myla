@@ -1,0 +1,5 @@
+module error: cannot import 'std.image.image': the module's path is 'std.image'
+  --> examples/errors/module_longer_path.my:4:8
+  |
+4 | import std.image.image as image
+  |        ^^^^^^^^^^^^^^^

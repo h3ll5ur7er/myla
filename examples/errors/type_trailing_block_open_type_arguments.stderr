@@ -1,0 +1,5 @@
+type error: a block after a call is its last argument, but the '(K, [K: V]) -> Result<V, K>' expected there leaves K, V open: write its parameters with their types, '{ (a: …, b: …) => … }', or give the call its type arguments
+  --> examples/errors/type_trailing_block_open_type_arguments.my:9:31
+  |
+9 |     var m = cache.recursive() { (n, known) => Ok(n) }
+  |                               ^^^^^^^^^^^^^^^^^^^^^^^
