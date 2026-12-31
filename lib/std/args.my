@@ -976,6 +976,7 @@ fun help_text() {
 fun usage_lines() {
     assert(demo().usage() == "usage: prog [options] <input> [<mode>] [<rest>...]", "demo")
     assert(spec("x").usage() == "usage: x [options]", "only --help")
+    assert(spec("x").command("one", spec("one")).usage() == "usage: x [options] [<command>]", "one command")
 }
 
 // Asking for a name the spec doesn't declare, or for a flag's value, is a

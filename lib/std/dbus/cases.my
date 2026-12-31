@@ -315,6 +315,11 @@ fun refuses_to_write_what_the_bus_would_reject() {
     assert(encode(m) == Err(DbusError.Invalid("a body of signature 'a{ass}'")))
     // a value alone, whose signature nothing looked at before
     assert(marshal([Value.Dict("as", "s", [])]) == Err(DbusError.Invalid("'a{ass}' is no dictionary's signature")))
+    assert(marshal([Value.Struct([])]) == Err(DbusError.Invalid("an empty struct")))
+    // an entry whose key, or whose value alone, has another type
+    let (s, i) = (Value.Str("k"), Value.Int32(1))
+    assert(marshal([Value.Dict("s", "i", [(s, i), (i, i)])]) == Err(DbusError.Invalid("an entry of 'i' to 'i' in 'a{si}'")))
+    assert(marshal([Value.Dict("s", "i", [(s, i), (s, s)])]) == Err(DbusError.Invalid("an entry of 's' to 's' in 'a{si}'")))
 }
 
 #test

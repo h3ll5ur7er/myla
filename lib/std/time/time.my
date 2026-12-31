@@ -720,6 +720,8 @@ pub fun date(year: int, month: int, day: int) -> Result<DateTime, TimeError> {
 #test(253402300799i64, 1000000000i64)[Err(TimeError.OutOfRange)]
 #test(-62135596801i64, 0i64)[Err(TimeError.OutOfRange)]
 #test(9223372036854775807i64, 0i64)[Err(TimeError.OutOfRange)]
+#test(9223372036854775807i64, 9223372036854775807i64)[Err(TimeError.OutOfRange)]
+#test(-9223372036854775807i64, -9223372036854775807i64)[Err(TimeError.OutOfRange)]
 pub fun from_unix(secs: int64, nanos: int64) -> Result<DateTime, TimeError> {
     // far outside, before the carry of the nanoseconds could overflow
     if secs < MIN_UNIX - 20000000000 || secs > MAX_UNIX + 20000000000 {
