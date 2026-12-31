@@ -1,0 +1,13 @@
+28:15 len  ?
+43:13 push  ?
+53:15 pop  ?
+72:7 push  ?
+97:19 y  struct Point { x: int, y: int }  (examples/lists.my)
+105:14 len  ?
+115:7 push  ?
+117:13 len  ?
+119:13 len  ?
+123:13 push  ?
+132:13 push  ?
+135:15 pop  ?
+136:15 len  ?

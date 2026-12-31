@@ -1,0 +1,25 @@
+13:14 len  ?
+29:17 len  ?
+42:17 s  fun byte_sum(s: str) -> int {  (examples/strings.my)
+42:19 len  ?
+102:28 len  ?
+141:8 append  ?
+142:15 len  ?
+148:8 append  ?
+149:8 append_byte  ?
+150:8 append_byte  ?
+151:8 append  ?
+152:8 append_byte  ?
+153:15 build  ?
+161:17 n  fun digits(n: int) -> str {  (examples/strings.my)
+162:12 append_byte  ?
+164:15 build  ?
+171:7 append  ?
+173:7 append  ?
+174:14 build  ?
+183:21 len  ?
+185:16 append_byte  ?
+187:12 append  ?
+190:15 build  ?
+196:13 len  ?
+212:43 len  ?

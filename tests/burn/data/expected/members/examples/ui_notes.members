@@ -1,0 +1,296 @@
+41:24 sleep  pub async fun sleep(ms: int) {  (lib/std/task.my)
+42:18 push  ?
+43:26 post  pub struct Sender<T>: post: async (T) -> (),  (lib/ui/app.my)
+43:36 len  ?
+45:14 notes  actor Shelf: notes: [Note],  (examples/ui_notes.my)
+46:14 writes  actor Shelf: writes: int,  (examples/ui_notes.my)
+47:21 writes  actor Shelf: writes: int,  (examples/ui_notes.my)
+51:21 notes  actor Shelf: notes: [Note],  (examples/ui_notes.my)
+51:27 len  ?
+90:21 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+90:27 len  ?
+103:26 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+103:32 len  ?
+104:21 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+104:30 id  struct Note: id: int,  (examples/ui_notes.my)
+104:41 selected  struct Notes: selected: int,  (examples/ui_notes.my)
+112:18 dirty  struct Notes: dirty: [int],  (examples/ui_notes.my)
+112:24 contains  impl<T: Eq> [T]: fun contains(self, v: T) -> bool {  (lib/std/list.my)
+113:18 dirty  struct Notes: dirty: [int],  (examples/ui_notes.my)
+113:24 push  ?
+121:22 title  struct Note: title: str,  (examples/ui_notes.my)
+121:28 len  ?
+121:42 title  struct Note: title: str,  (examples/ui_notes.my)
+124:14 line_limit  impl View: fun line_limit(self, n: int) -> View {  (lib/ui/view.my)
+127:23 foreground  impl View: fun foreground(self, c: Color) -> View {  (lib/ui/view.my)
+127:35 Accent  pub enum Color: Accent  (lib/ui/theme.my)
+130:6 padding  impl View: fun padding(self, all: int = 8, h: int = -1, v: int = -1, top: int = -1, leading: int = -1, bottom: int = -1, trailing: int = -1) -> View {  (lib/ui/view.my)
+139:14 alert  impl View: fun alert<T: Labelled, L: Labelled>(self, title: T, message: L, is_presented: Binding<bool>, buttons: [AlertButton] = []) -> View {  (lib/ui/overlay.my)
+140:60 Cancel  ?
+141:55 Destructive  ?
+149:34 selected  struct Notes: selected: int,  (examples/ui_notes.my)
+151:30 at  impl Notes: fun at(self) -> int {  (examples/ui_notes.my)
+153:26 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+153:35 title  struct Note: title: str,  (examples/ui_notes.my)
+154:26 touch  impl Notes: fun touch(var self, id: int) {  (examples/ui_notes.my)
+154:37 selected  struct Notes: selected: int,  (examples/ui_notes.my)
+158:30 at  impl Notes: fun at(self) -> int {  (examples/ui_notes.my)
+160:26 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+160:35 body  struct Note: body: str,  (examples/ui_notes.my)
+161:26 touch  impl Notes: fun touch(var self, id: int) {  (examples/ui_notes.my)
+161:37 selected  struct Notes: selected: int,  (examples/ui_notes.my)
+165:22 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+165:28 push  ?
+165:49 next  struct Notes: next: int,  (examples/ui_notes.my)
+166:22 selected  struct Notes: selected: int,  (examples/ui_notes.my)
+166:38 next  struct Notes: next: int,  (examples/ui_notes.my)
+167:22 touch  impl Notes: fun touch(var self, id: int) {  (examples/ui_notes.my)
+167:33 next  struct Notes: next: int,  (examples/ui_notes.my)
+168:22 next  struct Notes: next: int,  (examples/ui_notes.my)
+171:22 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+171:35 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+171:41 filter  impl<T> [T]: fun filter(self, keep: (T) -> bool) -> [T] {  (lib/std/list.my)
+171:57 id  ?
+172:22 dirty  struct Notes: dirty: [int],  (examples/ui_notes.my)
+172:28 push  ?
+173:22 selected  struct Notes: selected: int,  (examples/ui_notes.my)
+173:41 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+173:47 len  ?
+173:64 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+173:73 id  struct Note: id: int,  (examples/ui_notes.my)
+176:22 saving  struct Notes: saving: bool,  (examples/ui_notes.my)
+177:22 progress  struct Notes: progress: int,  (examples/ui_notes.my)
+178:32 deps  pub struct Context<M, D>: deps: D,  (lib/ui/app.my)
+179:34 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+180:33 sender  impl<M, D> Context<M, D>: fun sender<T>(self, f: (T) -> M) -> Sender<T> {  (lib/ui/app.my)
+180:44 Progress  enum Msg: Progress(int)  (examples/ui_notes.my)
+181:28 perform  impl<M, D> Context<M, D>: fun perform<T>(self, f: async () -> T, to: (T) -> M, key: str = "") -> Job {  (lib/ui/app.my)
+181:60 shelf  struct Store: shelf: Shelf,  (examples/ui_notes.my)
+181:66 put  impl Shelf: async fun put(var self, notes: [Note], delay: int, report: Sender<int>) -> int {  (examples/ui_notes.my)
+181:83 delay  struct Store: delay: int,  (examples/ui_notes.my)
+181:103 Saved  enum Msg: Saved(int)  (examples/ui_notes.my)
+184:22 progress  struct Notes: progress: int,  (examples/ui_notes.my)
+187:22 saving  struct Notes: saving: bool,  (examples/ui_notes.my)
+188:22 dirty  struct Notes: dirty: [int],  (examples/ui_notes.my)
+189:22 writes  struct Notes: writes: int,  (examples/ui_notes.my)
+196:22 at  impl Notes: fun at(self) -> int {  (examples/ui_notes.my)
+197:48 Leading  ?
+200:22 font  impl View: fun font(self, f: Font) -> View {  (lib/ui/view.my)
+200:28 Title  enum Msg: Title(str)  (examples/ui_notes.my)
+202:25 saving  struct Notes: saving: bool,  (examples/ui_notes.my)
+203:41 progress  struct Notes: progress: int,  (examples/ui_notes.my)
+203:60 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+203:66 len  ?
+204:26 font  impl View: fun font(self, f: Font) -> View {  (lib/ui/view.my)
+204:32 Caption  ?
+205:26 foreground  impl View: fun foreground(self, c: Color) -> View {  (lib/ui/view.my)
+205:38 SecondaryText  pub enum Color: SecondaryText  (lib/ui/theme.my)
+207:34 send  impl<M, D> Context<M, D>: fun send(self, m: M) -> Action {  (lib/ui/app.my)
+207:40 New  enum Msg: New  (examples/ui_notes.my)
+208:35 send  impl<M, D> Context<M, D>: fun send(self, m: M) -> Action {  (lib/ui/app.my)
+208:41 Save  enum Msg: Save  (examples/ui_notes.my)
+209:22 disabled  impl View: fun disabled(self, yes: bool = true) -> View {  (lib/ui/view.my)
+209:36 saving  struct Notes: saving: bool,  (examples/ui_notes.my)
+209:51 dirty  struct Notes: dirty: [int],  (examples/ui_notes.my)
+209:57 len  ?
+212:45 Top  ?
+214:34 dirty  struct Notes: dirty: [int],  (examples/ui_notes.my)
+217:27 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+217:43 id  ?
+218:57 contains  impl<T: Eq> [T]: fun contains(self, v: T) -> bool {  (lib/std/list.my)
+218:68 id  ?
+218:73 context_menu  impl View: fun context_menu(self, items: [View] = []) -> View {  (lib/ui/menu.my)
+219:49 send  impl<M, D> Context<M, D>: fun send(self, m: M) -> Action {  (lib/ui/app.my)
+219:58 Select  enum Msg: Select(int)  (examples/ui_notes.my)
+219:67 id  ?
+219:77 set  ?
+220:27 send  impl<M, D> Context<M, D>: fun send(self, m: M) -> Action {  (lib/ui/app.my)
+220:36 Delete  enum Msg: Delete(int)  (examples/ui_notes.my)
+220:45 id  ?
+222:22 row_height  impl View: fun row_height(self, h: int = 0, estimated: int = 0) -> View {  (lib/ui/list.my)
+223:22 selection  impl View: fun selection(self, b: Binding<str>) -> View {  (lib/ui/list.my)
+223:35 bind  impl<M, D> Context<M, D>: fun bind<T>(self, value: T, to: (T) -> M) -> Binding<T> {  (lib/ui/app.my)
+223:48 selected  struct Notes: selected: int,  (examples/ui_notes.my)
+223:71 Select  enum Msg: Select(int)  (examples/ui_notes.my)
+223:82 parse_int32  impl Format for ParseIntError: pub fun parse_int32(s: str) -> Result<int32, ParseIntError> {  (lib/std/num.my)
+223:97 unwrap_or  impl<T, E> Result<T, E>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)
+224:22 frame  impl View: fun frame(self, width: int = -1, height: int = -1, min_width: int = -1, max_width: int = -1, min_height: int = -1, max_height: int = -1, alignment: Alignment = Alignment.Center) -> View {  (lib/ui/view.my)
+226:52 Leading  ?
+227:48 bind  impl<M, D> Context<M, D>: fun bind<T>(self, value: T, to: (T) -> M) -> Binding<T> {  (lib/ui/app.my)
+227:58 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+227:67 title  struct Note: title: str,  (examples/ui_notes.my)
+227:78 Title  enum Msg: Title(str)  (examples/ui_notes.my)
+228:30 id  impl View: fun id(self, s: str) -> View {  (lib/ui/view.my)
+230:40 bind  impl<M, D> Context<M, D>: fun bind<T>(self, value: T, to: (T) -> M) -> Binding<T> {  (lib/ui/app.my)
+230:50 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+230:59 body  struct Note: body: str,  (examples/ui_notes.my)
+230:69 Body  enum Msg: Body(str)  (examples/ui_notes.my)
+231:30 id  impl View: fun id(self, s: str) -> View {  (lib/ui/view.my)
+232:30 frame  impl View: fun frame(self, width: int = -1, height: int = -1, min_width: int = -1, max_width: int = -1, min_height: int = -1, max_height: int = -1, alignment: Alignment = Alignment.Center) -> View {  (lib/ui/view.my)
+233:69 set  ?
+233:84 send  impl<M, D> Context<M, D>: fun send(self, m: M) -> Action {  (lib/ui/app.my)
+233:93 Delete  enum Msg: Delete(int)  (examples/ui_notes.my)
+233:105 selected  struct Notes: selected: int,  (examples/ui_notes.my)
+237:26 foreground  impl View: fun foreground(self, c: Color) -> View {  (lib/ui/view.my)
+237:38 SecondaryText  pub enum Color: SecondaryText  (lib/ui/theme.my)
+241:10 padding  impl View: fun padding(self, all: int = 8, h: int = -1, v: int = -1, top: int = -1, leading: int = -1, bottom: int = -1, trailing: int = -1) -> View {  (lib/ui/view.my)
+242:10 fill  impl View: fun fill(self, alignment: Alignment = Alignment.Center) -> View {  (lib/ui/view.my)
+242:27 TopLeading  ?
+249:27 constant  pub struct Binding<T>: pub fun constant<T>(v: T) -> Binding<T> {  (lib/ui/binding.my)
+250:10 line_numbers  impl View: fun line_numbers(self, yes: bool = true) -> View {  (lib/ui/textarea.my)
+251:10 padding  impl View: fun padding(self, all: int = 8, h: int = -1, v: int = -1, top: int = -1, leading: int = -1, bottom: int = -1, trailing: int = -1) -> View {  (lib/ui/view.my)
+257:10 fill  impl View: fun fill(self, alignment: Alignment = Alignment.Center) -> View {  (lib/ui/view.my)
+257:27 TopLeading  ?
+258:10 background  impl View: fun background(self, c: Color) -> View {  (lib/ui/view.my)
+258:22 Window  pub enum Color: Window  (lib/ui/theme.my)
+266:15 update  impl Model<Msg, Store> for Notes: fun update(var self, msg: Msg, cx: Context<Msg, Store>) -> [Job] {  (examples/ui_notes.my)
+266:26 Title  enum Msg: Title(str)  (examples/ui_notes.my)
+267:14 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+267:23 title  struct Note: title: str,  (examples/ui_notes.my)
+267:45 dirty  struct Notes: dirty: [int],  (examples/ui_notes.my)
+268:18 update  impl Model<Msg, Store> for Notes: fun update(var self, msg: Msg, cx: Context<Msg, Store>) -> [Job] {  (examples/ui_notes.my)
+268:29 Save  enum Msg: Save  (examples/ui_notes.my)
+269:14 saving  struct Notes: saving: bool,  (examples/ui_notes.my)
+269:29 len  ?
+270:15 update  impl Model<Msg, Store> for Notes: fun update(var self, msg: Msg, cx: Context<Msg, Store>) -> [Job] {  (examples/ui_notes.my)
+270:26 Saved  enum Msg: Saved(int)  (examples/ui_notes.my)
+271:15 saving  struct Notes: saving: bool,  (examples/ui_notes.my)
+271:27 dirty  struct Notes: dirty: [int],  (examples/ui_notes.my)
+271:33 len  ?
+271:49 writes  struct Notes: writes: int,  (examples/ui_notes.my)
+277:18 test  pub struct TestApp<S, M, D>: pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {  (lib/ui/test.my)
+277:67 size  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun size(self, w: int, h: int) -> TestApp<S, M, D> {  (lib/ui/test.my)
+278:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
+278:24 by  module lib/ui/by.my
+278:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
+279:16 find  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun find(var self, q: Query) -> Semantic {  (lib/ui/test.my)
+279:24 by  module lib/ui/by.my
+279:27 id  pub struct Query: pub fun id(s: str) -> Query {  (lib/ui/by.my)
+279:40 value  ?
+280:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
+280:24 by  module lib/ui/by.my
+280:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
+281:15 type_into  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun type_into(var self, q: Query, s: str) {  (lib/ui/test.my)
+281:28 by  module lib/ui/by.my
+281:31 id  pub struct Query: pub fun id(s: str) -> Query {  (lib/ui/by.my)
+282:16 exists  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun exists(var self, q: Query) -> bool {  (lib/ui/test.my)
+282:26 by  module lib/ui/by.my
+282:29 within  pub struct Query: pub fun within(outer: Query, inner: Query) -> Query {  (lib/ui/by.my)
+282:39 by  module lib/ui/by.my
+282:42 role  pub struct Query: pub fun role(r: Role) -> Query {  (lib/ui/by.my)
+282:50 Role  pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, Menu, MenuItem, Dialog, Tooltip, TextArea, Tab, TabList }  (lib/ui/view.my)
+282:55 Row  ?
+282:64 by  module lib/ui/by.my
+282:67 text  pub struct Query: pub fun text(s: str) -> Query {  (lib/ui/by.my)
+283:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
+283:24 by  module lib/ui/by.my
+283:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
+285:16 exists  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun exists(var self, q: Query) -> bool {  (lib/ui/test.my)
+285:26 by  module lib/ui/by.my
+285:29 text  pub struct Query: pub fun text(s: str) -> Query {  (lib/ui/by.my)
+286:24 count  impl Shelf: fun count(self) -> int {  (examples/ui_notes.my)
+287:15 settle  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun settle(var self) {  (lib/ui/test.my)
+288:17 exists  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun exists(var self, q: Query) -> bool {  (lib/ui/test.my)
+288:27 by  module lib/ui/by.my
+288:30 text  pub struct Query: pub fun text(s: str) -> Query {  (lib/ui/by.my)
+288:61 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
+288:69 progress  ?
+289:24 count  impl Shelf: fun count(self) -> int {  (examples/ui_notes.my)
+290:16 find  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun find(var self, q: Query) -> Semantic {  (lib/ui/test.my)
+290:24 by  module lib/ui/by.my
+290:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
+290:42 disabled  ?
+295:18 test  pub struct TestApp<S, M, D>: pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {  (lib/ui/test.my)
+295:92 size  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun size(self, w: int, h: int) -> TestApp<S, M, D> {  (lib/ui/test.my)
+296:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
+296:24 by  module lib/ui/by.my
+296:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
+298:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
+298:24 by  module lib/ui/by.my
+298:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
+299:20 by  module lib/ui/by.my
+299:23 role  pub struct Query: pub fun role(r: Role) -> Query {  (lib/ui/by.my)
+299:31 Role  pub enum Role { Group, Text, Image, Shape, Button, Toggle, TextField, Slider, Separator, Stepper, Picker, Progress, Link, ScrollView, List, Row, Menu, MenuItem, Dialog, Tooltip, TextArea, Tab, TabList }  (lib/ui/view.my)
+299:36 Dialog  ?
+300:16 exists  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun exists(var self, q: Query) -> bool {  (lib/ui/test.my)
+300:26 by  module lib/ui/by.my
+300:29 within  pub struct Query: pub fun within(outer: Query, inner: Query) -> Query {  (lib/ui/by.my)
+300:46 by  module lib/ui/by.my
+300:49 text  pub struct Query: pub fun text(s: str) -> Query {  (lib/ui/by.my)
+301:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
+301:24 by  module lib/ui/by.my
+301:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
+302:16 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
+302:24 notes  ?
+302:30 len  ?
+302:49 exists  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun exists(var self, q: Query) -> bool {  (lib/ui/test.my)
+304:16 local  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun local<T: FromJson>(var self, q: Query, name: str) -> Option<T> {  (lib/ui/test.my)
+304:31 by  module lib/ui/by.my
+304:34 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
+305:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
+305:24 by  module lib/ui/by.my
+305:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
+306:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
+306:24 by  module lib/ui/by.my
+306:27 within  pub struct Query: pub fun within(outer: Query, inner: Query) -> Query {  (lib/ui/by.my)
+306:44 by  module lib/ui/by.my
+306:47 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
+307:16 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
+307:24 notes  ?
+307:30 len  ?
+307:48 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
+307:56 selected  ?
+309:15 secondary_press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun secondary_press(var self, q: Query) {  (lib/ui/test.my)
+309:34 by  module lib/ui/by.my
+309:37 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
+310:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
+310:24 by  module lib/ui/by.my
+310:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
+311:16 exists  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun exists(var self, q: Query) -> bool {  (lib/ui/test.my)
+311:26 by  module lib/ui/by.my
+311:29 within  pub struct Query: pub fun within(outer: Query, inner: Query) -> Query {  (lib/ui/by.my)
+311:46 by  module lib/ui/by.my
+311:49 text  pub struct Query: pub fun text(s: str) -> Query {  (lib/ui/by.my)
+312:16 model  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun model(self) -> S {  (lib/ui/test.my)
+312:24 selected  ?
+313:15 key  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun key(var self, k: Key, mods: Modifiers = no_modifiers()) {  (lib/ui/test.my)
+313:20 Enter  ?
+314:16 exists  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun exists(var self, q: Query) -> bool {  (lib/ui/test.my)
+314:26 by  module lib/ui/by.my
+314:29 text  pub struct Query: pub fun text(s: str) -> Query {  (lib/ui/by.my)
+322:56 set  ?
+323:10 fill  impl View: fun fill(self, alignment: Alignment = Alignment.Center) -> View {  (lib/ui/view.my)
+324:10 background  impl View: fun background(self, c: Color) -> View {  (lib/ui/view.my)
+324:22 Window  pub enum Color: Window  (lib/ui/theme.my)
+329:27 Preview  pub struct Preview {  (lib/ui/preview.my)
+330:15 preview  pub struct Preview: pub fun preview<S: Model<M, D>, M, D>(model: S, deps: D, title_bar: TitleBar = TitleBar.System) -> Preview {  (lib/ui/preview.my)
+331:10 theme  impl Preview: fun theme(self, t: Theme) -> Preview {  (lib/ui/preview.my)
+331:19 dark  pub struct Theme: pub fun dark() -> Theme {  (lib/ui/theme.my)
+338:18 test  pub struct TestApp<S, M, D>: pub fun test<S: Model<M, D>, M, D>(model: S, deps: D) -> TestApp<S, M, D> {  (lib/ui/test.my)
+338:92 size  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun size(self, w: int, h: int) -> TestApp<S, M, D> {  (lib/ui/test.my)
+339:15 press  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: async fun press(var self, q: Query) {  (lib/ui/test.my)
+339:24 by  module lib/ui/by.my
+339:27 label  pub struct Query: pub fun label(s: str) -> Query {  (lib/ui/by.my)
+340:20 findings_text  impl Format for Finding: pub fun findings_text(fs: [Finding]) -> str {  (lib/ui/audit.my)
+340:38 audit  impl<S: Model<M, D>, M, D> TestApp<S, M, D>: fun audit(var self) -> [Finding] {  (lib/ui/test.my)
+346:24 args  pub fun args() -> [str] {  (lib/std/process.my)
+349:23 title  impl Options: fun title<L: Labelled>(self, t: L) -> Options {  (lib/ui/app.my)
+349:38 size  impl Options: fun size(self, w: int, h: int) -> Options {  (lib/ui/app.my)
+349:53 font_file  impl Options: fun font_file(self, path: str) -> Options {  (lib/ui/app.my)
+350:13 len  ?
+352:44 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+352:50 len  ?
+352:77 count  impl Shelf: fun count(self) -> int {  (examples/ui_notes.my)
+357:20 headless  struct Typing: pub fun headless(width: int, height: int, scale: float, framed: bool = true) -> Window {  (lib/std/window/window.my)
+363:11 extend  impl<T> [T]: fun extend(var self, other: [T]) {  (lib/std/list.my)
+364:11 extend  impl<T> [T]: fun extend(var self, other: [T]) {  (lib/std/list.my)
+366:31 parse_event  impl Format for Event: pub fun parse_event(line: str) -> Result<Event, str> {  (lib/std/window/window.my)
+367:15 inject  impl Window: fun inject(var self, e: Event) {  (lib/std/window/window.my)
+371:22 notes  struct Notes: notes: [Note],  (examples/ui_notes.my)
+371:28 map  impl<T> [T]: fun map<U>(self, f: (T) -> U) -> [U] {  (lib/std/list.my)
+371:46 title  ?
+371:53 join  impl [str]: fun join(self, sep: str) -> str {  (lib/std/list.my)
+372:36 count  impl Shelf: fun count(self) -> int {  (examples/ui_notes.my)
+372:59 writes  struct Notes: writes: int,  (examples/ui_notes.my)
+372:79 dirty  struct Notes: dirty: [int],  (examples/ui_notes.my)
+372:85 len  ?

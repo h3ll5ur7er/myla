@@ -1,0 +1,65 @@
+23:17 chars  ?
+28:12 blank  pub struct Canvas: pub fun blank(width: int, height: int, background: Color) -> Canvas {  (lib/std/draw/canvas.my)
+28:30 rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+31:17 c  fun to_text(c: Canvas) -> [str] {  (examples/font_text.my)
+31:19 image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)
+31:25 height  ?
+33:21 c  fun to_text(c: Canvas) -> [str] {  (examples/font_text.my)
+33:23 image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)
+33:29 width  ?
+34:16 append_char  ?
+34:36 image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)
+34:42 data  ?
+34:54 image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)
+34:60 width  ?
+36:15 push  ?
+36:23 build  ?
+43:24 read_bytes  pub fun read_bytes(path: str) -> Result<[uint8], IoError> {  (lib/std/fs.my)
+47:24 parse  impl Tables: pub fun parse(b: [uint8], index: int = 0) -> Result<Font, FontError> {  (lib/std/font/sfnt.my)
+54:16 family  ?
+54:27 style  ?
+54:38 glyph_count  ?
+54:62 units_per_em  ?
+57:23 measure  impl Layouter: pub fun measure(f: Font, text: str, px: float32) -> (float32, float32) {  (lib/std/font/layout.my)
+59:19 layout  impl Layouter: pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout {  (lib/std/font/layout.my)
+60:22 layout  impl Layouter: pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout {  (lib/std/font/layout.my)
+60:49 layout_options  pub struct LayoutOptions: pub fun layout_options() -> LayoutOptions {  (lib/std/font/layout.my)
+60:66 with_kerning  impl LayoutOptions: fun with_kerning(self, on: bool) -> LayoutOptions {  (lib/std/font/layout.my)
+61:28 glyphs  pub struct TextLayout: glyphs: [Placed],  (lib/std/font/layout.my)
+61:38 x  ?
+61:62 glyphs  pub struct TextLayout: glyphs: [Placed],  (lib/std/font/layout.my)
+61:72 x  ?
+64:21 layout_options  pub struct LayoutOptions: pub fun layout_options() -> LayoutOptions {  (lib/std/font/layout.my)
+64:38 with_max_width  impl LayoutOptions: fun with_max_width(self, w: float32) -> LayoutOptions {  (lib/std/font/layout.my)
+64:60 with_align  impl LayoutOptions: fun with_align(self, a: Align) -> LayoutOptions {  (lib/std/font/layout.my)
+64:77 Center  pub enum Align: Center  (lib/std/font/layout.my)
+65:21 layout  impl Layouter: pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout {  (lib/std/font/layout.my)
+66:41 lines  pub struct TextLayout: lines: int,  (lib/std/font/layout.my)
+66:61 width  pub struct TextLayout: width: float32,  (lib/std/font/layout.my)
+66:80 height  pub struct TextLayout: height: float32,  (lib/std/font/layout.my)
+69:18 layout  impl Layouter: pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout {  (lib/std/font/layout.my)
+70:18 blank  pub struct Canvas: pub fun blank(width: int, height: int, background: Color) -> Canvas {  (lib/std/draw/canvas.my)
+70:27 width  pub struct TextLayout: width: float32,  (lib/std/font/layout.my)
+70:49 height  pub struct TextLayout: height: float32,  (lib/std/font/layout.my)
+70:75 rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+71:22 glyph_cache  pub struct GlyphCache: pub fun glyph_cache(f: Font) -> GlyphCache {  (lib/std/font/cache.my)
+72:7 fill_masks  impl Canvas: fun fill_masks(var self, ms: [Mask], paint: Paint) {  (lib/std/font/font.my)
+72:24 masks  impl GlyphCache: fun masks(var self, l: TextLayout, x: float32, y: float32) -> [Mask] {  (lib/std/font/cache.my)
+72:50 Solid  pub enum Paint: Solid(Color)  (lib/std/draw/paint.my)
+72:62 rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+76:16 glyphs  pub struct TextLayout: glyphs: [Placed],  (lib/std/font/layout.my)
+76:23 len  ?
+76:51 count  impl GlyphCache: fun count(self) -> int {  (lib/std/font/cache.my)
+79:24 args  pub fun args() -> [str] {  (lib/std/process.my)
+80:13 len  ?
+81:25 blank  pub struct Canvas: pub fun blank(width: int, height: int, background: Color) -> Canvas {  (lib/std/draw/canvas.my)
+81:37 width  pub struct TextLayout: width: float32,  (lib/std/font/layout.my)
+81:62 height  pub struct TextLayout: height: float32,  (lib/std/font/layout.my)
+81:88 rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+82:14 fill_masks  impl Canvas: fun fill_masks(var self, ms: [Mask], paint: Paint) {  (lib/std/font/font.my)
+82:31 masks  impl GlyphCache: fun masks(var self, l: TextLayout, x: float32, y: float32) -> [Mask] {  (lib/std/font/cache.my)
+82:60 Solid  pub enum Paint: Solid(Color)  (lib/std/draw/paint.my)
+82:72 rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+83:18 write_bytes  pub fun write_bytes(path: str, b: [uint8]) -> Result<(), IoError> {  (lib/std/fs.my)
+83:43 encode  struct Pass: pub fun encode(img: Image8, level: int = 6, filter: Filter = Filter.Adaptive) -> [uint8] {  (lib/std/image/png.my)
+83:55 image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)

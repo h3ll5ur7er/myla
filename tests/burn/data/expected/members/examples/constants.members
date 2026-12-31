@@ -1,0 +1,7 @@
+58:17 North  enum Direction { North, East, South, West }  (examples/constants.my)
+59:17 South  enum Direction { North, East, South, West }  (examples/constants.my)
+62:19 North  enum Direction { North, East, South, West }  (examples/constants.my)
+63:19 South  enum Direction { North, East, South, West }  (examples/constants.my)
+64:19 East  enum Direction { North, East, South, West }  (examples/constants.my)
+65:19 West  enum Direction { North, East, South, West }  (examples/constants.my)
+88:39 North  enum Direction { North, East, South, West }  (examples/constants.my)

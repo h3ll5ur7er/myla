@@ -1,0 +1,19 @@
+12:22 Real  pub typealias Real = float32  (lib/nn/tensor.my)
+12:32 Real  pub typealias Real = float32  (lib/nn/tensor.my)
+17:19 samples  pub struct Dataset: pub fun samples(inputs: [[Real]], targets: [[Real]]) -> Dataset {  (lib/nn/data.my)
+17:35 map  impl<T> [T]: fun map<U>(self, f: (T) -> U) -> [U] {  (lib/std/list.my)
+17:64 map  impl<T> [T]: fun map<U>(self, f: (T) -> U) -> [U] {  (lib/std/list.my)
+18:18 sequential  pub struct Model: pub fun sequential(input: [int], layers: [Layer], seed: uint64) -> Model {  (lib/nn/model.my)
+19:12 dense  pub enum Layer: pub fun dense(units: int, init: Init = Init.Xavier) -> Layer { return Layer.Dense(units, init) }  (lib/nn/layers.my)
+20:12 tanh  pub enum Layer: pub fun tanh() -> Layer { return Layer.Activate(Activation.Tanh) }  (lib/nn/layers.my)
+21:12 dense  pub enum Layer: pub fun dense(units: int, init: Init = Init.Xavier) -> Layer { return Layer.Dense(units, init) }  (lib/nn/layers.my)
+23:15 summary  impl Model: fun summary(self) -> str {  (lib/nn/model.my)
+25:18 training  pub struct Training: pub fun training(epochs: int, batch: int, optimizer: Optimizer, loss: Loss) -> Training {  (lib/nn/model.my)
+25:37 adam  pub struct Optimizer: pub fun adam(rate: Real, keep: Real = 0.9, keep_squares: Real = 0.999, epsilon: Real = 0.00000001) -> Optimizer {  (lib/nn/optim.my)
+25:51 Loss  pub enum Loss {  (lib/nn/model.my)
+25:56 BinaryCrossEntropy  ?
+26:9 fit  impl Model: fun fit(var self, data: Dataset, how: Training) -> [Epoch] {  (lib/nn/model.my)
+26:23 watched  impl Training: fun watched(self, watch: (Epoch) -> bool) -> Training {  (lib/nn/model.my)
+27:14 number  ?
+27:41 line  ?
+33:27 predict  impl Model: fun predict(var self, sample: [Real]) -> [Real] {  (lib/nn/model.my)

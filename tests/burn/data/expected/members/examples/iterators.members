@@ -1,0 +1,12 @@
+17:17 n  struct Countdown: n: int,  (examples/iterators.my)
+18:14 n  struct Countdown: n: int,  (examples/iterators.my)
+19:26 n  struct Countdown: n: int,  (examples/iterators.my)
+31:34 inner  struct Filter<I, T>: inner: I,  (examples/iterators.my)
+31:40 next  ?
+32:21 keep  struct Filter<I, T>: keep: (T) -> bool,  (examples/iterators.my)
+60:19 next  impl Iterator<int> for Countdown: fun next(var self) -> Option<int> {  (examples/iterators.my)
+60:26 unwrap_or  impl<T> Option<T>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)
+62:23 next  impl Iterator<int> for Countdown: fun next(var self) -> Option<int> {  (examples/iterators.my)
+62:30 unwrap_or  impl<T> Option<T>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)
+64:13 next  impl Iterator<int> for Countdown: fun next(var self) -> Option<int> {  (examples/iterators.my)
+64:20 unwrap_or  impl<T> Option<T>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)

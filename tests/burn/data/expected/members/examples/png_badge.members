@@ -1,0 +1,52 @@
+14:11 encode  struct Pass: pub fun encode(img: Image8, level: int = 6, filter: Filter = Filter.Adaptive) -> [uint8] {  (lib/std/image/png.my)
+14:24 new  impl Format for ImageError: pub fun new<S: Sample>(width: int, height: int, layout: Layout, fill: S) -> Image<S> {  (lib/std/image/image.my)
+14:40 Layout  pub enum Layout {  (lib/std/image/image.my)
+14:47 Rgb  ?
+14:65 Filter  pub enum Filter {  (lib/std/image/png.my)
+14:72 Adaptive  ?
+16:22 info  struct Pass: pub fun info(b: [uint8]) -> Result<ImageInfo, ImageError> {  (lib/std/image/png.my)
+17:23 width  ?
+17:33 height  ?
+17:44 layout  ?
+17:56 bit_depth  ?
+23:13 new  impl Format for ImageError: pub fun new<S: Sample>(width: int, height: int, layout: Layout, fill: S) -> Image<S> {  (lib/std/image/image.my)
+23:29 Layout  pub enum Layout {  (lib/std/image/image.my)
+23:36 Gray  ?
+25:19 width  ?
+25:31 height  ?
+25:44 layout  ?
+25:70 crc32_bytes  pub fun crc32_bytes(b: [uint8]) -> uint32 {  (lib/std/checksum.my)
+25:86 data  ?
+31:22 decode  struct Pass: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/png.my)
+31:38 MAX_PIXELS  pub const MAX_PIXELS: int64 = 0x10000000  (lib/std/image/image.my)
+32:27 width  ?
+32:39 height  ?
+32:52 layout  ?
+40:18 blank  pub struct Canvas: pub fun blank(width: int, height: int, background: Color) -> Canvas {  (lib/std/draw/canvas.my)
+40:38 rgba  impl<S: Sample> Pixels<S>: pub fun rgba(r: uint8, g: uint8, b: uint8, a: uint8) -> Color {  (lib/std/image/image.my)
+41:7 fill  impl Canvas: fun fill(var self, path: Path, paint: Paint, rule: FillRule = FillRule.NonZero) {  (lib/std/draw/canvas.my)
+41:17 rounded_rect  impl Path: pub fun rounded_rect(x: float32, y: float32, w: float32, h: float32, r: float32) -> Path {  (lib/std/draw/path.my)
+41:64 Solid  pub enum Paint: Solid(Color)  (lib/std/draw/paint.my)
+41:76 rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+42:7 fill  impl Canvas: fun fill(var self, path: Path, paint: Paint, rule: FillRule = FillRule.NonZero) {  (lib/std/draw/canvas.my)
+42:17 circle  impl Path: pub fun circle(cx: float32, cy: float32, r: float32) -> Path {  (lib/std/draw/path.my)
+42:48 Solid  pub enum Paint: Solid(Color)  (lib/std/draw/paint.my)
+42:60 rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+43:7 text_bitmap  impl Canvas: fun text_bitmap(var self, s: str, x: int, y: int, color: Color, scale: int = 1) {  (lib/std/draw/canvas.my)
+43:39 rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+44:17 image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)
+47:17 encode  struct Pass: pub fun encode(img: Image8, level: int = 6, filter: Filter = Filter.Adaptive) -> [uint8] {  (lib/std/image/png.my)
+47:36 Filter  pub enum Filter {  (lib/std/image/png.my)
+47:43 Adaptive  ?
+48:21 len  ?
+49:20 decode  struct Pass: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/png.my)
+49:36 MAX_PIXELS  pub const MAX_PIXELS: int64 = 0x10000000  (lib/std/image/image.my)
+53:20 quantize  impl Indexed: pub fun quantize(img: Image8, colors: int, dither: bool = true) -> Indexed {  (lib/std/image/image.my)
+54:21 encode_indexed  struct Pass: pub fun encode_indexed(ix: Indexed, level: int = 6) -> [uint8] {  (lib/std/image/png.my)
+55:30 palette  pub struct Indexed: palette: [Color],  (lib/std/image/image.my)
+55:38 len  ?
+55:61 len  ?
+56:35 decode  struct Pass: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/png.my)
+56:55 MAX_PIXELS  pub const MAX_PIXELS: int64 = 0x10000000  (lib/std/image/image.my)
+60:14 len  ?
+60:37 len  ?

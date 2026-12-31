@@ -7,11 +7,12 @@ debounce), and its memory stays flat over hundreds of checks. They run against
 the cached tool build; `TestOneServer` holds the one scripts/bootstrap.sh
 makes (build/myla-lsp, by `gen_main`) to the same code (MYLA-2411).
 
-Where a test compares the server with the Python lexer or checker, their answers
-are recorded (`tests/burn/_golden.py`, MYLA-219).
+What the members in the examples resolve to is pinned (`tests/burn/_expected.py`,
+MYLA-1111).
 """
 from __future__ import annotations
 
+import glob
 import json
 import re
 import os
@@ -23,7 +24,7 @@ import unittest
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
-from ._golden import answered_or_recorded, golden, recorded_examples
+from ._expected import expected, missing_message, stray
 from ._native import CAN_BUILD_NATIVE, SKIP_REASON, linux_only, shown
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
@@ -1508,64 +1509,27 @@ def _identifiers(path: str) -> list[tuple[str, int, int, bool]]:
             for k, (kind, lexeme, ln, col) in enumerate(toks) if kind == "IDENT"]
 
 
-@golden("lsp.members")
-def _checked_members(path: str) -> list[tuple[int, int, str, str, int, int | None]]:
-    """The member accesses `x.f` and `x.m(…)` of the file `path` where the
-    Python checker gives `x` a struct or enum type that declares the member:
-    (1-based line and column of the member's token, its name, "field" or
-    "method", and the 0-based line and column of its declaration, the column
-    None for a method)."""
-    import dataclasses
-    from myla.lexer import tokenize
-    from myla.parser import parse
-    from myla.tokens import TokenKind
-    from myla.types import EnumType, StructType, check
-    from myla import ast
-    with open(path, encoding="utf-8") as fh:
-        text = fh.read()
-    program = parse(tokenize(text))
-    check(program)
-    toks = tokenize(text)
-    # where each struct's fields and each type's methods are declared (1-based)
-    fields, methods = {}, {}
-    for d in program.decls:
-        if isinstance(d, ast.StructDecl):
-            for f in d.fields:
-                fields[(d.name, f.name)] = (f.line, f.column)
-        if isinstance(d, ast.ImplDecl) and isinstance(d.target, ast.TypeRef):
-            for m in d.methods:
-                methods[(d.target.name, m.name)] = m.line
-    accesses = []
+def _repo_path(path: str) -> str:
+    """A path as `lsp --resolve` prints it, below the repository, with `/`."""
+    return path[len(shown(_REPO)) + 1:]
 
-    def walk(node):
-        if isinstance(node, ast.FieldAccess):
-            accesses.append(node)
-        if dataclasses.is_dataclass(node):
-            for f in dataclasses.fields(node):
-                walk(getattr(node, f.name))
-        elif isinstance(node, list):
-            for x in node:
-                walk(x)
-    walk(program.decls)
-    lines = text.splitlines()
-    out = []
-    for node in accesses:
-        t = getattr(node.target, "resolved_type", None)
-        if not isinstance(t, (StructType, EnumType)) or not lines[node.line - 1].isascii():
-            continue
-        # the member's token: the first `.name` from the access on
-        k = next((i for i, tk in enumerate(toks) if (tk.line, tk.column) >= (node.line, node.column)
-                  and tk.kind == TokenKind.IDENT and tk.lexeme == node.field_name
-                  and toks[i - 1].kind == TokenKind.DOT), None)
-        if k is None:
-            continue
-        key = (t.name, node.field_name)
-        if key in fields:
-            out.append((toks[k].line, toks[k].column, node.field_name, "field",
-                        fields[key][0] - 1, fields[key][1] - 1))
-        elif key in methods:
-            out.append((toks[k].line, toks[k].column, node.field_name, "method", methods[key] - 1, None))
-    return out
+
+def _after_a_dot(line: str, column: int) -> bool:
+    """Whether the UTF-16 column `column` of `line` follows a `.`."""
+    return column > 0 and line.encode("utf-16-le")[2 * column - 2:2 * column] == b".\0"
+
+
+def _owner_and_line(path: str, line: int) -> str:
+    """What stands at `line` (0-based) of the source `path`, after the
+    declaration it is in: `impl Vec2: fun norm(self) -> int`. Not the
+    line's number, which any edit above it moves."""
+    with open(path, encoding="utf-8") as fh:
+        source = fh.read().splitlines()
+    text = source[line].strip()
+    for k in range(line, -1, -1):
+        if re.match(r"(pub )?(impl|struct|enum|trait|actor|view)\b", source[k]):
+            return text if k == line else f"{source[k].rstrip(' {')}: {text}"
+    return text
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -1616,6 +1580,8 @@ class TestResolutionCorpus(unittest.TestCase):
             parts = line.split()
             l, rest = parts[1].split(":")
             pos = (int(l), int(rest.split("-")[0]))
+            if parts[0] == "unresolved":
+                continue
             if parts[0] == "def":
                 (members if parts[2] in ("field", "method") else declared).add(parts[3])
                 defs.add(pos)
@@ -1707,40 +1673,41 @@ class TestResolutionCorpus(unittest.TestCase):
             self.assertFalse([line for line in lines if line.split()[-1] == "_"], lines)
             self._resolves(path, lines)
 
-    def test_members_agree_with_the_checker(self) -> None:
-        """Where the server resolves `x.f` or `x.m(…)` in an example, it is the
-        field or method of the type the Python checker gives `x` (step 6)."""
-        files = recorded_examples()
-        out = subprocess.run([myla_tool("tools/lsp/main.my", "lsp"), "--stdlib", STDLIB_ROOT, "--resolve",
-                              *files], capture_output=True, text=True, check=True).stdout
-        uses = {}
-        for line in out.splitlines():
-            if line.startswith("file "):
-                current = line[5:]
-            elif line.startswith("use "):
-                parts = line.split()
-                l, rest = parts[1].split(":")
-                dl, dc = parts[5].split(":")
-                uses[(current, int(l), int(rest.split("-")[0]))] = (parts[4], int(dl), int(dc))
-        checked = resolved = 0
+    def test_the_examples_members(self) -> None:
+        """What each `x.f` and `x.m(…)` of an example resolves to, by its
+        pinned file (`expected/members/`, MYLA-1111): the declaration, its
+        type and its file; `?` where the server can't tell, or the compiler
+        declares it (`xs.len()`). A gain or a loss
+        of the resolver is a line of that file's diff."""
+        files = sorted(glob.glob(os.path.join(_REPO, "examples", "*.my")))
+        sections = self._resolve(*files)
         for path in files:
-            # an example D175 rewrote is asked about as recorded: its lines
-            # are where they were
-            for line, column, member, kind, decl_line, decl_column in answered_or_recorded(path, _checked_members)[0]:
-                checked += 1
-                found = uses.get((shown(path), line - 1, column - 1))
-                if found is None:
-                    continue
-                resolved += 1
-                with self.subTest(file=os.path.basename(path), line=line, member=member):
-                    self.assertEqual(found[0], shown(path))
-                    if kind == "field":
-                        self.assertEqual((found[1], found[2]), (decl_line, decl_column))
-                    else:
-                        self.assertEqual(found[1], decl_line)
-        self.assertGreater(checked, 60)
-        self.assertGreater(resolved, checked * 0.9, f"{resolved} of {checked} resolved")
-        print(f"members: {resolved} of {checked} resolved", file=sys.stderr)
+            with self.subTest(file=os.path.basename(path)):
+                self.assertNotIn("unparsed", sections[shown(path)])
+                got = self._members(path, sections[shown(path)])
+                want = expected("members", path, got)
+                self.assertIsNotNone(want, missing_message("members", path))
+                self.assertEqual(got.splitlines(), want.splitlines())
+        self.assertEqual(stray("members"), [])
+
+    def _members(self, path: str, lines: list[str]) -> str:
+        """The pin of `path`'s members: `line:column name  declaration`, from
+        `lsp --resolve`'s `lines` for it, in the order of the source."""
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read().splitlines()
+        found = {}
+        for line in lines:
+            parts = line.split()
+            if parts[0] == "def":
+                continue
+            at, start = (int(n) for n in parts[1].split("-")[0].split(":"))
+            if parts[0] == "unresolved":
+                found[(at, start)] = (parts[2], "?")
+            elif _after_a_dot(source[at], start) and not re.match(r"(pub )?(from|import) ", source[at]):
+                where, line_there = _repo_path(parts[4]), int(parts[5].split(":")[0])
+                target = f"module {where}" if parts[-1] == "module" else f"{_owner_and_line(os.path.join(_REPO, where), line_there)}  ({where})"
+                found[(at, start)] = (parts[2], target)
+        return "\n".join(f"{at + 1}:{start + 1} {name}  {target}" for (at, start), (name, target) in sorted(found.items()))
 
 
 LEGEND_TYPES = ["namespace", "type", "enum", "interface", "struct", "typeParameter", "parameter", "variable",

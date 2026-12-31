@@ -1,0 +1,6 @@
+32:13 push  ?
+86:8 push  ?
+87:8 push  ?
+88:8 push  ?
+100:14 f  struct Adder: f: (int) -> int,  (examples/closures.my)
+110:13 push  ?

@@ -1,0 +1,43 @@
+15:19 from_data  impl Format for ImageError: pub fun from_data<S: Sample>(width: int, height: int, layout: Layout, data: [S]) -> Result<Image<S>, ImageError> {  (lib/std/image/image.my)
+15:49 Rgba  pub enum Layout: Rgba  (lib/std/image/image.my)
+15:105 expect  impl<T, E> Result<T, E>: fun expect(self, msg: str) -> T {  (lib/std/option.my)
+17:29 new  impl Format for ImageError: pub fun new<S: Sample>(width: int, height: int, layout: Layout, fill: S) -> Image<S> {  (lib/std/image/image.my)
+17:46 Rgba  pub enum Layout: Rgba  (lib/std/image/image.my)
+18:17 h  fun picture(w: int, h: int) -> Image8 {  (examples/image_files.my)
+19:21 w  fun picture(w: int, h: int) -> Image8 {  (examples/image_files.my)
+22:17 set_color  impl<S: Sample> Image<S>: fun set_color(var self, x: int, y: int, c: Color) {  (lib/std/image/image.my)
+22:39 rgba  impl<S: Sample> Pixels<S>: pub fun rgba(r: uint8, g: uint8, b: uint8, a: uint8) -> Color {  (lib/std/image/image.my)
+30:41 Truncated  pub enum ImageError: Truncated  (lib/std/image/image.my)
+30:59 new  impl Format for ImageError: pub fun new<S: Sample>(width: int, height: int, layout: Layout, fill: S) -> Image<S> {  (lib/std/image/image.my)
+30:76 Gray  pub enum Layout: Gray  (lib/std/image/image.my)
+31:30 new  impl Format for ImageError: pub fun new<S: Sample>(width: int, height: int, layout: Layout, fill: S) -> Image<S> {  (lib/std/image/image.my)
+31:47 Gray  pub enum Layout: Gray  (lib/std/image/image.my)
+31:66 new  impl Format for ImageError: pub fun new<S: Sample>(width: int, height: int, layout: Layout, fill: S) -> Image<S> {  (lib/std/image/image.my)
+31:83 Gray  pub enum Layout: Gray  (lib/std/image/image.my)
+37:25 len  ?
+42:22 convert  impl<S: Sample> Image<S>: fun convert(self, layout: Layout) -> Image<S> {  (lib/std/image/image.my)
+42:37 Rgb  pub enum Layout: Rgb  (lib/std/image/image.my)
+46:19 encode  impl Plain: pub fun encode(img: Image8) -> [uint8] {  (lib/std/image/pnm.my)
+47:34 decode  impl Tokens: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/pnm.my)
+48:19 encode  impl Plain: pub fun encode(img: Image8) -> [uint8] {  (lib/std/image/pnm.my)
+49:34 decode  impl Tokens: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/pnm.my)
+50:21 encode  impl Parser: pub fun encode(img: Image8) -> [uint8] {  (lib/std/image/bmp.my)
+51:45 decode  impl Parser: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/bmp.my)
+52:21 encode  impl Parser: pub fun encode(img: Image8) -> [uint8] {  (lib/std/image/bmp.my)
+53:45 decode  impl Parser: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/bmp.my)
+54:17 encode  struct Header: pub fun encode(img: Image8) -> [uint8] {  (lib/std/image/qoi.my)
+55:32 decode  struct Header: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/qoi.my)
+56:24 info  impl Parser: pub fun info(b: [uint8]) -> Result<ImageInfo, ImageError> {  (lib/std/image/bmp.my)
+57:20 format  ?
+57:32 width  ?
+57:42 height  ?
+57:53 layout  ?
+57:65 bit_depth  ?
+61:30 convert  impl<S: Sample> Image<S>: fun convert(self, layout: Layout) -> Image<S> {  (lib/std/image/image.my)
+61:45 Gray  pub enum Layout: Gray  (lib/std/image/image.my)
+62:23 to_str  pub fun to_str(b: [uint8]) -> str {  (lib/std/bytes.my)
+62:34 encode_as  impl Plain: pub fun encode_as(img: Image8, kind: Kind, ascii: bool = false) -> [uint8] {  (lib/std/image/pnm.my)
+62:55 Pgm  pub enum Kind: Pgm  (lib/std/image/pnm.my)
+62:67 split  impl str: fun split(self, sep: str) -> [str] {  (lib/std/str.my)
+63:17 len  ?
+69:47 decode  struct Header: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/qoi.my)

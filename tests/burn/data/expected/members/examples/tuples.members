@@ -1,0 +1,4 @@
+19:25 x  struct Point: x: int,  (examples/tuples.my)
+19:38 y  struct Point: y: int,  (examples/tuples.my)
+41:17 x  struct Point: x: int,  (examples/tuples.my)
+42:17 y  struct Point: y: int,  (examples/tuples.my)

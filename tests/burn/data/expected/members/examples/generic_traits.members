@@ -1,0 +1,10 @@
+16:17 cents  struct Money { cents: int32 }  (examples/generic_traits.my)
+19:17 cents  struct Money { cents: int32 }  (examples/generic_traits.my)
+32:17 text  struct Name { text: str }  (examples/generic_traits.my)
+32:22 len  ?
+32:36 len  ?
+35:17 text  struct Name { text: str }  (examples/generic_traits.my)
+35:22 len  ?
+35:36 len  ?
+47:14 compare  impl Comparable<int32> for Money: fun compare(self, other: int32) -> int32 {  (examples/generic_traits.my)
+55:14 compare  impl Comparable<str> for Name: fun compare(self, other: str) -> int32 {  (examples/generic_traits.my)
