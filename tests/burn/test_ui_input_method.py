@@ -9,7 +9,7 @@ own (`test_window._X`), its fields read through the automation server.
   after the program.
 - `RealIbus`: `ibus-daemon` with a real engine, where it is installed: Telex
   typed with ibus-unikey (else ibus-m17n's `vi:telex`) is Vietnamese in the
-  field. CI doesn't install them: a skip with its reason.
+  field. CI's x86-64 machines have ibus-unikey (scripts/ci_packages.py).
 
 - `UnderWine`: what imm32 is told of the caret's place, as Wine has it; and,
   where the engine and xdotool are installed, Telex through Wine's imm32.

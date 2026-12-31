@@ -7,7 +7,8 @@ stale number costs balance, never a test. Taken again from CI's logs with
 
 These are the times of the run 52372132320 of 2026-12-28, the first with no
 Wine and no qemu on the Linux machines (D940), with Linux in 4 shards,
-aarch64 in 2 and Windows in 5 (D707, D864, D880)."""
+aarch64 in 2 and Windows in 5 (D707, D864, D880); test_aarch64's and
+test_images' are estimates, as they ran less then (MYLA-2558)."""
 
 DEFAULT = 3
 
@@ -21,13 +22,13 @@ WEIGHTS = {
         "test_lsp": 102,
         "test_std_modules": 98,
         "test_http": 82,
+        "test_images": 80,
         "test_std_cache": 78,
         "test_std_modules_b": 78,
         "test_ui_c": 75,
         "test_test_native": 68,
         "test_ui": 64,
         "test_concurrency_stress": 59,
-        "test_images": 57,
         "test_doc_blocks": 56,
         "test_examples_run": 56,
         "test_preview": 50,
@@ -60,6 +61,7 @@ WEIGHTS = {
         "test_loop_checks": 16,
         "test_selfhost_coverage": 16,
         "test_simd": 16,
+        "test_aarch64": 15,
         "test_dbus": 15,
         "test_error_corpus": 15,
         "test_selfhost_parser": 15,
@@ -114,6 +116,7 @@ WEIGHTS = {
         "test_preview": 67,
         "test_selfhost_codegen": 67,
         "test_doc_blocks": 61,
+        "test_images": 60,
         "test_lazy_std": 53,
         "test_ui_library": 53,
         "test_font": 52,
@@ -126,7 +129,7 @@ WEIGHTS = {
         "test_window_wayland": 40,
         "test_window": 39,
         "test_loop_checks": 38,
-        "test_images": 35,
+        "test_aarch64": 35,
         "test_term": 34,
         "test_selfhost_parser": 33,
         "test_big_cells": 32,
@@ -194,9 +197,9 @@ WEIGHTS = {
         "test_std_modules": 342,
         "test_std_cache": 338,
         "test_compiler_parity": 310,
+        "test_images": 310,
         "test_ui_c": 307,
         "test_wasm": 302,
-        "test_images": 272,
         "test_lsp": 269,
         "test_ui_native": 256,
         "test_genbeya_lite": 239,
