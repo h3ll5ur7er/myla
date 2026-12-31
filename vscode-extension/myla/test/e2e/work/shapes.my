@@ -1,0 +1,32 @@
+// Read and changed by the end-to-end test (test/e2e/suite.ts), in a copy.
+
+// What has an area, in square metres.
+trait Shape {
+    fun area(self) -> int
+    fun name(self) -> str
+}
+
+struct Square { side: int }
+
+impl Shape for Square {
+    fun name(self) -> str {
+        return "square"
+    }
+}
+
+// Says how large `s` is.
+fun describe(s: any Shape) -> str {
+    return f"{s.name()}: {s.area()}"
+}
+
+// Counts down without keeping a round.
+async fun down(n: int) -> int {
+    if n == 0 {
+        return 0
+    }
+    become await down(n - 1)
+}
+
+fun main() {
+    print(describe(Square { side: 3 }))
+}

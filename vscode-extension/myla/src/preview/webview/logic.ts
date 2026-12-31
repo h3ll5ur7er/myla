@@ -115,6 +115,9 @@ export interface KeyLike {
   altGraph?: boolean;
 }
 
+/** The clipboard's keys, the preview's with Ctrl alone. */
+const CLIPBOARD_KEYS = new Set(["c", "x", "v"]);
+
 /** Editing chords a text field in the preview may want, though Ctrl/Cmd is held. */
 const PREVIEW_CHORDS = new Set(["a", "z", "y", "left", "right", "up", "down", "home", "end", "backspace", "delete"]);
 
@@ -122,8 +125,10 @@ const PREVIEW_CHORDS = new Set(["a", "z", "y", "left", "right", "up", "down", "h
  * Whether a key is VS Code's rather than the preview's: Ctrl or Cmd with
  * anything but the editing chords above (Ctrl+P, Cmd+Shift+P, Ctrl+S, Ctrl+W,
  * Ctrl+Tab, Ctrl+`…), and F1 (the command palette). These are not forwarded and
- * their default is not prevented, so VS Code's keybindings run. Copy, cut and
- * paste stay VS Code's too: it pastes into the page, which types the text.
+ * their default is not prevented, so VS Code's keybindings run. Ctrl+C, Ctrl+X
+ * and Ctrl+V are the preview's, whose clipboard is VS Code's; Cmd's are not
+ * (the program looks for Ctrl): VS Code pastes into the page, which types the
+ * text.
  */
 export function editorOwnsKey(e: KeyLike): boolean {
   if (e.key === "F1") return true;
@@ -133,6 +138,7 @@ export function editorOwnsKey(e: KeyLike): boolean {
   // a modifier on its own is the preview's: its press and release keep the
   // preview's idea of the modifiers right
   if (name === "control" || name === "shift" || name === "alt" || name === "meta") return false;
+  if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && CLIPBOARD_KEYS.has(name ?? "")) return false;
   return name === undefined || !PREVIEW_CHORDS.has(name);
 }
 

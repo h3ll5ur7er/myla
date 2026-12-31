@@ -4,6 +4,8 @@
 // debounced saves, and no process left behind.
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { spawnProcess, type Spawn } from "../../src/preview/client.ts";
 import { PreviewSession, type SessionStatus, type StateKind } from "../../src/preview/session.ts";
@@ -20,6 +22,8 @@ interface Harness {
   statuses: SessionStatus[];
   frames: FrameMessage["frame"][];
   hellos: HelloMessage["hello"][];
+  /** The pointer's shapes and the copies, in order. */
+  said: string[];
   spawned: { args: string[]; pid?: number }[];
   /** The environment of the next processes. */
   env: Record<string, string>;
@@ -32,8 +36,8 @@ afterEach(async () => {
   await Promise.all(sessions.splice(0).map((s) => s.dispose()));
 });
 
-function harness(opts: { cli?: boolean; debounceMs?: number; quitGraceMs?: number; size?: { width: number; height: number }; scale?: number } = {}): Harness {
-  const h = { states: [], statuses: [], frames: [], hellos: [], spawned: [], env: {} } as unknown as Harness;
+function harness(opts: { cli?: boolean; debounceMs?: number; quitGraceMs?: number; size?: { width: number; height: number }; scale?: number; locale?: string; readClipboard?: () => Promise<string> } = {}): Harness {
+  const h = { states: [], statuses: [], frames: [], hellos: [], said: [], spawned: [], env: {} } as unknown as Harness;
   const spawn: Spawn = (command, args, o) => {
     const child = spawnProcess(command, args, { ...o, env: { ...process.env, ...h.env } });
     h.spawned.push({ args, pid: child.pid });
@@ -47,6 +51,8 @@ function harness(opts: { cli?: boolean; debounceMs?: number; quitGraceMs?: numbe
       theme: "light",
       scale: opts.scale ?? 1,
       size: opts.size,
+      locale: opts.locale,
+      readClipboard: opts.readClipboard,
       resolveCli: () => (opts.cli === false ? { missing: "The myla CLI wasn't found: build it with scripts/bootstrap.sh" } : { command: process.execPath, args: [FAKE] }),
       spawn,
       debounceMs: opts.debounceMs ?? 50,
@@ -64,6 +70,14 @@ function harness(opts: { cli?: boolean; debounceMs?: number; quitGraceMs?: numbe
       },
       hello: (x) => {
         h.hellos.push(x);
+        poke();
+      },
+      cursor: (c) => {
+        h.said.push(`cursor ${c}`);
+        poke();
+      },
+      copied: (t) => {
+        h.said.push(`copied ${t}`);
         poke();
       },
     },
@@ -128,6 +142,58 @@ test("the first frame: checking, building, starting, showing", async () => {
   h.session.input({ pointer: "down", x: 40, y: 40, button: "left", mods: "" });
   await h.until("the click's frame", () => h.frames.length === 2);
   assert.deepEqual([h.frames[1].x, h.frames[1].y, h.frames[1].w, h.frames[1].h], [32, 32, 16, 16]);
+  await closeAndCheck(h);
+});
+
+/** A file the fake process logs the lines it gets to; `lines` reads them. */
+function logged(h: Harness): { lines(): string[] } {
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "myla-preview-session-")), "log");
+  h.env.FAKE_PREVIEW_LOG = log;
+  return { lines: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n") : []) };
+}
+
+test("the locale and the clipboard's bridge are sent as the process starts, and to the next one", async () => {
+  const h = harness({ locale: "de-CH", readClipboard: async () => "" });
+  const log = logged(h);
+  const count = (line: string) => log.lines().filter((l) => l === line).length;
+  h.session.start();
+  await h.until("showing", () => h.session.status.kind === "showing");
+  assert.deepEqual([count('{"locale":"de-CH"}'), count('{"bridge":"clipboard"}')], [1, 1]);
+  h.session.setLocale("qps");
+  await h.until("the locale picked", () => count('{"locale":"qps"}') === 1);
+  await h.session.rebuild();
+  await h.until("the next process", () => h.spawned.length === 4 && h.session.status.kind === "showing");
+  assert.deepEqual([count('{"locale":"de-CH"}'), count('{"locale":"qps"}'), count('{"bridge":"clipboard"}')], [1, 2, 2]);
+  await closeAndCheck(h);
+});
+
+test("the pointer's shape and copies are passed on; another process starts with the arrow", async () => {
+  const h = harness();
+  h.session.start();
+  await h.until("showing", () => h.session.status.kind === "showing");
+  h.session.input({ pointer: "move", x: 20, y: 20, mods: "" });
+  h.session.input({ key: "c", mods: "ctrl", down: true });
+  await h.until("the copy", () => h.said.length === 3);
+  assert.deepEqual(h.said, ["cursor default", "cursor text", "copied fake copy"]);
+  h.session.select("settings_dark");
+  await h.until("the other preview", () => h.hellos.length === 2 && h.session.status.kind === "showing");
+  assert.equal(h.said.at(-1), "cursor default");
+  await closeAndCheck(h);
+});
+
+test("a paste is answered with the clipboard's text, and with none when it can't be read", async () => {
+  let clipboard: () => Promise<string> = async () => 'x "y"\n';
+  const h = harness({ readClipboard: () => clipboard() });
+  const log = logged(h);
+  h.session.start();
+  await h.until("showing", () => h.session.status.kind === "showing");
+  h.session.input({ key: "v", mods: "ctrl", down: true });
+  await h.until("the answer", () => log.lines().includes('{"clipboard":"x \\"y\\"\\n"}'));
+  clipboard = async () => {
+    throw new Error("no clipboard");
+  };
+  h.session.input({ key: "v", mods: "ctrl", down: true });
+  await h.until("an answer all the same", () => log.lines().includes('{"clipboard":""}'));
   await closeAndCheck(h);
 });
 

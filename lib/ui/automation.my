@@ -821,6 +821,10 @@ async fun take_old<S: Model<M, D>, M, D>(start: Served<S, M, D>, cs: [Command]) 
                 return st
             }
             Redraw => { st.rt.full = true }
+            Bridge | Clipboard(_) => {
+                await st.server.say(error_line("a program's clipboard is its window's: only a preview's is bridged", ""))
+                return st
+            }
             Quit => { st.server.ended = true }
         }
     }

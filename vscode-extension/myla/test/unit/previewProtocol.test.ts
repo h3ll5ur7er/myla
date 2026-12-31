@@ -10,6 +10,7 @@ import { PassThrough } from "node:stream";
 import { LineSplitter, listPreviews, PreviewClient, previewCommand, type ChildLike } from "../../src/preview/client.ts";
 import {
   buttonName,
+  cssCursor,
   encode,
   frameGeometry,
   isToProcess,
@@ -57,14 +58,17 @@ test("lines: a megabyte line in 64 KiB pieces", () => {
   assert.ok("frame" in m && m.frame.png === png);
 });
 
-test("messages: the four kinds, and garbage reported not thrown", () => {
+test("messages: every kind, and garbage reported not thrown", () => {
   const hello = parseMessage('{"hello":{"protocol":1,"previews":[{"name":"a","title":"A","line":3,"column":1,"width":10,"height":20,"scale":null,"kind":"view"}],"showing":"a"}}');
   assert.deepEqual(hello, { hello: { protocol: 1, previews: [{ name: "a", title: "A", line: 3, column: 1, width: 10, height: 20, kind: "view" }], showing: "a" } });
   const frame = parseMessage('{"frame":{"width":4,"height":2,"scale":2,"x":0,"y":0,"w":4,"h":2,"png":"AA=="}}');
   assert.ok("frame" in frame);
   assert.deepEqual(parseMessage('{"error":{"message":"boom","file":"a.my","line":3}}'), { error: { message: "boom", file: "a.my", line: 3 } });
   assert.deepEqual(parseMessage('{"tree":{"role":"window"}}'), { tree: { role: "window" } });
-  for (const bad of ["", "nope", "[1]", "null", '{"frame":{"width":1}}', '{"what":1}', '{"error":{}}', '{"hello":{"protocol":1,"previews":5}}']) {
+  assert.deepEqual(parseMessage('{"cursor":"resize-horizontal"}'), { cursor: "resize-horizontal" });
+  assert.deepEqual(parseMessage('{"clipboard":"a\\nb"}'), { clipboard: "a\nb" });
+  assert.deepEqual(parseMessage('{"paste":true}'), { paste: true });
+  for (const bad of ['{"cursor":3}', '{"clipboard":null}', '{"paste":false}', "", "nope", "[1]", "null", '{"frame":{"width":1}}', '{"what":1}', '{"error":{}}', '{"hello":{"protocol":1,"previews":5}}']) {
     const m = parseMessage(bad);
     assert.ok("invalid" in m, `${bad}: ${JSON.stringify(m)}`);
   }
@@ -82,12 +86,28 @@ test("messages to the process: one line each, and recognised", () => {
     { text: "é" },
     { resize: { width: 380, height: 520, scale: 2 } },
     { theme: "dark" },
+    { locale: "" },
+    { bridge: "clipboard" },
+    { clipboard: "" },
     { tree: true },
     { quit: true },
   ];
   for (const m of sent) assert.ok(isToProcess(m), JSON.stringify(m));
   assert.ok(!isToProcess({ pointer: "drag", x: 1, y: 2 }));
   assert.ok(!isToProcess({ theme: "blue" }));
+  assert.ok(!isToProcess({ locale: 1 }));
+  assert.ok(!isToProcess({ bridge: "selection" }));
+  assert.ok(!isToProcess({ clipboard: null }));
+});
+
+test("cursors: CSS's names, the arrow for one of a later program", () => {
+  assert.deepEqual(["default", "text", "pointer", "resize-horizontal", "resize-vertical", "resize-top-left", "resize-top-right"].map(cssCursor), ["default", "text", "pointer", "ew-resize", "ns-resize", "nwse-resize", "nesw-resize"]);
+  assert.deepEqual(["hologram", "constructor", "url(https://x)"].map(cssCursor), ["default", "default", "default"]);
+  // every name the host writes (lib/ui/host.my) is known here
+  const host = fs.readFileSync(path.join(REPO, "lib", "ui", "host.my"), "utf8");
+  const names = [...host.slice(host.indexOf("fun cursor_name(")).split("\n}\n")[0].matchAll(/=> "([a-z-]+)"/g)].map((m) => m[1]);
+  assert.ok(names.length >= 12, names.join());
+  for (const n of names) assert.ok(n === "default" || cssCursor(n) !== "default", n);
 });
 
 test("frame geometry: pixels on the canvas, points in CSS", () => {

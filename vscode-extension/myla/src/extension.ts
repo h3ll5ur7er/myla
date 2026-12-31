@@ -50,7 +50,7 @@ function repoStdlib(): string | undefined {
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-  // a log channel: vscode-languageclient 10 writes its own log lines to it
+  // a log channel: vscode-languageclient writes its own log lines to it
   output = vscode.window.createOutputChannel("Myla", { log: true });
   status = vscode.languages.createLanguageStatusItem("myla.languageServer", { language: "myla" });
   status.name = "Myla language server";
@@ -94,7 +94,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 export async function deactivate(): Promise<void> {
   watcher?.dispose();
   // the preview processes end with the extension: quit, then killed
-  await Promise.all([endPreviews?.(), client?.stop()]);
+  await Promise.all([endPreviews?.(), stopServer()]);
 }
 
 function showStatus(text: string, detail: string, severity: vscode.LanguageStatusSeverity): void {
@@ -169,11 +169,21 @@ async function startServer(): Promise<void> {
   }
 }
 
+/** Ends the server. One that doesn't answer in time is killed by the client, a moment later. */
+async function stopServer(): Promise<void> {
+  const stopping = client;
+  client = undefined;
+  try {
+    await stopping?.stop();
+  } catch (err) {
+    output.appendLine(`The Myla language server didn't stop by itself: ${err}`);
+  }
+}
+
 async function restartServer(): Promise<void> {
   if (client) {
     output.appendLine("Restarting the Myla language server...");
-    await client.stop();
-    client = undefined;
+    await stopServer();
   }
   watcher?.dispose();
   watcher = undefined;
