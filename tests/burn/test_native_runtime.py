@@ -247,6 +247,22 @@ MODULE_TRAPS = [   # (line of main.my to keep, message, position)
     (8, "division by zero", "lib.my:11:28"),
 ]
 
+# The address space in kB of a program that waits, once its workers have
+# looked for work and gone to sleep.
+IDLE = """\
+import std.task as task
+from std.fs import read_to_string
+async fun main() {
+    await task.sleep(300)
+    match read_to_string("/proc/self/status") {
+        Ok(text) => {
+            for line in text.split("\\n") { if line.starts_with("VmSize:") { print(line[7:].replace("kB", "").trim()) } }
+        },
+        Err(e) => { print("no /proc") },
+    }
+}
+"""
+
 LINES = 20000
 WRITER = f"""\
 fun main() {{
@@ -317,6 +333,22 @@ class NativeRuntime(unittest.TestCase):
                 with self.subTest(program=name, backend=backend):
                     proc = subprocess.run([binary], capture_output=True, text=True, timeout=120)
                     self.assertEqual((proc.stdout, proc.returncode), ("40000000\ntrue\n", 0), proc.stderr)
+
+    @linux_only("the program reads its address space from /proc")
+    def test_an_idle_worker_maps_no_heap_chunk(self):
+        """A worker has 8 MiB of stack and 8 of ready frames; the 16 MiB of a
+        heap chunk come with its first allocation (MYLA-928)."""
+        for backend, binary in self.binaries("idle", IDLE):
+            with self.subTest(backend=backend):
+                size = {}
+                for workers in (1, 9):
+                    proc = subprocess.run([binary], capture_output=True, text=True, timeout=120,
+                                          env={**os.environ, "MYLA_THREADS": str(workers)})
+                    self.assertRegex(proc.stdout, r"^\d+\n$", proc.stderr)
+                    size[workers] = int(proc.stdout)
+                each = (size[9] - size[1]) / 8 / 1024
+                self.assertGreater(each, 15, "the workers didn't start")
+                self.assertLess(each, 20, f"{each:.1f} MiB a worker")
 
     def test_a_counting_loop_keeps_the_checks_it_needs(self):
         for name, body, out, position, message in KEPT_CHECKS:

@@ -21,8 +21,9 @@
 // property of its temporary; what changes is whether the slot was stored
 // since.
 
-from .ir import IrFunc, IrBlock, Inst, Term, Slot, Pos, successors, touches, def_counts, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
+from .ir import IrFunc, IrBlock, Inst, Term, Pos, successors, touches, def_counts, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
 from .checker import Type
+from .ir_text import ir_of, ir_changes
 
 // `f`, which has a loop, with the int32 `+ 1`s that can't overflow done on 64
 // bits.
@@ -281,6 +282,7 @@ fun any_true(xs: [bool]) -> bool {
 }
 
 #test(Type.TInt(32, true))[true]
+#test(Type.TBool)[false]
 #test(Type.TInt(32, false))[false]
 #test(Type.TInt(64, true))[false]
 fun is_i32(t: Type) -> bool {
@@ -291,37 +293,6 @@ fun is_i32(t: Type) -> bool {
 }
 
 // --- Tests ------------------------------------------------------------------
-
-// `while i < n { i += 1 }` as IR, and whether `widen_counters` makes its
-// `+ 1` a 64-bit add; with `twice`, the temporary the step loads `i` into is
-// written a second time elsewhere, so no fact is keyed by it (MYLA-294).
-#test(false)[true]
-#test(true)[false]
-fun widens_counting_loop(twice: bool) -> bool {
-    let i32 = Type.TInt(32, true)
-    var entry = [Inst.Const(0, i32, 0), Inst.Store(0, 0)]
-    if twice { entry.push(Inst.Load(4, 1)) }
-    let f = IrFunc {
-        name: "f", ret: None,
-        slots: [Slot { name: "i", ty: i32, size: 8, word: -1, owns: false, inline: false, scope: -1 }, Slot { name: "n", ty: i32, size: 8, word: -1, owns: false, inline: false, scope: -1 }],
-        temps: [i32, i32, i32, Type.TBool, i32, i32, i32],
-        blocks: [
-            IrBlock { insts: entry, term: Term.Jmp(1) },
-            IrBlock { insts: [Inst.Load(1, 0), Inst.Load(2, 1), Inst.Cmp(3, "<", i32, 1, 2)], term: Term.Br(3, 2, 3) },
-            IrBlock { insts: [Inst.Load(4, 0), Inst.Const(5, i32, 1), Inst.Bin(6, "+", i32, i32, 4, 5, Pos { line: 0, col: 0, file: 0 }), Inst.Store(0, 6)], term: Term.Jmp(1) },
-            IrBlock { insts: [], term: Term.Ret(-1) },
-        ],
-        order: [0, 1, 2, 3], instances: [], frame: false, scope_parent: [-1],
-    }
-    let g = widen_counters(f)
-    for inst in g.blocks[2].insts {
-        match inst {
-            Inst.Bin(d, op, lt, rt, x, y, pos) => { return !is_i32(lt) },
-            _ => {},
-        }
-    }
-    return false
-}
 
 // `var i = 0; while i < n { i = <add> }` for `#test` cases (MYLA-184): slots
 // $0 i and $1 n; L1 compares (%t3 = %t1 < %t2) and branches to L2, the body,
@@ -339,3 +310,75 @@ fun counting_loop(add: Inst, held_first: bool) -> IrFunc {
         IrBlock { insts: [], term: Term.Ret(-1) },
     ])
 }
+
+// What `widen_counters` changes in `while <test> { <body> }`: $0 is i, $1 n
+// and $2 another `int`, `entry` runs before the loop.
+#test("", "LESS", "STEP")["L2: %t6 = + int32 %t4, %t5 => %t6 = + int64 %t4, %t5"]
+#test("", "LESS", "%t4 = load $0; %t5 = const int 1; %t6 = + int %t5, %t4; store $0, %t6")["L2: %t6 = + int32 %t5, %t4 => %t6 = + int64 %t5, %t4"] // 1 + i
+#test("", "LESS", "%t4 = load $0; %t5 = const int 2; %t6 = + int %t4, %t5; store $0, %t6")[""] // n may be the largest
+#test("", "LESS", "%t4 = load $0; %t5 = const int 2; %t6 = + int %t5, %t4; store $0, %t6")[""]
+#test("", "LESS", "%t4 = load $0; %t5 = const int 1; %t6 = - int %t4, %t5; store $0, %t6")[""]
+#test("", "LESS", "%t4 = load $1; %t5 = const int 1; %t6 = + int %t4, %t5; store $0, %t6")[""] // n + 1
+#test("", "%t1 = load $0; %t2 = load $1; %t3 = cmp > int %t2, %t1", "STEP")["L2: %t6 = + int32 %t4, %t5 => %t6 = + int64 %t4, %t5"] // n > i
+#test("", "%t1 = load $0; %t2 = load $1; %t3 = cmp > int %t1, %t2", "STEP")[""] // i > n
+#test("", "%t1 = load $0; %t2 = load $1; %t3 = cmp < int %t2, %t1", "STEP")[""] // n < i
+#test("", "%t1 = load $0; %t2 = load $1; %t3 = cmp <= int %t1, %t2", "STEP")[""] // i may be the largest
+#test("", "%t1 = load $0; %t2 = load $1; %t3 = cmp >= int %t2, %t1", "STEP")[""]
+#test("", "%t1 = load $0; %t2 = load $1; %t3 = cmp != int %t1, %t2", "STEP")[""]
+#test("", "%t1 = load $0; %t2 = load $1; %t3 = cmp < uint32 %t1, %t2", "STEP")[""] // of other numbers
+#test("", "%t1 = load $0; store $0, %t9; %t2 = load $1; %t3 = cmp < int %t1, %t2", "STEP")[""] // i was another
+#test("", "LESS; store $0, %t9", "STEP")[""] // i is another
+#test("", "LESS; store $1, %t9; store $2, %t9", "STEP")["L2: %t6 = + int32 %t4, %t5 => %t6 = + int64 %t4, %t5"] // n may change
+#test("", "LESS", "store $0, %t9; STEP")[""]
+#test("", "LESS", "store $2, %t9; STEP")["L2: %t6 = + int32 %t4, %t5 => %t6 = + int64 %t4, %t5"]
+#test("", "LESS", "STEP; %t7 = load $0; %t8 = + int %t7, %t5; store $0, %t8")["L2: %t6 = + int32 %t4, %t5 => %t6 = + int64 %t4, %t5"] // the second step may be one too many
+#test("", "LESS", "%t10 = addr $0; STEP")[""] // something else may write it
+#test("", "LESS", "%t10 = addr $1; STEP")["L2: %t6 = + int32 %t4, %t5 => %t6 = + int64 %t4, %t5"]
+#test("%t4 = load $1", "LESS", "STEP")[""] // what the step adds to is written twice
+#test("%t5 = const int 2", "LESS", "STEP")[""] // or what it adds
+#test("%t5 = const int 1", "LESS", "%t4 = load $0; %t6 = + int %t4, %t5; store $0, %t6")["L2: %t6 = + int32 %t4, %t5 => %t6 = + int64 %t4, %t5"]
+#test("%t3 = const bool 1", "LESS", "STEP")[""] // or what the loop goes on by
+#test("%t1 = load $1", "LESS", "STEP")[""] // or what is compared
+#test("frame", "LESS", "STEP")[""]
+fun loop_widens(entry: str, test: str, body: str) -> str {
+    let first = if entry == "" { "" } else { entry + "; " }
+    let f = ir_of(filled(f"$0 int; $1 int; $2 int; L0: {first}%t0 = const int 0; store $0, %t0; jmp L1; L1: {test}; br %t3, L2, L3; L2: {body}; jmp L1; L3: ret"))
+    return ir_changes(f, widen_counters(f))
+}
+
+// `src` with its loop's test and step, which the cases have in common.
+#test("LESS; ret")["%t1 = load $0; %t2 = load $1; %t3 = cmp < int %t1, %t2; ret"]
+fun filled(src: str) -> str {
+    return src.replace("LESS", "%t1 = load $0; %t2 = load $1; %t3 = cmp < int %t1, %t2").replace("STEP", "%t4 = load $0; %t5 = const int 1; %t6 = + int %t4, %t5; store $0, %t6")
+}
+
+// And over the blocks of `src`.
+#test("L0: jmp L1; L1: LESS; br %t3, L3, L2; L2: STEP; jmp L1; L3: ret")[""] // where the test failed
+#test("L0: jmp L1; L1: LESS; br %t3, L2, L2; L2: STEP; jmp L1")[""] // either way
+#test("L0: jmp L1; L1: LESS; br %t3, L2, L4; L2: br %t9, L3, L3; L3: STEP; jmp L1; L4: ret")["L3: %t6 = + int32 %t4, %t5 => %t6 = + int64 %t4, %t5"] // through a block that only jumps
+#test("L0: br %t9, L1, L3; L1: LESS; br %t3, L2, L4; L2: jmp L3; L3: STEP; jmp L1; L4: ret")[""] // L3 is reached without the test too
+#test("L0: jmp L1; L1: LESS; br %t3, L2, L5; L2: jmp L3; L3: store $2, %t9; br %t9, L3, L4; L4: STEP; jmp L1; L5: ret")["L4: %t6 = + int32 %t4, %t5 => %t6 = + int64 %t4, %t5"] // an inner loop that leaves i
+#test("L0: jmp L1; L1: LESS; br %t3, L2, L5; L2: jmp L3; L3: br %t9, L4, L6; L6: store $0, %t9; jmp L3; L4: STEP; jmp L1; L5: ret")[""] // and one that doesn't
+#test("L0: jmp L1; L1: LESS; br %t3, L2, L3; L2: %t7 = load $2; %t8 = + int %t7, %t9; store $2, %t8; jmp L1; L3: STEP; ret")[""] // behind the loop
+fun blocks_widen(src: str) -> str {
+    let f = ir_of(filled("$0 int; $1 int; $2 int; " + src))
+    return ir_changes(f, widen_counters(f))
+}
+
+// Whether a step is widened when `n` blocks after it are emitted last to
+// first, so that what a block knows takes a round of its own to reach the
+// next: past 20 rounds nothing is certain.
+#test(10)[true]
+#test(25)[false]
+fun widens_before(n: int32) -> bool {
+    var chain = ""
+    for k in 0..n { chain = chain + f"L{n + 3 - k}: jmp " + (if k == 0 { "L1" } else { f"L{n + 4 - k}" }) + "; " }
+    let f = ir_of(filled(f"$0 int; $1 int; L0: jmp L1; {chain}L1: LESS; br %t3, L2, L3; L2: STEP; jmp L4; L3: ret"))
+    return ir_changes(f, widen_counters(f)) != ""
+}
+
+#test("L0: jmp L1; L1: ret")[false]
+#test("L0: jmp L0")[true] // onto itself
+#test("L0: jmp L2; L2: jmp L1; L1: ret")[false] // the order counts, not the numbers
+#test("L0: jmp L2; L2: ret; L1: br %t0, L2, L1")[true]
+fun loops(src: str) -> bool { return has_loop(ir_of(src)) }
