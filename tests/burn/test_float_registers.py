@@ -111,6 +111,64 @@ fun main() {
 }
 """
 
+# negations and conversions to integers (MYLA-2080): `every` gives a value `as`
+# each integer type, from a float64 and a float32
+_INTS = ["int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64"]
+_CONVERSIONS = """import std.math as math
+from std.math import to_bits
+
+fun negated(xs: [float64]) -> float64 {
+    var s = 0.0
+    for x in xs { s = s * 0.5 + -x }
+    return s
+}
+fun negated32(xs: [float32]) -> float32 {
+    var s = 0.0f32
+    for x in xs { s = s * 0.5f32 + -x }
+    return s
+}
+fun whole(xs: [float64]) -> int64 {
+    var s: int64 = 0
+    for x in xs { s += x as int64 }
+    return s
+}
+fun whole32(xs: [float64]) -> int64 {
+    var s: int64 = 0
+    for x in xs { s += x as int32 as int64 }
+    return s
+}
+fun every(x: float64) -> str {
+    let y = x as float32
+    return f"{EVERY64} | {EVERY32}"
+}
+// a value that a call leaves in a callee-saved register or a cell
+fun kept(x: float64, y: float32) -> str {
+    let before = every(x)
+    return f"{-x} {-y} {to_bits(-x)} {x as int32} {y as uint8} {before.len()}"
+}
+
+fun main() {
+    print(negated([1.5, -2.25, 0.0, 1.0e300]))
+    print(negated32([1.5f32, -2.25f32, 3.0f32]))
+    print(whole([1.9, -2.9, 1.0e19, -1.0e19, 0.0 / 0.0]))
+    print(whole32([1.9, -2.9, 1.0e19, -3.0e9, 0.0 / 0.0]))
+    print(to_bits(-0.0) != to_bits(0.0))
+    for bits in [7, 8, 15, 16, 31, 32, 53, 63, 64] {
+        let p = math.pow(2.0, bits as float64)
+        for v in [p, p - 1.0, p - 0.5, p + 0.5, p + 1.0, p * 1.5, p * (1.0 - 1.0 / 4503599627370496.0)] {
+            print(every(v))
+            print(every(-v))
+            print(kept(v, v as float32))
+        }
+    }
+    for v in [0.0, -0.0, 0.5, -0.5, 0.999, -0.999, 1.0, -1.0, 5.0e-324, 1.0e308, -1.0e308, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0] {
+        print(every(v))
+        print(kept(v, v as float32))
+    }
+}
+"""
+_CONVERSIONS = _CONVERSIONS.replace("EVERY64", "} {".join(f"x as {t}" for t in _INTS)).replace("EVERY32", "} {".join(f"y as {t}" for t in _INTS))
+
 
 def _function(asm: str, name: str) -> str:
     m = re.search(rf"^myla_{name}:\n(.*?)(?=^myla_\w+:|\Z)", asm, re.S | re.M)
@@ -183,6 +241,29 @@ class FloatRegisters(unittest.TestCase):
         ran = subprocess.run([myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual((native.stdout, native.returncode), (ran.stdout, 0))
         self.assertEqual(ran.stdout, "29.142857\n")
+
+    def test_negations_and_conversions_to_integers_stay_in_xmm_registers(self):
+        # MYLA-2080: each turn moved the float to %rax and back
+        path = self.write("conversions.my", _CONVERSIONS)
+        asm = subprocess.run([selfhost_tool("gen_main"), path, STDLIB_ROOT], capture_output=True, text=True,
+                             check=True).stdout
+        for name in ("negated", "negated32", "whole", "whole32"):
+            with self.subTest(function=name):
+                body = _function(asm, name).split("\tret\n")[0]
+                self.assertNotRegex(body, r"movq %xmm\d+, %rax\n(?!\.L\w+_ret:)")
+                self.assertNotRegex(body, r"movq %r\w+, %xmm")
+        # a value in range is converted, compared with itself, and done
+        self.assertRegex(_function(asm, "whole32").split("\tret\n")[0], r"cvttsd2si %xmm0, %rax\n\tmovq %rax, %rcx\n\tmovslq %eax, %rax\n\tcmpq %rcx, %rax\n\tje ")
+        myla = selfhost_tool("main")
+        ran = subprocess.run([myla, "interp", path, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        self.assertEqual((ran.stderr, ran.returncode), ("", 0))
+        exe = os.path.join(self.tmp.name, "conversions")
+        for mode in ([], ["--checked"], ["-g"]):
+            subprocess.run([myla, "build", path, "-o", exe, "--stdlib", STDLIB_ROOT, *mode], check=True)
+            self.assertEqual(subprocess.run([exe], capture_output=True, text=True).stdout, ran.stdout, mode)
+        lines = ran.stdout.splitlines()
+        self.assertEqual(lines[:6], ["-1e300", "-2.25", "-2", "-2", "true", " | ".join(["127" + " 128" * 7] * 2)])
+        self.assertEqual(lines[-2], " | ".join(["0 0 0 0 0 0 0 0"] * 2))           # NaN
 
     def test_floats_print_the_same_natively_and_interpreted(self):
         path = self.write("floats.my", _PROGRAM)

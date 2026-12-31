@@ -891,14 +891,23 @@ impl CodeGen {
                 self.store_temp(d, temp_base)
             },
             Inst.Un(d, op, t, a) => {
+                if op == "-" && is_float(t) && self.emit_float_neg(d, t, a, temp_base) { return }
                 self.load_temp(a, "rax", temp_base)
                 self.emit_unary(op, t)
                 self.store_temp(d, temp_base)
             },
             Inst.Cast(d, src, tgt, a) => {
                 if self.emit_to_float(d, src, tgt, a, temp_base) { return }
-                self.load_temp(a, "rax", temp_base)
-                self.emit_cast(src, tgt)
+                if is_float(src) {
+                    // (a float32 widened, which is exact)
+                    self.uses_float = true
+                    self.move_float(a, "%xmm0", temp_base)
+                    if is_tfloat32(src) { self.emit("cvtss2sd %xmm0, %xmm0") }
+                    self.float_to_int(tgt)
+                } else {
+                    self.load_temp(a, "rax", temp_base)
+                    self.emit_cast(src, tgt)
+                }
                 self.store_temp(d, temp_base)
             },
             Inst.Call(d, name, args) => {
@@ -3259,6 +3268,20 @@ impl CodeGen {
         return true
     }
 
+    // The negated float `a` of the type `t` into `d`, in an %xmm register, its
+    // sign bit turned by a mask from the constant pool; false when neither is in
+    // one, which a general register does as well.
+    fun emit_float_neg(var self, d: int32, t: Type, a: int32, temp_base: int32) -> bool {
+        let home = self.xmm_home(d)
+        if home == "" && self.xmm_home(a) == "" && !self.held_in_xmm0(a) { return false }
+        self.uses_float = true
+        let at = if home != "" { home } else { "%xmm0" }
+        self.move_float(a, at, temp_base)
+        self.emit(format("xorpd {}(%rip), {}", self.fconst_label(if is_tfloat32(t) { SIGN32 } else { SIGN64 }), at))
+        if home == "" { self.xmm_result(d, temp_base) }
+        return true
+    }
+
     // The float temporary `t` into the %xmm register `xmm`.
     fun move_float(var self, t: int32, xmm: str, temp_base: int32) {
         let r = self.xmm_in(t, xmm, temp_base)
@@ -3289,7 +3312,9 @@ impl CodeGen {
         if self.fconst_labels.contains(bits) { return self.fconst_labels[bits] }
         let lab = format(".Lfc{:x}", bits as uint64)
         self.fconst_labels[bits] = lab
-        self.rodata.push(format("\t.p2align 3\n{}:\n\t.quad {}", lab, bits))
+        // (the masks of a sign are operands of 16 bytes, aligned to them)
+        if bits == SIGN64 || bits == SIGN32 { self.rodata.push(format("\t.p2align 4\n{}:\n\t.quad {}, 0", lab, bits)) }
+        else { self.rodata.push(format("\t.p2align 3\n{}:\n\t.quad {}", lab, bits)) }
         return lab
     }
 
@@ -3545,6 +3570,10 @@ fun x86_registers(frame: bool, vectors: bool) -> Registers {
 // compiling itself, 4 and 12 ran equally fast and 12 ran 1.6% fewer
 // instructions, 40 was slower).
 const REG_MIN_USE: int64 = 4
+
+// The sign bits of a float64 and a float32.
+const SIGN64: int64 = -9223372036854775808
+const SIGN32: int64 = 2147483648
 
 // Below it a constant index's offset in its list is part of the operand,
 // whose offset is a signed 32-bit number.
