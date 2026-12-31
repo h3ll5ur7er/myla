@@ -59,8 +59,8 @@ GROUPS = {
     # with a Vietnamese engine is test_ui_input_method's
     "burn": Group(["gdb", "lldb", *CLANG, "llvm", *DESKTOP],
                   ["gdb", "lldb", "an instruction counter", "ibus-daemon", "ibus-unikey", *CLANG_TOOLS, *LLVM_TOOLS, *DESKTOP_TOOLS,
-                   "weston", "sway", "swaymsg", "labwc", "grim", "wl-copy", "wl-paste"],
-                  ["weston", "sway", "labwc", "mutter", "grim", "wl-clipboard", "libxkbcommon0", "xkb-data",
+                   "weston", "sway", "swaymsg", "labwc", "mutter", "pipewire", "grim", "wl-copy", "wl-paste"],
+                  ["weston", "sway", "labwc", "mutter", "pipewire", "grim", "wl-clipboard", "libxkbcommon0", "xkb-data",
                    "valgrind", "ibus", "ibus-unikey"]),
     # test_window_wayland's compositors run on x86-64 only; mutter is one of
     # test_window_bare's window managers too
