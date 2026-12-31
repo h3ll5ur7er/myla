@@ -2,7 +2,7 @@
 id: MYLA-227
 title: "Generic bodies checked against their trait bounds"
 type: feature
-status: review
+status: done
 priority: low
 labels: [language, generics, traits]
 ---

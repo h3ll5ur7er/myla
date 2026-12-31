@@ -4,7 +4,7 @@
 // A text's place is decided by its letters without their accents and case,
 // numbers in it by their value; where two texts are the same so far, by
 // their accents, then small letters go before capitals. `key` writes all that as one string,
-// whose byte order is the order (MYLA-1654):
+// whose byte order is the order:
 //
 //     letters \0 accents \0 capitals \0 the text
 //
