@@ -254,6 +254,29 @@ def _function(asm: str, name: str) -> str:
     return m.group(1)
 
 
+LEAVES = """struct P { x: int64, y: int64, z: int64 }
+fun total(xs: [int64], k: int64) -> int64 {
+    var s = k
+    for x in xs { s = s + x }
+    return s
+}
+fun hash(a: int64, b: int64, c: int64, d: int64) -> int64 {
+    var h = a
+    while h > 0 { h = (h ^ b) * 31 - d }
+    return h + c + a
+}
+fun area(p: P, q: P) -> int64 {
+    if p.x == q.x { return p.z - q.z }
+    return (p.x - q.x) * (p.y - q.y)
+}
+fun main() {
+    print(total([1, 2, 3], 4))
+    print(hash(5, 5, 1, 7))
+    print(area(P { x: 1, y: 2, z: 3 }, P { x: 5, y: 5, z: 6 }))
+    print(area(P { x: 1, y: 2, z: 3 }, P { x: 1, y: 5, z: 6 }))
+}
+"""
+
 # MYLA-253: parameters a `become` passes on borrowed
 APPLY_TAIL = """fun add(a: int, b: int) -> int {
     return a + b
@@ -399,6 +422,23 @@ class RegisterArguments(unittest.TestCase):
         self.assertIn("popq 16(%rbp)", body)
         # through a function value: the frame left, the code jumped to
         self.assertRegex(_function(asm, "relay"), r"popq 16\(%rbp\)\n\tleave\n\tjmp \*%r11")
+
+    def test_a_leaf_leaves_its_parameters_where_they_came(self):
+        # MYLA-2604: what nothing calls over stays in its argument's register,
+        # and so does the variable a loop or a sum starts from. (%rdx and %rcx
+        # are x86-64's scratch registers: a parameter there moves.)
+        self.write("leaf", LEAVES)
+        for target, moved, bounds in (("x86_64-linux", r"movq %r(di|si|8|9), %r(1|b|[89])", {"total": 9, "hash": 13, "area": 13}),
+                                      ("aarch64-linux", r"mov x[1-9]\d*, x[0-7]\n", {"total": 12, "hash": 11, "area": 15})):
+            asm = subprocess.run([selfhost_tool("gen_main"), os.path.join(self.tmp.name, "leaf.my"), STDLIB_ROOT, "--no-inline", "--target", target],
+                                 capture_output=True, text=True, check=True).stdout
+            for name, most in bounds.items():
+                with self.subTest(target=target, function=name):
+                    body = _function(asm, name).split("_ret:")[0]
+                    self.assertLessEqual(len(re.findall(r"^\t[a-z]", body, re.M)), most, body)
+                    if name != "hash":      # (which changes a copy of one it reads again)
+                        self.assertNotRegex(body, moved)
+        self.same("leaf", LEAVES, "10\n-1\n12\n-3\n")
 
     def test_become_passes_its_parameters_on(self):
         # MYLA-253: a parameter the caller holds (a function value, a string,

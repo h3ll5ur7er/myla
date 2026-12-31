@@ -2859,6 +2859,9 @@ impl CodeGen {
                             if hint[nt + sl] < 0 { hint[nt + sl] = x }
                             hint[x] = nt + sl
                         }
+                        // (a variable read right into another: a parameter
+                        // that a loop runs over, or that starts a sum)
+                        if cand[nt + sl] && src_slot[x] >= 0 && src_slot[x] != sl && cand[nt + src_slot[x]] && hint[nt + sl] < 0 { hint[nt + sl] = nt + src_slot[x] }
                     },
                     // a conversion is often nothing but a copy
                     Inst.Cast(d, src, tgt, a) => { if rf.first != "" && cand[d] && cand[a] && hint[d] < 0 { hint[d] = a } },
@@ -2866,9 +2869,9 @@ impl CodeGen {
                 }
             }
         }
-        // per value, the register it comes in or leaves in, where `rf` has
-        // one for both (`first`, MYLA-1021): a parameter's, a call's result,
-        // what the function returns
+        // per value, the register it comes in or leaves in: a parameter's
+        // (MYLA-2604), and where `rf` has one for both (`first`, MYLA-1021) a
+        // call's result and what the function returns
         var near: [str] = []
         while near.len() < nv { near.push("") }
         if rf.first != "" {
@@ -2879,12 +2882,10 @@ impl CodeGen {
                     if d >= 0 { near[d] = rf.first }
                 }
             }
-            i = 0
-            while i < f.slots.len() {
-                let w = f.slots[i].word
-                if w >= 0 && w < rf.words.len() { near[nt + i] = rf.words[w] }
-                i = i + 1
-            }
+        }
+        for i in 0..f.slots.len() {
+            let w = f.slots[i].word
+            if w >= 0 && w < rf.words.len() { near[nt + i] = rf.words[w] }
         }
         var hnext: [int32] = []
         // per holder, its first range not over yet at the scan's point

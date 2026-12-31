@@ -152,8 +152,8 @@ INSTRUCTIONS = [("x.rotate_left(7)", "uint32", r"roll \$7,", r"ror w\d+, w\d+, #
                 ("x.count_ones() as int64", "int64", "", r"cnt v0\.8b"),
                 # the comparison sets the flags for the choice, which is made in
                 # the register where the result is wanted
-                ("x.select(x < 100, 100)", "int32", r"cmpq \$100, (%\w+)\n\t(.*\n\t)?cmovgeq? ", r"cmp x\d+, #100\n\t(mov .*\n\t)?csel x\d+, x\d+, x\d+, lt"),
-                ("x.select(x != 7, 9) as int64", "uint8", r"cmpq \$7, (%\w+)\n\t(.*\n\t)?cmoveq? ", r"cmp x\d+, #7\n\t(mov .*\n\t)?csel x\d+, x\d+, x\d+, ne")]
+                ("x.select(x < 100, 100)", "int32", r"cmpq \$100, (%\w+)\n\t(.*\n\t)?(cmovgeq? |cmovlq? \1)", r"cmp x\d+, #100\n\t(mov .*\n\t)?csel x\d+, x\d+, x\d+, lt"),
+                ("x.select(x != 7, 9) as int64", "uint8", r"cmpq \$7, (%\w+)\n\t(.*\n\t)?(cmoveq? |cmovneq? \1)", r"cmp x\d+, #7\n\t(mov .*\n\t)?csel x\d+, x\d+, x\d+, ne")]
 
 # a call of one of the methods' own
 BODY = r"\bmyla_u?int\d+\.\w+"
