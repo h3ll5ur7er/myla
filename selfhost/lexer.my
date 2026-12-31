@@ -1696,9 +1696,10 @@ fun lexed(src: str) -> Lexer {
 // The tokens of `src` whose identifiers may hold `$`, as the loader's
 // qualified names do (`std$data$json$Json`): for source the checker writes
 // against the linked program (`#derive(Json)`, MYLA-385).
-#test("std$data$json$Json.Null")[Ok([Token { kind: TokenKind.IDENT, lexeme: "std$data$json$Json", line: 1, column: 1, eline: 1, ecol: 19, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.DOT, lexeme: ".", line: 1, column: 19, eline: 1, ecol: 20, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.IDENT, lexeme: "Null", line: 1, column: 20, eline: 1, ecol: 24, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 24, eline: 1, ecol: 24, ival: 0, suffix: "", big: "" }])]
-pub fun lex_qualified(src: str) -> Result<[Token], Diag> {
+#test("std$data$json$Json.Null", false)[Ok([Token { kind: TokenKind.IDENT, lexeme: "std$data$json$Json", line: 1, column: 1, eline: 1, ecol: 19, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.DOT, lexeme: ".", line: 1, column: 19, eline: 1, ecol: 20, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.IDENT, lexeme: "Null", line: 1, column: 20, eline: 1, ecol: 24, ival: 0, suffix: "", big: "" }, Token { kind: TokenKind.EOF, lexeme: "", line: 1, column: 24, eline: 1, ecol: 24, ival: 0, suffix: "", big: "" }])]
+pub fun lex_qualified(src: str, skip_tests: bool) -> Result<[Token], Diag> {
     var lx = new_lexer(src)
+    lx.skip_tests = skip_tests
     lx.qualified = true
     let toks = lx.run()
     return match lx.err {

@@ -4187,6 +4187,25 @@ pub fun parse_source_with(src: str, first_id: int32, skip_tests: bool) -> Result
     }
 }
 
+// `parse_source_with` for text the toolchain made of a file, a test harness:
+// it names what other modules declare as the checker does
+// (`std$fs$IoError`), so that it reaches a type its module doesn't export.
+#test("fun f(x: m$T) -> n$E { return n$E.A }", 0, false)[""]
+#test("fun f( {", 0, false)["1:8 expected parameter name, found '{'"]
+fun generated_error(src: str, first_id: int32, skip_tests: bool) -> str {
+    return match parse_generated(src, first_id, skip_tests) {
+        Ok(p) => "",
+        Err(ds) => f"{ds[0].line}:{ds[0].col} {ds[0].msg}",
+    }
+}
+
+pub fun parse_generated(src: str, first_id: int32, skip_tests: bool) -> Result<Parsed, [Diag]> {
+    return match lex_qualified(src, skip_tests) {
+        Ok(toks) => parse_ids_with(toks, first_id, skip_tests),
+        Err(d) => Err([d]),
+    }
+}
+
 // An implicit module's `src` parsed, node ids from `first_id` (MYLA-359):
 // without its `#test` cases, and its functions' bodies left for later,
 // each an empty block with the site `parse_body` reads it from; with the
@@ -4287,7 +4306,7 @@ pub fun parses_qualified(src: str, first_id: int32) -> bool {
 #test("const A: std$io$T = 1", 0)[Ok(Parsed { program: Program { decls: [Decl { id: 2, line: 1, col: 1, sp: SrcSpan { sline: 1, scol: 1, eline: 1, ecol: 22 }, kind: DeclKind.ConstDecl("A", TypeExpr { id: 0, line: 1, col: 10, sp: SrcSpan { sline: 1, scol: 10, eline: 1, ecol: 18 }, kind: TypeKind.TRef("std$io$T", []) }, Expr { id: 1, line: 1, col: 21, sp: SrcSpan { sline: 1, scol: 21, eline: 1, ecol: 22 }, kind: ExprKind.IntLit(1, None, false, "") }, [], false) }] }, next_id: 3 })] // names with `$`, as the loader writes them
 #test("fun (", 0)[Err(Diag { kind: "parse error", line: 1, col: 5, sp: SrcSpan { sline: 1, scol: 5, eline: 1, ecol: 6 }, msg: "expected function name, found '('" })]
 pub fun parse_qualified(src: str, first_id: int32) -> Result<Parsed, Diag> {
-    return match lex_qualified(src) {
+    return match lex_qualified(src, false) {
         Ok(toks) => match parse_ids_with(toks, first_id, true) {
             Ok(p) => Ok(p),
             Err(ds) => Err(ds[0]),
