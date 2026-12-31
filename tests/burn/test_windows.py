@@ -2373,6 +2373,14 @@ class HostModules(unittest.TestCase):
             fh.write('import std.i18n as i18n\n\nfun main() {\n    let l = i18n.system_locales()\n    print("asked")\n}\n')
         self.assertEqual(self.myla("interp", "l.my"), ("asked\n", "", 0))
 
+    def test_interp_asks_the_system_for_a_zone(self):
+        # as for its languages: `zone_data` reads raw memory (MYLA-1639)
+        with open(os.path.join(self.tmp, "z.my"), "w", encoding="utf-8") as fh:
+            fh.write('import std.time as time\nimport std.time.zone as zone\n\nfun main() {\n'
+                     '    let z = zone.named("Eastern Standard Time").expect("Windows has it")\n'
+                     '    print(z.at(time.from_unix_ns(1780000000000000000)))\n}\n')
+        self.assertEqual(self.myla("interp", "z.my"), ("2026-05-28T16:26:40-04:00\n", "", 0))
+
     def test_test_interpreted(self):
         self.assertEqual(self.myla("test", "t.my"), ("PASS  up #1\nPASS  under_temp #1\n\n2/2 passed.\n", "", 0))
 

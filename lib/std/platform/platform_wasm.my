@@ -854,6 +854,13 @@ pub fun locale_names() -> [str] {
     return []
 }
 
+// The rules of the time zone `name`, or of the system's own for "", for
+// std.time.zone where the system keeps no database of TZif files
+// (MYLA-1639): a page's host makes such files, and WASI's has them or nothing.
+pub fun zone_data(name: str) -> (str, [int64]) {
+    return ("", [])
+}
+
 // --- sockets (MYLA-346): none ------------------------------------------------------
 // WASI preview 1 has no sockets: every call fails with UNSUPPORTED, which std.net
 // reports as `Unsupported`, and there is no system configuration to read.

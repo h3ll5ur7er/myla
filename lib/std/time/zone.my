@@ -1,0 +1,825 @@
+// std.time.zone — time zones: the system's own, those of its database by
+// name, and what their clocks show.
+//
+// - A `Zone` says how far its clocks are from UTC at any moment: `at` gives
+//   a moment's date and time there, `from_local` and `readings` the moment
+//   of a date and time there. It is a value, read once: keep it rather than
+//   asking for it again.
+// - `local` is the system's zone, `named` one of the database's
+//   (`Europe/Zurich`), `utc` and `fixed` need no system.
+// - No table of zones is in a program: the data is the system's, TZif files
+//   (RFC 9636) in `/usr/share/zoneinfo` or the folder TZDIR names, and on
+//   Windows its registry's rules, by year. A web page's host makes such
+//   files of what the browser knows (tools/wasm/visitor.mjs).
+// - The changes of a zone are a list up to some year and a rule for the
+//   years after it, a file's last line in the form of POSIX's TZ
+//   (`CET-1CEST,M3.5.0,M10.5.0/3`), which is also read from TZ itself.
+
+import .time as time
+from .time import DateTime, Zoned
+import ..fs as fs
+import ..process as process
+import ..bytes as bytes_m
+import ..platform as os
+import ..platform.path_style as style // `WINDOWS`
+import ..str as str_m // `find`, `contains`, `starts_with`
+import ..option as option_m // `unwrap_or`
+
+// Why there is no such zone.
+#derive(Eq)
+pub enum ZoneError {
+    // the system has a database, and no zone of this name
+    Unknown(str),
+    // the system has no database: `named` finds nothing but `UTC`
+    NoDatabase,
+    // the zone's data can't be read: its name and the reason
+    Invalid(str, str),
+}
+
+impl ZoneError {
+    // The reason in words.
+    #test(ZoneError.Unknown("Europe/Zürich"))["no time zone 'Europe/Zürich'"]
+    #test(ZoneError.Invalid("X", "it isn't a TZif file"))["the time zone 'X' can't be read: it isn't a TZif file"]
+    fun message(self) -> str {
+        return match self {
+            Unknown(name) => f"no time zone '{name}'"
+            NoDatabase => "this system has no time zone database (TZDIR may name a folder with one)"
+            Invalid(name, why) => f"the time zone '{name}' can't be read: {why}"
+        }
+    }
+}
+
+impl Format for ZoneError {
+    fun format(self, spec: str) -> str {
+        return self.message()
+    }
+}
+
+// The moments a date and time in a zone may mean.
+#derive(Eq)
+pub enum Readings {
+    // the one it is
+    Once(Zoned),
+    // the clocks went back over it: the first and the second time round
+    Twice(Zoned, Zoned),
+    // the clocks were put forward past it: the moment the clocks of after
+    // the change would show it, and the one those of before it would. 02:30,
+    // when they go from 2 to 3, is what was 01:30 and what is 03:30
+    Never(Zoned, Zoned),
+}
+
+// A clock a zone has for a time: seconds ahead of UTC, and its name.
+#derive(Eq)
+struct Kind {
+    offset: int,
+    abbreviation: str,
+}
+
+// How a rule gives a day of each year.
+#derive(Eq)
+enum Day {
+    Week(int, int, int) // month, week (5 the last one), weekday (0 Sunday)
+    Counted(int)        // of the year from 0, a February 29th counted
+    Fixed(int)          // of the year from 1, a February 29th never counted
+    Date(int, int)      // month, day
+}
+
+// A change of each year: its day, and the seconds after midnight on the
+// clock until then (from -167 to 167 hours).
+#derive(Eq)
+struct Change {
+    day: Day,
+    seconds: int,
+}
+
+// The other clock of a rule, and its first and last moment each year.
+#derive(Eq)
+struct Summer {
+    kind: Kind,
+    start: Change,
+    end: Change,
+}
+
+// The clocks of every year.
+#derive(Eq)
+struct Rule {
+    standard: Kind,
+    summer: Option<Summer>,
+}
+
+// A zone's clocks: `named` and `local` give one.
+#derive(Eq)
+pub struct Zone {
+    // the database's name, `Europe/Zurich` (Windows' own on Windows), an
+    // offset for `fixed`, or `local` where the system doesn't say
+    name: str,
+    // the changes in Unix seconds, ascending, and which of `kinds` starts
+    // at each; the first of `kinds` is from before them all
+    priv changes: [int64],
+    priv which: [int],
+    priv kinds: [Kind],
+    // from the last change on; without one the last change's kind stays
+    priv rule: Option<Rule>,
+}
+
+// A stretch of time with one clock, from `since` to before `until`.
+struct Span {
+    kind: Kind,
+    since: int64,
+    until: int64,
+}
+
+// Before and after every moment there is.
+const PAST: int64 = -4611686018427387904
+const FUTURE: int64 = 4611686018427387904
+const DAY: int64 = 86400
+// no clock is further from UTC (RFC 9636: 25 and 26 hours)
+const MOST: int64 = 93600
+
+// UTC as a zone.
+pub fun utc() -> Zone {
+    return constant("UTC", Kind { offset: 0, abbreviation: "UTC" })
+}
+
+// A zone always `seconds` ahead of UTC (behind it when negative), named by
+// its offset, `+01:00`. More than a day either way is a runtime error.
+#track_caller
+pub fun fixed(seconds: int) -> Zone {
+    if seconds <= -86400 || seconds >= 86400 {
+        panic(f"zone.fixed: {seconds} seconds are more than a day")
+    }
+    let k = plain_kind(seconds)
+    return constant(k.abbreviation, k)
+}
+
+fun constant(name: str, kind: Kind) -> Zone {
+    return Zone { name: name, changes: [], which: [], kinds: [kind], rule: None }
+}
+
+// A clock named by its offset.
+#test(3600)[Kind { offset: 3600, abbreviation: "+01:00" }]
+fun plain_kind(offset: int) -> Kind {
+    return Kind { offset: offset, abbreviation: moment(0).at_offset(offset).abbreviation }
+}
+
+// The time in UTC `secs` seconds after 1970, in any year.
+#test(86400i64)[DateTime { year: 1970, month: 1, day: 2, hour: 0, minute: 0, second: 0, nanosecond: 0 }]
+fun moment(secs: int64) -> DateTime {
+    let days = floor_div(secs, DAY)
+    let epoch = DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }
+    // whole days beyond an `int`'s seconds, one leap of the calendar's 400
+    // years at a time
+    let eras = floor_div(days, 146097)
+    var t = epoch
+    t.year += (eras * 400) as int
+    t.day += (days - eras * 146097) as int
+    return t.at_offset((secs - days * DAY) as int, "-").local
+}
+
+#test(-1i64, 86400i64)[-1i64]
+#test(86400i64, 86400i64)[1i64]
+fun floor_div(a: int64, b: int64) -> int64 {
+    let q = a / b
+    return if a % b < 0 { q - 1 } else { q }
+}
+
+impl Zone {
+    // The clock here at the moment `t` (a time in UTC): what time it is.
+    #test(utc(), DateTime { year: 2026, month: 12, day: 24, hour: 18, minute: 0, second: 0, nanosecond: 0 })[DateTime { year: 2026, month: 12, day: 24, hour: 18, minute: 0, second: 0, nanosecond: 0 }.at_offset(0, "UTC")]
+    fun at(self, t: DateTime) -> Zoned {
+        let k = self.span_at(t.to_unix()).kind
+        return t.at_offset(k.offset, k.abbreviation)
+    }
+
+    // The moment the clocks here show `local`. Where they show it twice, the
+    // first of the two; where they skip it, as long after the change as it
+    // would have been: 02:30 on the night the clocks go from 2 to 3 is
+    // 03:30. `readings` tells these apart.
+    fun from_local(self, local: DateTime) -> Zoned {
+        return match self.readings(local) {
+            Once(z) => z
+            Twice(first, second) => first
+            Never(earlier, later) => later
+        }
+    }
+
+    // Every moment the clocks here show `local`: one, two where they go
+    // back over it, or none where they are put forward past it.
+    fun readings(self, local: DateTime) -> Readings {
+        let c = local.to_unix()
+        var found: [Kind] = []
+        // the clocks on both sides of a gap that `local` is in
+        var before = plain_kind(0)
+        var after: Option<Kind> = None
+        var s = self.span_at(c - MOST)
+        while true {
+            let u = c - s.kind.offset as int64
+            if u >= s.until {
+                before = s.kind
+            } else if u >= s.since {
+                found.push(s.kind)
+            } else if after == None {
+                after = Some(s.kind)
+            }
+            if s.until > c + MOST {
+                break
+            }
+            s = self.span_at(s.until)
+        }
+        if found.len() == 0 {
+            return Readings.Never(self.at(utc_of(local, after.unwrap_or(before))), self.at(utc_of(local, before)))
+        }
+        let first = found[0]
+        let last = found[^1]
+        let a = utc_of(local, first).at_offset(first.offset, first.abbreviation)
+        if found.len() == 1 {
+            return Readings.Once(a)
+        }
+        return Readings.Twice(a, utc_of(local, last).at_offset(last.offset, last.abbreviation))
+    }
+
+    // The stretch with one clock that the moment `t` is in. Its ends may be
+    // changes of the name only, or of nothing.
+    fun span_at(self, t: int64) -> Span {
+        let n = self.changes.len()
+        if n > 0 && t < self.changes[0] {
+            return Span { kind: self.kinds[0], since: PAST, until: self.changes[0] }
+        }
+        if n == 0 || t >= self.changes[n - 1] {
+            let since = if n == 0 { PAST } else { self.changes[n - 1] }
+            return match self.rule {
+                Some(r) => {
+                    var s = r.span_at(t)
+                    if s.since < since {
+                        s.since = since
+                    }
+                    s
+                }
+                None => Span { kind: if n == 0 { self.kinds[0] } else { self.kinds[self.which[n - 1]] }, since: since, until: FUTURE }
+            }
+        }
+        // changes[lo] <= t < changes[hi]
+        var lo = 0
+        var hi = n - 1
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2
+            if self.changes[mid] <= t {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        return Span { kind: self.kinds[self.which[lo]], since: self.changes[lo], until: self.changes[hi] }
+    }
+}
+
+// The moment, in UTC, that a clock of `k` shows `local`.
+fun utc_of(local: DateTime, k: Kind) -> DateTime {
+    return local.at_offset(-k.offset, "-").local
+}
+
+impl Rule {
+    // As `Zone.span_at`.
+    fun span_at(self, t: int64) -> Span {
+        let Some(s) = self.summer else {
+            return Span { kind: self.standard, since: PAST, until: FUTURE }
+        }
+        let y = moment(t + self.standard.offset as int64).year
+        var out = Span { kind: self.standard, since: PAST, until: FUTURE }
+        for year in y - 1..y + 2 {
+            let start = (s.start.in_year(year) - self.standard.offset as int64, s.kind)
+            let end = (s.end.in_year(year) - s.kind.offset as int64, self.standard)
+            // in order; a year of summer time ends at the moment the next
+            // one starts, which then counts
+            for (at, kind) in if start.0 <= end.0 { [start, end] } else { [end, start] } {
+                if at <= t {
+                    out = Span { kind: kind, since: at, until: FUTURE }
+                } else if at < out.until {
+                    out.until = at
+                }
+            }
+        }
+        return out
+    }
+}
+
+impl Change {
+    // The change of `year` on the clock until then, as if that were UTC.
+    #test(Change { day: Day.Week(3, 5, 0), seconds: 7200 }, 2026)[1774749600i64]  // March 29th, 02:00
+    #test(Change { day: Day.Week(3, 5, 0), seconds: 7200 }, 2024)[1711850400i64]  // March 31st
+    #test(Change { day: Day.Week(11, 1, 0), seconds: 0 }, 2026)[1793491200i64]    // November 1st, a Sunday
+    #test(Change { day: Day.Week(10, 4, 4), seconds: 0 }, 2026)[1792627200i64]    // October 22nd
+    #test(Change { day: Day.Fixed(59), seconds: 0 }, 2024)[1709078400i64]         // February 28th
+    #test(Change { day: Day.Fixed(60), seconds: 0 }, 2024)[1709251200i64]         // March 1st, leap year or not
+    #test(Change { day: Day.Fixed(60), seconds: 0 }, 2023)[1677628800i64]
+    #test(Change { day: Day.Counted(59), seconds: 0 }, 2024)[1709164800i64]       // February 29th
+    #test(Change { day: Day.Counted(59), seconds: 0 }, 2023)[1677628800i64]       // March 1st
+    #test(Change { day: Day.Date(3, 20), seconds: -3600 }, 2026)[1773961200i64]
+    fun in_year(self, year: int) -> int64 {
+        let days = match self.day {
+            Week(month, week, weekday) => {
+                let first = day_number(year, month, 1)
+                // 1970-01-01 was a Thursday
+                let w = first + 4 - floor_div(first + 4, 7) * 7
+                var d = (weekday as int64 - w + 7) % 7 + (week as int64 - 1) * 7
+                while d >= time.days_in_month(year, month) as int64 {
+                    d -= 7
+                }
+                first + d
+            }
+            Counted(n) => day_number(year, 1, 1) + n as int64
+            Fixed(n) => day_number(year, 1, 1) + n as int64 - (if n >= 60 && time.is_leap_year(year) { 0i64 } else { 1i64 })
+            Date(month, day) => day_number(year, month, day)
+        }
+        return days * DAY + self.seconds as int64
+    }
+}
+
+// The days from 1970-01-01 to a date.
+#test(1970, 1, 2)[1i64]
+fun day_number(year: int, month: int, day: int) -> int64 {
+    return DateTime { year: year, month: month, day: day, hour: 0, minute: 0, second: 0, nanosecond: 0 }.to_unix() / DAY
+}
+
+// --- the system's zones ---------------------------------------------------------
+
+// The zone `name` of the system's database, `Europe/Zurich`, or `UTC`, which
+// is always there. The database is the folder of TZif files that TZDIR
+// names, or the system's own; on Windows its own zones are found too, by
+// their names there, `W. Europe Standard Time`.
+pub fun named(name: str) -> Result<Zone, ZoneError> {
+    if name == "UTC" {
+        return Ok(utc())
+    }
+    if plain_name(name) {
+        for folder in folders() {
+            let path = folder + "/" + name
+            if fs.is_file(path) {
+                return read_file(name, path)
+            }
+        }
+        if let Some(z) = windows_zone(name) {
+            return Ok(z)
+        }
+    }
+    for folder in folders() {
+        if fs.is_dir(folder) {
+            return Err(ZoneError.Unknown(name))
+        }
+    }
+    return Err(ZoneError.NoDatabase)
+}
+
+// The system's zone: the one TZ names, or else the one the system is set
+// to. TZ is a name (`Europe/Zurich`), a file or a rule
+// (`CET-1CEST,M3.5.0,M10.5.0/3`), after a `:` or not; empty, or none of
+// these, it is UTC. UTC too where the system doesn't say.
+pub fun local() -> Zone {
+    let set = process.env("TZ")
+    if let Some(value) = set {
+        let tz = if value.starts_with(":") { value[1:] } else { value }
+        if tz.starts_with("/") {
+            if let Ok(z) = read_file(name_in(tz), tz) {
+                return z
+            }
+        } else if let Ok(z) = named(tz) {
+            return z
+        }
+        if let Some(r) = parse_rule(tz) {
+            return Zone { name: tz, changes: [], which: [], kinds: [r.standard], rule: Some(r) }
+        }
+    }
+    if let Some(z) = windows_zone("") {
+        return z
+    }
+    if set == None {
+        let file = "/etc/localtime"
+        let name = name_in(fs.read_link(file).unwrap_or(""))
+        if let Ok(z) = read_file(name, file) {
+            return z
+        }
+    }
+    return utc()
+}
+
+// Whether `name` may be a file of the database: no way out of its folder.
+#test("America/Argentina/Buenos_Aires")[true]
+#test("Etc/GMT+5")[true]
+#test("W. Europe Standard Time")[true]
+#test("")[false]
+#test("/etc/passwd")[false]
+#test("../localtime")[false]
+#test("Europe/../Europe/Paris")[false]
+#test("a\\b")[false]
+#test("C:x")[false]
+fun plain_name(name: str) -> bool {
+    return name.len() > 0 && name[0] != '/' && !name.contains("..") && !name.contains("\\") && !name.contains(":") && !name.contains("\0")
+}
+
+// The database's name in the path of one of its files, or `local`.
+#test("/usr/share/zoneinfo/Europe/Zurich")["Europe/Zurich"]
+#test("../usr/share/zoneinfo/UTC")["UTC"]
+#test("/srv/clock")["local"]
+fun name_in(path: str) -> str {
+    let mark = "zoneinfo/"
+    return match path.find(mark) {
+        Some(i) => path[i + mark.len():]
+        None => "local"
+    }
+}
+
+fun folders() -> [str] {
+    let own = process.env("TZDIR").unwrap_or("")
+    if own.len() > 0 {
+        return [own]
+    }
+    if style.WINDOWS {
+        return []
+    }
+    return ["/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo", "/etc/zoneinfo"]
+}
+
+fun read_file(name: str, path: str) -> Result<Zone, ZoneError> {
+    // a device or a pipe that TZ names could have no end
+    if !fs.is_file(path) {
+        return Err(ZoneError.Invalid(name, "it isn't a file"))
+    }
+    return match fs.read_bytes(path) {
+        Ok(b) => from_tzif(name, b)
+        Err(e) => Err(ZoneError.Invalid(name, f"{e}"))
+    }
+}
+
+// --- Windows' zones -------------------------------------------------------------
+
+// The zone Windows calls `name`, or its own for "", if this is Windows.
+fun windows_zone(name: str) -> Option<Zone> {
+    let (key, rows) = os.zone_data(name)
+    if rows.len() == 0 {
+        return None
+    }
+    return Some(zone_of_years(key, rows))
+}
+
+// How many numbers `os.zone_data` gives of a year.
+const YEAR_ROW: int = 11
+
+// The zone of `os.zone_data`'s rows: the first one's clocks for the years
+// back to 1970, each row's own for its year, and the last one's for good.
+fun zone_of_years(name: str, rows: [int64]) -> Zone {
+    let n = rows.len() / YEAR_ROW
+    let last = year_rule(rows, n - 1)
+    var z = Zone { name: name, changes: [], which: [], kinds: [year_rule(rows, 0).standard], rule: Some(last) }
+    if n == 1 {
+        return z
+    }
+    let end = rows[(n - 1) * YEAR_ROW] as int
+    for year in 1970..end + 1 {
+        let row = if year < rows[0] as int { 0 } else { year - rows[0] as int }
+        let r = year_rule(rows, row)
+        // the year begins at midnight of its own clock, in summer in the
+        // south
+        let new_year = day_number(year, 1, 1) * DAY
+        let first = r.span_at(new_year - r.standard.offset as int64)
+        z.change(new_year - first.kind.offset as int64, first.kind)
+        var s = first
+        while s.until < new_year + 360 * DAY || moment(s.until + r.standard.offset as int64).year == year {
+            s = r.span_at(s.until)
+            z.change(s.since, s.kind)
+        }
+    }
+    return z
+}
+
+impl Zone {
+    // One more change, unless the clock is the same after it.
+    fun change(var self, at: int64, k: Kind) {
+        let n = self.which.len()
+        let now = if n == 0 { self.kinds[0] } else { self.kinds[self.which[n - 1]] }
+        if now == k || n > 0 && self.changes[n - 1] >= at {
+            return
+        }
+        var i = 0
+        while i < self.kinds.len() && self.kinds[i] != k {
+            i += 1
+        }
+        if i == self.kinds.len() {
+            self.kinds.push(k)
+        }
+        self.changes.push(at)
+        self.which.push(i)
+    }
+}
+
+fun year_rule(rows: [int64], row: int) -> Rule {
+    let r = rows[row * YEAR_ROW:(row + 1) * YEAR_ROW]
+    let standard = plain_kind(r[1] as int)
+    if r[3] == 0 || r[7] == 0 {
+        return Rule { standard: standard, summer: None }
+    }
+    return Rule { standard: standard, summer: Some(Summer { kind: plain_kind(r[2] as int), start: windows_change(r[3:7]), end: windows_change(r[7:11]) }) }
+}
+
+// Month, weekday, week and seconds; a week of 0 is a date, its day the
+// second number.
+#test([3i64, 0i64, 5i64, 7200i64])[Change { day: Day.Week(3, 5, 0), seconds: 7200 }]
+#test([3i64, 20i64, 0i64, 0i64])[Change { day: Day.Date(3, 20), seconds: 0 }]
+fun windows_change(r: [int64]) -> Change {
+    let day = if r[2] == 0 { Day.Date(r[0] as int, r[1] as int) } else { Day.Week(r[0] as int, r[2] as int, r[1] as int) }
+    return Change { day: day, seconds: r[3] as int }
+}
+
+// Two years' rows, the second's summer a week longer, in the north and in
+// the south, and a year whose clock is another altogether.
+#test
+fun windows_years() {
+    let north = zone_of_years("N", [
+        2006, 3600, 7200, 3, 0, 5, 7200, 10, 0, 5, 10800,
+        2007, 3600, 7200, 3, 0, 4, 7200, 11, 0, 1, 10800,
+    ])
+    assert(wall(north, 2006, 3, 26, 0, 59) == "2006-03-26T01:59:00+01:00", wall(north, 2006, 3, 26, 0, 59))
+    assert(wall(north, 2006, 3, 26, 1, 0) == "2006-03-26T03:00:00+02:00", "the first row")
+    assert(wall(north, 1980, 7, 1, 0, 0) == "1980-07-01T02:00:00+02:00", "before the rows")
+    assert(wall(north, 1960, 7, 1, 0, 0) == "1960-07-01T01:00:00+01:00", "before 1970")
+    assert(wall(north, 2007, 3, 25, 1, 0) == "2007-03-25T03:00:00+02:00", "the second row")
+    assert(wall(north, 2007, 11, 4, 0, 59) == "2007-11-04T02:59:00+02:00", "the second row's end")
+    assert(wall(north, 2007, 11, 4, 1, 0) == "2007-11-04T02:00:00+01:00", "the second row's end")
+    assert(wall(north, 2040, 11, 4, 0, 59) == "2040-11-04T02:59:00+02:00", "after the rows")
+    let south = zone_of_years("S", [
+        2006, 36000, 39600, 10, 0, 1, 7200, 4, 0, 1, 10800,
+        2007, 32400, 32400, 0, 0, 0, 0, 0, 0, 0, 0,
+    ])
+    assert(wall(south, 2006, 12, 31, 12, 59) == "2006-12-31T23:59:00+11:00", wall(south, 2006, 12, 31, 12, 59))
+    assert(wall(south, 2006, 1, 1, 0, 0) == "2006-01-01T11:00:00+11:00", "the year's start in summer")
+    assert(wall(south, 2006, 12, 31, 15, 0) == "2007-01-01T00:00:00+09:00", wall(south, 2006, 12, 31, 15, 0))
+}
+
+fun wall(z: Zone, year: int, month: int, day: int, hour: int, minute: int) -> str {
+    return f"{z.at(DateTime { year: year, month: month, day: day, hour: hour, minute: minute, second: 0, nanosecond: 0 })}"
+}
+
+// --- TZif -----------------------------------------------------------------------
+
+// The zone of a TZif file's bytes (RFC 9636, what is in
+// `/usr/share/zoneinfo`), for a program that brings its zones along. One
+// that counts leap seconds (a `right/` file) isn't read.
+pub fun from_tzif(name: str, b: [uint8]) -> Result<Zone, ZoneError> {
+    return match tzif(b) {
+        Ok(z) => {
+            var out = z
+            out.name = name
+            Ok(out)
+        }
+        Err(why) => Err(ZoneError.Invalid(name, why))
+    }
+}
+
+// A block of a file: how many of each thing its header says it has.
+struct Header {
+    version: uint8,
+    isut: int64,
+    isstd: int64,
+    leaps: int64,
+    changes: int64,
+    kinds: int64,
+    chars: int64,
+}
+
+impl Header {
+    // The bytes after the header, times taking `wide` each.
+    fun size(self, wide: int64) -> int64 {
+        return self.changes * (wide + 1) + self.kinds * 6 + self.chars + self.leaps * (wide + 4) + self.isstd + self.isut
+    }
+}
+
+fun header(b: [uint8], at: int64) -> Result<Header, str> {
+    if b.len() as int64 < at + 44 || number(b, at, 4) != 0x545a6966 {
+        return Err("it isn't a TZif file")
+    }
+    let n = (k: int64) => number(b, at + 20 + 4 * k, 4)
+    return Ok(Header { version: b[at as int + 4], isut: n(0), isstd: n(1), leaps: n(2), changes: n(3), kinds: n(4), chars: n(5) })
+}
+
+// The big-endian number of `n` bytes at `at`, signed for 8 of them.
+#test([255u8, 0u8, 1u8, 2u8], 1i64, 3)[258i64]
+#test([255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 254u8], 0i64, 8)[-2i64]
+fun number(b: [uint8], at: int64, n: int) -> int64 {
+    var v: int64 = 0
+    for k in 0..n {
+        v = (v << 8) | b[at as int + k] as int64
+    }
+    return v
+}
+
+fun tzif(b: [uint8]) -> Result<Zone, str> {
+    var at: int64 = 0
+    var wide: int64 = 4
+    var h = header(b, 0)?
+    // from version 2 on a second block has the times in 64 bits
+    if h.version >= '2' {
+        at = 44 + h.size(4)
+        wide = 8
+        h = header(b, at)?
+    }
+    at += 44
+    if b.len() as int64 < at + h.size(wide) {
+        return Err("the file is cut short")
+    }
+    if h.kinds == 0 {
+        return Err("it has no clock")
+    }
+    if h.leaps != 0 {
+        return Err("it counts leap seconds")
+    }
+    var z = Zone { name: "", changes: [], which: [], kinds: [], rule: None }
+    let which_at = at + h.changes * wide
+    let kinds_at = which_at + h.changes
+    let names_at = kinds_at + h.kinds * 6
+    for k in 0..h.changes {
+        let raw = number(b, at + k * wide, wide as int)
+        let t = if wide == 4 { raw as int32 as int64 } else { raw }
+        // the first changes of an old file may be before anything we count
+        let when = if t < PAST { PAST } else { t }
+        if k > 0 && when < z.changes[^1] {
+            return Err("its changes aren't in order")
+        }
+        let i = number(b, which_at + k, 1)
+        if i >= h.kinds {
+            return Err("a change is to no clock of it")
+        }
+        z.changes.push(when)
+        z.which.push(i as int)
+    }
+    for k in 0..h.kinds {
+        let offset = number(b, kinds_at + k * 6, 4) as int32 as int64
+        let start = number(b, kinds_at + k * 6 + 5, 1)
+        if offset <= -MOST || offset >= MOST || start >= h.chars {
+            return Err("a clock of it is damaged")
+        }
+        var end = names_at + start
+        while end < names_at + h.chars && b[end as int] != 0 {
+            end += 1
+        }
+        z.kinds.push(Kind { offset: offset as int, abbreviation: bytes_m.to_str(b[(names_at + start) as int:end as int]) })
+    }
+    if wide == 8 {
+        // the rule for later years, between two newlines
+        let start = (at + h.size(8)) as int
+        var end = start + 1
+        while end < b.len() && b[end] != '\n' {
+            end += 1
+        }
+        if start >= b.len() || b[start] != '\n' || end >= b.len() {
+            return Err("the file is cut short")
+        }
+        if end > start + 1 {
+            let text = bytes_m.to_str(b[start + 1:end])
+            z.rule = parse_rule(text)
+            if z.rule == None {
+                return Err(f"its rule '{text}' is damaged")
+            }
+        }
+    }
+    return Ok(z)
+}
+
+// --- the rule of POSIX's TZ -----------------------------------------------------
+
+// A rule being read, and where.
+struct Cursor {
+    s: str,
+    i: int,
+}
+
+// `CET-1CEST,M3.5.0,M10.5.0/3`: the clock's name, its offset west of UTC,
+// the summer clock's name, its offset (one hour more east if left out), and
+// the first and last change of its time, each a day and, after `/`, the
+// time on the clock until then (02:00 if left out). Without the changes,
+// `EST5EDT`, they are the United States'.
+#test("UTC0")[Some(Rule { standard: Kind { offset: 0, abbreviation: "UTC" }, summer: None })]
+#test("<+0545>-5:45")[Some(Rule { standard: Kind { offset: 20700, abbreviation: "+0545" }, summer: None })]
+#test("CET-1CEST,M3.5.0,M10.5.0/3")[Some(Rule { standard: Kind { offset: 3600, abbreviation: "CET" }, summer: Some(Summer { kind: Kind { offset: 7200, abbreviation: "CEST" }, start: Change { day: Day.Week(3, 5, 0), seconds: 7200 }, end: Change { day: Day.Week(10, 5, 0), seconds: 10800 } }) })]
+#test("XXX3:30:15YYY4,J60/-1:30,59/+167")[Some(Rule { standard: Kind { offset: -12615, abbreviation: "XXX" }, summer: Some(Summer { kind: Kind { offset: -14400, abbreviation: "YYY" }, start: Change { day: Day.Fixed(60), seconds: -5400 }, end: Change { day: Day.Counted(59), seconds: 601200 } }) })]
+#test("EST5EDT")[parse_rule("EST5EDT4,M3.2.0/2,M11.1.0/2")]
+#test("")[None]
+#test("CET")[None]
+#test("CE1")[None]
+#test("<+01-1")[None]
+#test("CET-1CEST,M3.5.0")[None]
+#test("CET-1CEST,M13.5.0,M10.5.0")[None]
+#test("CET-1CEST,M3.6.0,M10.5.0")[None]
+#test("CET-1CEST,M3.5.7,M10.5.0")[None]
+#test("CET-1CEST,J0,J365")[None]
+#test("CET-1CEST,366,0")[None]
+#test("CET-1CEST,M3.5.0,M10.5.0/168")[None]
+#test("CET-25")[None]
+#test("CET-1 ")[None]
+fun parse_rule(s: str) -> Option<Rule> {
+    var c = Cursor { s: s, i: 0 }
+    let name = c.name()?
+    let standard = Kind { offset: -c.clock(24)?, abbreviation: name }
+    if c.i == s.len() {
+        return Some(Rule { standard: standard, summer: None })
+    }
+    let other = c.name()?
+    var offset = standard.offset + 3600
+    if c.i < s.len() && !c.at(',') {
+        offset = -c.clock(24)?
+    }
+    var start = Change { day: Day.Week(3, 2, 0), seconds: 7200 }
+    var end = Change { day: Day.Week(11, 1, 0), seconds: 7200 }
+    if c.i < s.len() {
+        start = c.change()?
+        end = c.change()?
+    }
+    if c.i < s.len() {
+        return None
+    }
+    return Some(Rule { standard: standard, summer: Some(Summer { kind: Kind { offset: offset, abbreviation: other }, start: start, end: end }) })
+}
+
+impl Cursor {
+    fun at(self, c: uint8) -> bool {
+        return self.i < self.s.len() && self.s[self.i] == c
+    }
+
+    fun eat(var self, c: uint8) -> bool {
+        if !self.at(c) {
+            return false
+        }
+        self.i += 1
+        return true
+    }
+
+    // A clock's name: three letters or more, or anything in `<…>`.
+    fun name(var self) -> Option<str> {
+        let start = self.i
+        if self.eat('<') {
+            while self.i < self.s.len() && !self.at('>') {
+                self.i += 1
+            }
+            let name = self.s[start + 1:self.i]
+            return if self.eat('>') && name.len() > 0 { Some(name) } else { None }
+        }
+        while self.i < self.s.len() && letter(self.s[self.i]) {
+            self.i += 1
+        }
+        return if self.i - start >= 3 { Some(self.s[start:self.i]) } else { None }
+    }
+
+    // A number from `low` to `high`.
+    fun number(var self, low: int, high: int) -> Option<int> {
+        let start = self.i
+        var v = 0
+        while self.i < self.s.len() && self.s[self.i] >= '0' && self.s[self.i] <= '9' && self.i < start + 3 {
+            v = v * 10 + (self.s[self.i] - '0') as int
+            self.i += 1
+        }
+        return if self.i > start && v >= low && v <= high { Some(v) } else { None }
+    }
+
+    // `[+-]hh[:mm[:ss]]` in seconds, up to `hours`.
+    fun clock(var self, hours: int) -> Option<int> {
+        let minus = self.eat('-')
+        if !minus {
+            let plus = self.eat('+')
+        }
+        var v = self.number(0, hours)? * 3600
+        if self.eat(':') {
+            v += self.number(0, 59)? * 60
+            if self.eat(':') {
+                v += self.number(0, 59)?
+            }
+        }
+        return Some(if minus { -v } else { v })
+    }
+
+    // `,` and a change: `M3.5.0`, `J60` or `59`, then its time after `/`.
+    fun change(var self) -> Option<Change> {
+        if !self.eat(',') {
+            return None
+        }
+        var day = Day.Counted(0)
+        if self.eat('M') {
+            let month = self.number(1, 12)?
+            if !self.eat('.') {
+                return None
+            }
+            let week = self.number(1, 5)?
+            if !self.eat('.') {
+                return None
+            }
+            day = Day.Week(month, week, self.number(0, 6)?)
+        } else if self.eat('J') {
+            day = Day.Fixed(self.number(1, 365)?)
+        } else {
+            day = Day.Counted(self.number(0, 365)?)
+        }
+        let seconds = if self.eat('/') { self.clock(167)? } else { 7200 }
+        return Some(Change { day: day, seconds: seconds })
+    }
+}
+
+fun letter(c: uint8) -> bool {
+    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}

@@ -1,4 +1,5 @@
-// std.time — the clock, durations, instants and civil time in UTC.
+// std.time — the clock, durations, instants, civil time in UTC and at an
+// offset from it. Zones (`Europe/Zurich`, the system's) are std.time.zone's.
 //
 // - `now_ns` and `now_ms` read a monotonic clock: it never goes back and
 //   doesn't follow changes to the date, so the difference of two readings is
@@ -15,14 +16,17 @@
 //   counted with Howard Hinnant's `days_from_civil` and `civil_from_days`
 //   (http://howardhinnant.github.io/date_algorithms.html). There are no leap
 //   seconds: every day has 86400 of them, as in Unix time, and a second of 60
-//   doesn't parse. There are no time zones yet (they need tzdata): an offset
-//   in a text is applied, and the result is in UTC.
+//   doesn't parse.
+// - A `Zoned` is a moment with the clock of one place: the time in UTC, the
+//   date and time on the wall there, and how far that is from UTC. A
+//   `DateTime` makes one with `at_offset`, a zone with `at` and `from_local`.
 // - `parse_rfc3339` and `parse_iso8601` read a date and time,
 //   `format_rfc3339`, `format_rfc3339_millis`, `format_iso8601_basic` and
-//   `format_date` write one. A failure is a `TimeError`.
+//   `format_date` write one; `parse_zoned` keeps the text's offset, and a
+//   `Zoned` prints with it. A failure is a `TimeError`.
 
-import .option as option_m  // `expect` in the cases
-import .int as int_m        // `checked_add`, `checked_sub`, `checked_mul`
+import ..option as option_m  // `expect` in the cases
+import ..int as int_m       // `checked_add`, `checked_sub`, `checked_mul`
 
 // `text` given the fill, alignment (left by default) and width of a format
 // spec, `[[fill]align][width]`, as `std.fmt.pad` gives them; the rest of a
@@ -635,7 +639,7 @@ impl Format for Weekday {
     }
 }
 
-// A civil time in UTC: `year` 1 to 9999, `month` 1 to 12, `day` 1 to 31,
+// A date and a time of day, in UTC but for a `Zoned`'s `local`: `year` 1 to 9999, `month` 1 to 12, `day` 1 to 31,
 // `hour` 0 to 23, `minute` and `second` 0 to 59, `nanosecond` 0 to
 // 999999999. Made by `datetime`, `date`, `from_unix`, `now_utc` or a parse,
 // it is always a valid one.
@@ -708,10 +712,14 @@ pub fun from_unix(secs: int64, nanos: int64) -> Result<DateTime, TimeError> {
     if s < MIN_UNIX || s > MAX_UNIX {
         return Err(TimeError.OutOfRange)
     }
-    let days = floor_div(s, 86400)
+    return Ok(civil(s, floor_mod(nanos, NS_PER_S) as int))
+}
+
+// The date and time `s` seconds after 1970-01-01T00:00:00, in any year.
+fun civil(s: int64, nanosecond: int) -> DateTime {
     let rest = floor_mod(s, 86400)
-    let (y, m, d) = civil_from_days(days)
-    return Ok(DateTime { year: y as int, month: m as int, day: d as int, hour: (rest / 3600) as int, minute: (rest / 60 % 60) as int, second: (rest % 60) as int, nanosecond: floor_mod(nanos, NS_PER_S) as int })
+    let (y, m, d) = civil_from_days(floor_div(s, 86400))
+    return DateTime { year: y as int, month: m as int, day: d as int, hour: (rest / 3600) as int, minute: (rest / 60 % 60) as int, second: (rest % 60) as int, nanosecond: nanosecond }
 }
 
 // The time `ns` nanoseconds after 1970-01-01T00:00:00Z: every `int64` is
@@ -829,6 +837,18 @@ impl DateTime {
     }
 }
 
+impl DateTime {
+    // This moment (a time in UTC) on a clock `seconds` ahead of UTC, east of
+    // Greenwich, or behind it when negative: 3600 is `+01:00`. The clock's
+    // name is `abbreviation`, by default the offset, `+01:00`.
+    #test(DateTime { year: 2026, month: 12, day: 31, hour: 23, minute: 30, second: 0, nanosecond: 5 }, 3600, "CET")[Zoned { time: DateTime { year: 2026, month: 12, day: 31, hour: 23, minute: 30, second: 0, nanosecond: 5 }, local: DateTime { year: 2027, month: 1, day: 1, hour: 0, minute: 30, second: 0, nanosecond: 5 }, offset: 3600, abbreviation: "CET" }]
+    #test(DateTime { year: 2026, month: 3, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }, -12600, "")[Zoned { time: DateTime { year: 2026, month: 3, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }, local: DateTime { year: 2026, month: 2, day: 28, hour: 20, minute: 30, second: 0, nanosecond: 0 }, offset: -12600, abbreviation: "-03:30" }]
+    fun at_offset(self, seconds: int, abbreviation: str = "") -> Zoned {
+        let name = if abbreviation == "" { offset_text(seconds) } else { abbreviation }
+        return Zoned { time: self, local: civil(self.to_unix() + seconds as int64, self.nanosecond), offset: seconds, abbreviation: name }
+    }
+}
+
 impl Ord for DateTime {
     #test(DateTime { year: 2024, month: 3, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }, DateTime { year: 2024, month: 2, day: 28, hour: 0, minute: 0, second: 0, nanosecond: 1 })[1]
     #test(DateTime { year: 2024, month: 3, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }, DateTime { year: 2024, month: 3, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 1 })[-1]
@@ -849,6 +869,46 @@ impl Format for DateTime {
     }
 }
 
+// --- Zoned ----------------------------------------------------------------------
+
+// A moment as the clocks of one place show it: `time` in UTC, `local` the
+// date and time on the wall there, `offset` the seconds the wall clock is
+// ahead of UTC (negative west of Greenwich), and `abbreviation` what the
+// place calls it, `CET`, or the offset itself, `+01:00`. It prints with its
+// offset, `2026-12-24T19:00:00+01:00`. Where the moment is within a day of
+// the year 1's start or 9999's end, `local` may fall outside those years.
+#derive(Eq)
+pub struct Zoned {
+    time: DateTime,
+    local: DateTime,
+    offset: int,
+    abbreviation: str,
+}
+
+// RFC 3339's form with the offset, `2026-12-24T19:00:00+01:00` (`Z` when it
+// is 0). An offset that isn't whole minutes, as places had before they
+// kept a common time, shows its seconds: `+00:34:08`.
+impl Format for Zoned {
+    #test(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 500000000 }.at_offset(-12600), "")["2026-11-07T13:30:00.5-03:30"]
+    #test(DateTime { year: 1850, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }.at_offset(2048), "")["1850-01-01T00:34:08+00:34:08"]
+    #test(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 0 }.at_offset(0), ">22")["  2026-11-07T17:00:00Z"]
+    fun format(self, spec: str) -> str {
+        let end = if self.offset == 0 { "Z" } else { offset_text(self.offset) }
+        return pad(stamp(self.local) + end, spec)
+    }
+}
+
+// `+01:00`, or `+00:34:08` for one that isn't whole minutes.
+#test(0)["+00:00"]
+#test(20700)["+05:45"]
+#test(-1)["-00:00:01"]
+fun offset_text(seconds: int) -> str {
+    let sign = if seconds < 0 { "-" } else { "+" }
+    let s = seconds.abs()
+    let text = f"{sign}{s / 3600:02}:{s / 60 % 60:02}"
+    return if s % 60 == 0 { text } else { f"{text}:{s % 60:02}" }
+}
+
 // --- writing --------------------------------------------------------------------
 
 // RFC 3339 in UTC, `2026-11-07T17:00:00Z`, with the nanoseconds as a
@@ -858,7 +918,12 @@ impl Format for DateTime {
 #test(DateTime { year: 1, month: 2, day: 3, hour: 4, minute: 5, second: 6, nanosecond: 500000000 })["0001-02-03T04:05:06.5Z"]
 #test(DateTime { year: 9999, month: 12, day: 31, hour: 23, minute: 59, second: 59, nanosecond: 999999999 })["9999-12-31T23:59:59.999999999Z"]
 pub fun format_rfc3339(t: DateTime) -> str {
-    return format_date(t) + "T" + clock_text(t, ":") + fraction(t.nanosecond as uint64, 9) + "Z"
+    return stamp(t) + "Z"
+}
+
+// `2026-11-07T17:00:00`, with the fraction of `format_rfc3339`.
+fun stamp(t: DateTime) -> str {
+    return format_date(t) + "T" + clock_text(t, ":") + fraction(t.nanosecond as uint64, 9)
 }
 
 // RFC 3339 in UTC with exactly three digits of the second's fraction,
@@ -969,7 +1034,8 @@ impl Scan {
 // RFC 3339's date and time, `2026-11-07T17:00:00Z`, `…00.123+01:00`: four
 // digits of year, `-`, month, `-`, day, `T` (or `t` or a space), hour, `:`,
 // minute, `:`, second, an optional fraction after `.`, and `Z` (or `z`) or
-// an offset `+hh:mm` or `-hh:mm`, which is taken away to give UTC.
+// an offset `+hh:mm` or `-hh:mm`, which is taken away to give UTC
+// (`parse_zoned` keeps it).
 // A leap second (`:60`) is a `Field("second")`.
 #test("2026-11-07T17:00:00Z")[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 0 })]
 #test("2026-11-07t18:30:00.123456789123+01:30")[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 123456789 })]
@@ -985,14 +1051,33 @@ impl Scan {
 #test("2026-11-07T17:00:00+24:00")[Err(TimeError.Field("offset"))]
 #test("0001-01-01T00:00:00+00:01")[Err(TimeError.OutOfRange)]
 pub fun parse_rfc3339(s: str) -> Result<DateTime, TimeError> {
-    return parse_time(s, true)
+    return in_utc(parse_time(s, Form.Rfc3339)?)
+}
+
+// The date and time of `parse_rfc3339` with the offset it is written with:
+// `local` is the text's date and time, `time` the moment in UTC. It reads
+// what a `Zoned` prints, so an offset may have seconds, `+00:34:08`.
+#test("2026-12-31T23:30:00-01:00")[Ok(DateTime { year: 2027, month: 1, day: 1, hour: 0, minute: 30, second: 0, nanosecond: 0 }.at_offset(-3600))]
+#test("2026-11-07T17:00:00.25Z")[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 250000000 }.at_offset(0, "UTC"))]
+#test("1850-01-01T00:34:08+00:34:08")[Ok(DateTime { year: 1850, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }.at_offset(2048))]
+#test("2026-11-07T17:00:00+01:00:60")[Err(TimeError.Field("offset"))]
+#test("2026-11-07T17:00:00")[Err(TimeError.Syntax(19))]
+#test("0001-01-01T00:00:00+00:01")[Err(TimeError.OutOfRange)]
+pub fun parse_zoned(s: str) -> Result<Zoned, TimeError> {
+    let r = parse_time(s, Form.Zoned)?
+    return Ok(in_utc(r)?.at_offset(r.offset, if r.zulu { "UTC" } else { "" }))
+}
+
+// The moment a text says, in UTC.
+fun in_utc(r: Written) -> Result<DateTime, TimeError> {
+    return from_unix(r.local.to_unix() - r.offset as int64, r.local.nanosecond as int64)
 }
 
 // ISO 8601's date and time in its extended form, `2026-11-07T17:00:00Z`, or
 // its basic one, `20261107T170000Z`: RFC 3339's forms and also a date alone
 // (midnight), a time without seconds (`T17:00`), a fraction after `,`, an
 // offset of hours alone (`+01`) or without the colon (`+0100`), and no zone
-// at all, which is taken as UTC (there are no local times yet). The time
+// at all, which is taken as UTC. The time
 // takes the date's form: colons with dashes, none without.
 #test("2026-11-07")[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 0, minute: 0, second: 0, nanosecond: 0 })]
 #test("20261107T1700")[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 0 })]
@@ -1004,11 +1089,29 @@ pub fun parse_rfc3339(s: str) -> Result<DateTime, TimeError> {
 #test("2026-11-07T1700")[Err(TimeError.Syntax(13))]
 #test("2026-11-07X")[Err(TimeError.Syntax(10))]
 pub fun parse_iso8601(s: str) -> Result<DateTime, TimeError> {
-    return parse_time(s, false)
+    return in_utc(parse_time(s, Form.Iso8601)?)
 }
 
-// The parser of both: `strict` for RFC 3339.
-fun parse_time(s: str, strict: bool) -> Result<DateTime, TimeError> {
+// What a text is read as: RFC 3339, the same with seconds in the offset
+// allowed, or ISO 8601's forms.
+#derive(Eq)
+enum Form {
+    Rfc3339
+    Zoned
+    Iso8601
+}
+
+// A date and time as written, and its offset in seconds east of UTC
+// (`zulu`: written `Z`).
+struct Written {
+    local: DateTime,
+    offset: int,
+    zulu: bool,
+}
+
+// The parser of them all.
+fun parse_time(s: str, form: Form) -> Result<Written, TimeError> {
+    let strict = form != Form.Iso8601
     var sc = Scan { s: s, i: 0 }
     let year = sc.digits(4)?
     let extended = sc.eat('-')
@@ -1024,7 +1127,8 @@ fun parse_time(s: str, strict: bool) -> Result<DateTime, TimeError> {
     var minute = 0
     var second = 0
     var nano = 0
-    var offset = 0  // minutes east of UTC
+    var offset = 0
+    var zulu = false
     if strict || sc.peek() != -1 {
         if !(sc.eat('T') || sc.eat('t') || sc.eat(' ')) {
             return Err(TimeError.Syntax(sc.i))
@@ -1049,7 +1153,7 @@ fun parse_time(s: str, strict: bool) -> Result<DateTime, TimeError> {
             }
         }
         if sc.eat('Z') || sc.eat('z') {
-            offset = 0
+            zulu = true
         } else if sc.peek() == '+' as int || sc.peek() == '-' as int {
             var sign = 1
             if sc.eat('-') {
@@ -1065,10 +1169,14 @@ fun parse_time(s: str, strict: bool) -> Result<DateTime, TimeError> {
             } else if sc.eat(':') || sc.at_digit() {
                 om = sc.digits(2)?
             }
-            if oh > 23 || om > 59 {
+            var os = 0
+            if form == Form.Zoned && sc.eat(':') {
+                os = sc.digits(2)?
+            }
+            if oh > 23 || om > 59 || os > 59 {
                 return Err(TimeError.Field("offset"))
             }
-            offset = sign * (oh * 60 + om)
+            offset = sign * (oh * 3600 + om * 60 + os)
         } else if strict {
             return Err(TimeError.Syntax(sc.i))
         }
@@ -1076,11 +1184,7 @@ fun parse_time(s: str, strict: bool) -> Result<DateTime, TimeError> {
     if sc.peek() != -1 {
         return Err(TimeError.Syntax(sc.i))
     }
-    let local = datetime(year, month, day, hour, minute, second, nano)?
-    if offset == 0 {
-        return Ok(local)
-    }
-    return from_unix(local.to_unix() - (offset as int64) * 60, nano as int64)
+    return Ok(Written { local: datetime(year, month, day, hour, minute, second, nano)?, offset: offset, zulu: zulu })
 }
 
 // --- the clocks -----------------------------------------------------------------
