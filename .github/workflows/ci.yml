@@ -292,7 +292,7 @@ jobs:
         run: >-
           python3 -m unittest -v tests.burn.test_generated_reads tests.burn.test_generated_writes
           tests.burn.test_generated_widths tests.burn.test_generated_deep_copies tests.burn.test_generated_extremes
-          tests.burn.test_generated_objects tests.burn.test_generated_becomes
+          tests.burn.test_generated_objects tests.burn.test_generated_becomes tests.burn.test_generated_leaves
 
   targets:
     # the parity, runtime-error, error-corpus, I/O and feature suites built
