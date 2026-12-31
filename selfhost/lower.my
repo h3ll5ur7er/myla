@@ -2293,9 +2293,12 @@ impl Lower {
             self.add(Inst.Load(done, held))
             let t = ct.params[0]
             let local = self.owned_local(argv[0])
-            let dst = if local >= 0 { self.slot_addr(local) } else { self.value_place(cg, t, argv[0]) }
-            if in_actor { self.release_value(cg, t, dst) }
-            self.add(Inst.Copy(dst, self.offset(done, frame_self(cg, ct.ret)), cg.size(t)))
+            let value = self.offset(done, frame_self(cg, ct.ret))
+            if !in_actor || !self.put_back(cg, argv[0], value) {
+                let dst = if local >= 0 { self.slot_addr(local) } else { self.value_place(cg, t, argv[0]) }
+                if in_actor { self.release_value(cg, t, dst) }
+                self.add(Inst.Copy(dst, value, cg.size(t)))
+            }
             self.add(Inst.Rt(-1, "__free", [done]))
         }
     }
@@ -2347,8 +2350,20 @@ impl Lower {
         }
     }
 
-    // Whether `e` is a field of this async actor method's `self`, or a field
-    // or list element of one, through structs and lists (D99, MYLA-169).
+    // The value at `value` moved into the map's element `e` of an actor's
+    // state, as `m[k] = v` stores it: another call may have removed the key
+    // while the method ran (MYLA-2539). False when `e` is no map's element.
+    fun put_back(var self, cg: CodeGen, e: Expr, value: int32) -> bool {
+        match e.kind {
+            ExprKind.Index(base, idx) if is_map_t(self.place_type(cg, base)) => { self.map_store(cg, base, idx, (-1, value)) },
+            _ => { return false },
+        }
+        return true
+    }
+
+    // Whether `e` is a field of this async actor method's `self`, or a field,
+    // or a list's or a map's element of one, through structs, lists and maps
+    // (D99, MYLA-169).
     #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("a.b[0]"))[false]
     fun actor_place(self, cg: CodeGen, e: Expr) -> bool {
         return match e.kind {
@@ -2356,7 +2371,7 @@ impl Lower {
                 ExprKind.Name(n) => self.shared_self(n),
                 _ => !is_actor_t(cg.type_of(recv.id)) && self.actor_place(cg, recv),
             },
-            ExprKind.Index(base, idx) => is_list_t(cg.type_of(base.id)) && self.actor_place(cg, base),
+            ExprKind.Index(base, idx) => (is_list_t(cg.type_of(base.id)) || is_map_t(cg.type_of(base.id))) && self.actor_place(cg, base),
             _ => false,
         }
     }
@@ -5855,8 +5870,12 @@ impl Lower {
     // the key; a key that may change or copy the map computed before the
     // map is made unique, with the indices of its place (H4).
     fun map_set(var self, cg: CodeGen, base: Expr, idx: Expr, value: Expr) {
+        self.map_store(cg, base, idx, self.stage(cg, map_val(self.place_type(cg, base)), value))
+    }
+
+    // `map_set` of the value `staged` (see `stage`).
+    fun map_store(var self, cg: CodeGen, base: Expr, idx: Expr, staged: (int32, int32)) {
         let mt = self.place_type(cg, base)
-        let staged = self.stage(cg, map_val(mt), value)
         var place = base
         var key = idx
         if !settled_operand(idx, place_root(base)) {

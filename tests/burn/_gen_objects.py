@@ -1074,11 +1074,12 @@ class Case:
         """`move` awaited on the object of `place` in an actor's state; the
         object there then goes back to `place`."""
         a, made = self.fresh("Moves") + f"_{self.k}", self.fresh("a")
-        deep = self.rng.random() < 0.5
-        at = "self.held[0].x" if deep else "self.held"
-        self.helpers += [f"struct {a}Slot {{ x: {any_t} }}", f"actor {a} {{ held: {f'[{a}Slot]' if deep else any_t} }}", f"impl {a} {{", f"    async fun go(var self, n: int, o: any {self.trait(tr)}) -> str {{",
-                         f"        return await {at}.move{self.k}_{tr}(n, o)", "    }", f"    fun now(self) -> {any_t} {{ return {at} }}", "}"]
-        self.out += [f"let {made} = {a} {{ held: {f'[{a}Slot {{ x: {place} }}]' if deep else place} }}", f"print(await {made}.go({n}, {text}))", f"{place} = await {made}.now()"]
+        held, value, at = self.rng.choice([(any_t, "{}", ""), (f"[{a}Slot]", f"[{a}Slot {{{{ x: {{}} }}}}]", "[0].x"), (f"[str: {any_t}]", '["k": {}]', '["k"]'),
+                                           (f"[[int: {any_t}]]", "[[7: {}]]", "[^1][n - n + 7]"), (f"[str: {a}Slot]", f'["k": {a}Slot {{{{ x: {{}} }}}}]', '["k"].x')])
+        now = "self.held" + at.replace("n - n + 7", "7")
+        self.helpers += [f"struct {a}Slot {{ x: {any_t} }}", f"actor {a} {{ held: {held} }}", f"impl {a} {{", f"    async fun go(var self, n: int, o: any {self.trait(tr)}) -> str {{",
+                         f"        return await self.held{at}.move{self.k}_{tr}(n, o)", "    }", f"    fun now(self) -> {any_t} {{ return {now} }}", "}"]
+        self.out += [f"let {made} = {a} {{ held: {value.format(place)} }}", f"print(await {made}.go({n}, {text}))", f"{place} = await {made}.now()"]
 
     def build(self, steps: int) -> tuple[str, str, str]:
         """Its declarations, its statements and what they print."""

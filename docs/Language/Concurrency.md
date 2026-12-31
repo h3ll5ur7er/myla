@@ -183,6 +183,8 @@ async fun main() {
 // 2
 ```
 
+An element of a list or a map in the actor works the same way. If another call removes the key from the map while the method waits, writing the copy back puts it in again.
+
 The checker doesn't warn here. It matters most for a stream in an actor's field. Copies of a socket are the same connection, so `await self.socket.read_async(n)` loses nothing. But a reader made by `io.buffered` holds what it has read ahead, and that is copied: when two calls wait in `await self.input.read_line_async()`, lines can get lost or mixed up.
 
 Let one task read, and hand what it reads to the others through a channel. Or change the field in a method without `async`, and wait outside of it.
