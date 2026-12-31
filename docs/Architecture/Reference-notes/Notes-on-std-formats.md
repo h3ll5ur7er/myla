@@ -409,7 +409,7 @@ From [[Language/Standard-library/Unicode]].
 
 Myla's constants hold scalars and strings, so every table is a `str` constant of base-95 digits, a printable byte each, read with `s[i]`:
 
-- the properties of a code point are a record (its general category, grapheme cluster break property, Indic_Conjunct_Break, line break class, East Asian width and five flags: Extended_Pictographic, Alphabetic, White_Space, Cased, Case_Ignorable) found through a three-stage trie: `STAGE1[cp >> 9]`, then `STAGE2`, then `STAGE3[cp & 7]`, two digits an entry, 286 records of five digits;
+- the properties of a code point are a record (its general category, grapheme cluster break property, Indic_Conjunct_Break, line break class, East Asian width and six flags: Extended_Pictographic, Alphabetic, White_Space, Cased, Case_Ignorable, Default_Ignorable_Code_Point) found through a three-stage trie: `STAGE1[cp >> 9]`, then `STAGE2`, then `STAGE3[cp & 7]`, two digits an entry, 286 records of five digits;
 - each simple case mapping is a run of code points `start, start + stride, …` that move by one delta, eight digits a run, found by binary search; the mappings to several characters (SpecialCasing.txt's unconditional ones, CaseFolding.txt's F) are a small sorted table each and the UTF-8 text it points into.
 
 | Table | Bytes |

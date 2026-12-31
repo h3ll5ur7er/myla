@@ -114,6 +114,7 @@ fun main() {
 | `is_alphabetic(c: char) -> bool` | whether it is a letter, of any script |
 | `is_numeric(c: char) -> bool` | whether it is a digit or number, such as `٣` or `½` |
 | `is_whitespace(c: char) -> bool` | whether it is a space or line break, the special ones included |
+| `is_default_ignorable(c: char) -> bool` | whether it shows nothing by itself, such as a joiner, a direction mark or a soft hyphen |
 | `category(c: char) -> Category` | its category in the Unicode standard |
 
 A `Category` prints as its two letters (also `abbrev()`); `name()` gives the long name, such as `Uppercase_Letter`:

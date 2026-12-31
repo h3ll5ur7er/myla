@@ -156,14 +156,14 @@ pub fun tiny_sfnt(long_loca: bool, cmap12: bool, typo: bool, mac: bool, base: in
     }
     cmap.add(sub4.b)
     if cmap12 {
-        // U+0041 to U+0043 as 2 to 4, U+1F600 as 4
+        // U+0041 to U+0043 as 2 to 4, the hyphen U+2010 as 1, U+1F600 as 4
         for v in [12, 0] {
             cmap.u16(v)
         }
-        cmap.u32(40)
+        cmap.u32(52)
         cmap.u32(0)
-        cmap.u32(2)
-        for v in [0x41, 0x43, 2, 0x1F600, 0x1F600, 4] {
+        cmap.u32(3)
+        for v in [0x41, 0x43, 2, 0x2010, 0x2010, 1, 0x1F600, 0x1F600, 4] {
             cmap.u32(v)
         }
     }

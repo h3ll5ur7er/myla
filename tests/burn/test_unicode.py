@@ -18,7 +18,8 @@ are vendored in `tests/burn/data/unicode/` with Unicode's licence
   `str.title`, `str.casefold`, which are the UCD's full mappings), the width
   against the rule `char_width` documents (from the category, the East Asian
   width and the Hangul jamo's names) and `is_numeric` against the category.
-  It runs only when Python's `unicodedata` is of version 15.1.0.
+  It runs only when Python's `unicodedata` is of version 15.1.0. The
+  ranges of `is_default_ignorable`, which Python lacks, are written out here.
 
 All of it runs natively, and the conformance files in the self-hosted
 interpreter too (about 8 s); the interpreter checks some ranges of
@@ -39,6 +40,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data", "unicode")
 DRIVER = os.path.join(HERE, "drivers", "unicode_driver.my")
 VERSION = "15.1.0"
+# DerivedCoreProperties.txt's Default_Ignorable_Code_Point, neighbours joined
+DEFAULT_IGNORABLE = ("AD..AD 34F..34F 61C..61C 115F..1160 17B4..17B5 180B..180F 200B..200F 202A..202E 2060..206F "
+                     "3164..3164 FE00..FE0F FEFF..FEFF FFA0..FFA0 FFF0..FFF8 1BCA0..1BCA3 1D173..1D17A E0000..E0FFF")
 
 
 def cases(name: str) -> list[tuple[list[int], list[int]]]:
@@ -221,6 +225,8 @@ class TestUnicodeNative(UnicodeConformance, unittest.TestCase):
     def test_every_scalar(self) -> None:
         self.check_chars([(0, 0x10FFFF)])
 
+    def test_every_default_ignorable(self) -> None:
+        self.assertEqual(self.runner.run("ignorable", "0 10FFFF\n"), [DEFAULT_IGNORABLE])
 
     def test_every_composite(self) -> None:
         self.check_composites(range(0x110000))

@@ -29,7 +29,7 @@ every table is a `str` constant of digits in base 95, one byte each, the byte
   digits) is the general category; the grapheme cluster break property
   times 4 plus Indic_Conjunct_Break; the line break class; the East Asian
   width; and flags (Extended_Pictographic 1, Alphabetic 2, White_Space 4,
-  Cased 8, Case_Ignorable 16).
+  Cased 8, Case_Ignorable 16, Default_Ignorable_Code_Point 32).
 - Case mappings: runs of code points `start, start + stride, ...` that map
   to themselves plus one delta (`UPPER`, `LOWER`, `TITLE` where the title
   case differs from the upper case, `FOLD`): eight digits a run, the start
@@ -134,6 +134,7 @@ class Ucd:
         self.space = self.flag("PropList.txt", "White_Space")
         self.cased = self.flag("DerivedCoreProperties.txt", "Cased")
         self.ignorable = self.flag("DerivedCoreProperties.txt", "Case_Ignorable")
+        self.invisible = self.flag("DerivedCoreProperties.txt", "Default_Ignorable_Code_Point")
         # unconditional full mappings of SpecialCasing.txt
         self.full_lower: dict[int, list[int]] = {}
         self.full_title: dict[int, list[int]] = {}
@@ -258,7 +259,8 @@ def full_table(mapping: dict[int, list[int]]) -> tuple[list[int], str, int]:
 
 
 def tables(u: Ucd) -> tuple[str, dict[str, int]]:
-    flags = [u.ep[c] | u.alpha[c] << 1 | u.space[c] << 2 | u.cased[c] << 3 | u.ignorable[c] << 4 for c in range(N)]
+    flags = [u.ep[c] | u.alpha[c] << 1 | u.space[c] << 2 | u.cased[c] << 3 | u.ignorable[c] << 4 | u.invisible[c] << 5
+             for c in range(N)]
     recs: dict[tuple, int] = {}
     ids = []
     for c in range(N):

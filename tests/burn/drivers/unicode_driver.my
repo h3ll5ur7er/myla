@@ -12,6 +12,8 @@
 //   for each scalar between them: the category, the upper, lower, title and
 //   folded case (`=` for the character itself), the width and the flags
 //   alphabetic, numeric and white space, by tabs.
+// - `ignorable`: a line `first last` of hex code points; the answer is the
+//   ranges of `is_default_ignorable` characters between them, `a..b` in hex.
 // - `raw`: a line of any bytes, well-formed UTF-8 or not; the answer is
 //   its grapheme boundaries (as `graphemes`), its line breaks, and its
 //   upper case, title case and folding, `|` between them.
@@ -132,6 +134,22 @@ fun char_lines(line: str) -> str {
     return sb.build()
 }
 
+fun ignorable_ranges(line: str) -> str {
+    let k = line.find(" ").expect("two numbers")
+    var out: [str] = []
+    var first = -1
+    for cp in hex(line[:k])..hex(line[k + 1:]) + 2 {
+        let yes = cp <= 0x10FFFF && (cp < 0xD800 || cp > 0xDFFF) && unicode.is_default_ignorable(cp as char)
+        if yes && first < 0 {
+            first = cp
+        } else if !yes && first >= 0 {
+            out.push(f"{first:X}..{cp - 1:X}")
+            first = -1
+        }
+    }
+    return out.join(" ")
+}
+
 // The code points of `s`, each but the first composed with what the ones
 // before it came to, or added to them where it doesn't compose.
 fun composed(s: str) -> str {
@@ -166,6 +184,8 @@ fun main() {
             println(lines(text_of(line)))
         } else if mode == "compose" {
             println(composed(text_of(line)))
+        } else if mode == "ignorable" {
+            println(ignorable_ranges(line))
         } else if mode == "raw" {
             println(graphemes(line) + "|" + lines(line) + "|" + unicode.to_upper(line) + "|" + unicode.to_title(line) + "|" + unicode.fold(line))
         } else {
