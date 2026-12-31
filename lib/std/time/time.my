@@ -288,6 +288,10 @@ impl Ord for Duration {
 impl Format for Duration {
     #test(Duration { ns: 0i64 }, "")["0s"]
     #test(Duration { ns: 1i64 }, "")["1ns"]
+    #test(Duration { ns: 999i64 }, "")["999ns"]
+    #test(Duration { ns: 1000i64 }, "")["1µs"]
+    #test(Duration { ns: 1000000i64 }, "")["1ms"]
+    #test(Duration { ns: 1000000000i64 }, "")["1s"]
     #test(Duration { ns: 1100i64 }, "")["1.1µs"]
     #test(Duration { ns: 250000000i64 }, "")["250ms"]
     #test(Duration { ns: 1500000000i64 }, "")["1.5s"]
@@ -475,6 +479,7 @@ impl TimeError {
 }
 
 impl Format for TimeError {
+    #test(TimeError.Field("day"), ">18")["  day out of range"]
     fun format(self, spec: str) -> str {
         return pad(self.message(), spec)
     }
@@ -634,6 +639,8 @@ impl Weekday {
 }
 
 impl Format for Weekday {
+    #test(Weekday.Monday, "")["Monday"]
+    #test(Weekday.Sunday, "*^10")["**Sunday**"]
     fun format(self, spec: str) -> str {
         return pad(self.name(), spec)
     }
@@ -657,7 +664,17 @@ pub struct DateTime {
 // The time from its fields, if they make one.
 #test(2026, 11, 7, 17, 0, 0, 0)[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 0 })]
 #test(2023, 2, 29, 0, 0, 0, 0)[Err(TimeError.Field("day"))]
+#test(9999, 12, 31, 23, 59, 59, 999999999)[Ok(DateTime { year: 9999, month: 12, day: 31, hour: 23, minute: 59, second: 59, nanosecond: 999999999 })]
+#test(10000, 1, 1, 0, 0, 0, 0)[Err(TimeError.Field("year"))]
+#test(2024, 0, 1, 0, 0, 0, 0)[Err(TimeError.Field("month"))]
+#test(2024, 1, 0, 0, 0, 0, 0)[Err(TimeError.Field("day"))]
+#test(2024, 1, 1, 24, 0, 0, 0)[Err(TimeError.Field("hour"))]
+#test(2024, 1, 1, -1, 0, 0, 0)[Err(TimeError.Field("hour"))]
+#test(2024, 1, 1, 0, 60, 0, 0)[Err(TimeError.Field("minute"))]
+#test(2024, 1, 1, 0, -1, 0, 0)[Err(TimeError.Field("minute"))]
 #test(2024, 1, 1, 0, 0, 60, 0)[Err(TimeError.Field("second"))]
+#test(2024, 1, 1, 0, 0, -1, 0)[Err(TimeError.Field("second"))]
+#test(2024, 1, 1, 0, 0, 0, -1)[Err(TimeError.Field("nanosecond"))]
 #test(0, 1, 1, 0, 0, 0, 0)[Err(TimeError.Field("year"))]
 #test(2024, 1, 1, 0, 0, 0, 1000000000)[Err(TimeError.Field("nanosecond"))]
 pub fun datetime(year: int, month: int, day: int, hour: int, minute: int, second: int, nanosecond: int) -> Result<DateTime, TimeError> {
@@ -821,13 +838,27 @@ impl DateTime {
     #test(DateTime { year: 1, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }, DateTime { year: 2000, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[Duration { ns: -9223372036854775807i64 - 1 }]
     #test(DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 2147483647 }, DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: -2147483647 - 1 })[Duration { ns: 4294967295i64 }] // built by hand
     #test(DateTime { year: 2262, month: 4, day: 11, hour: 23, minute: 47, second: 15, nanosecond: 2147483647 }, DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[Duration { ns: 9223372036854775807i64 }] // built by hand
+    #test(DateTime { year: 2262, month: 4, day: 11, hour: 23, minute: 47, second: 16, nanosecond: 500000000 }, DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[Duration { ns: 9223372036500000000i64 }] // in the last second that fits only in part
+    #test(DateTime { year: 2262, month: 4, day: 11, hour: 23, minute: 47, second: 17, nanosecond: 0 }, DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 145224194 })[Duration { ns: 9223372036854775806i64 }]
+    #test(DateTime { year: 2262, month: 4, day: 11, hour: 23, minute: 47, second: 16, nanosecond: 854775808 }, DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[Duration { ns: 9223372036854775807i64 }]
+    #test(DateTime { year: 1677, month: 9, day: 21, hour: 0, minute: 12, second: 43, nanosecond: 145224193 }, DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[Duration { ns: -9223372036854775807i64 }]
+    #test(DateTime { year: 1677, month: 9, day: 21, hour: 0, minute: 12, second: 43, nanosecond: 145224191 }, DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[Duration { ns: -9223372036854775807i64 - 1 }]
     fun diff(self, other: DateTime) -> Duration {
-        let ds = self.to_unix() - other.to_unix()
-        let dn = self.nanosecond as int64 - other.nanosecond as int64
-        if ds > 9223372035 {
+        var ds = self.to_unix() - other.to_unix()
+        var dn = self.nanosecond as int64 - other.nanosecond as int64
+        // both of one sign, so that the seconds alone fit wherever the
+        // whole does (the longest `Duration` is 9223372036.854775807 s)
+        if ds > 0 && dn < 0 {
+            ds -= 1
+            dn += NS_PER_S
+        } else if ds < 0 && dn > 0 {
+            ds += 1
+            dn -= NS_PER_S
+        }
+        if ds > 9223372036 {
             return Duration { ns: 9223372036854775807 }
         }
-        if ds < -9223372035 {
+        if ds < -9223372036 {
             return Duration { ns: -9223372036854775807 - 1 }
         }
         return match (ds * NS_PER_S).checked_add(dn) {
@@ -1043,6 +1074,10 @@ impl Scan {
 #test("1985-04-12T23:20:50.52Z")[Ok(DateTime { year: 1985, month: 4, day: 12, hour: 23, minute: 20, second: 50, nanosecond: 520000000 })]
 #test("2026-11-07T17:00:00")[Err(TimeError.Syntax(19))]
 #test("2026-11-07T17:00Z")[Err(TimeError.Syntax(16))]
+#test("2026-11-0:T17:00:00Z")[Err(TimeError.Syntax(9))] // the bytes beside the digits
+#test("2026-11-0/T17:00:00Z")[Err(TimeError.Syntax(9))]
+#test("2026-11-07T24:00:00Z")[Err(TimeError.Field("hour"))]
+#test("2026-11-07T17:60:00Z")[Err(TimeError.Field("minute"))]
 #test("2026-11-07T17:00:00.Z")[Err(TimeError.Syntax(20))]
 #test("2026-11-07T17:00:00Zx")[Err(TimeError.Syntax(20))]
 #test("20261107T170000Z")[Err(TimeError.Syntax(4))]
@@ -1193,7 +1228,14 @@ fun parse_time(s: str, form: Form) -> Result<Written, TimeError> {
 // this century.
 #test
 fun clocks_read() {
+    // three readings, in this order whatever comes between them, in the
+    // units their names say
+    let ms = now_ms()
+    let ns = now_ns()
+    let after = now_ms()
+    assert(ns > 0 && ms * 1000000 <= ns && ns < (after + 1) * 1000000, f"{ms} ms, {ns} ns, {after} ms")
     let a = now()
+    assert(a >= Instant { ns: ns }, "one clock")
     let b = now()
     assert(b >= a, "the monotonic clock went back")
     assert(a.elapsed() >= nanos(0), "a negative elapsed time")
