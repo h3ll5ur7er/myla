@@ -2,7 +2,7 @@
 id: MYLA-547
 title: "R5 The test harness: verdicts that still differ between runners"
 type: bug
-status: review
+status: done
 priority: medium
 labels: [testing, harness, round-6]
 ---
@@ -65,3 +65,5 @@ Reopened by [[Project/Review-2026-11-17]]: section 2 names the blocker, and its 
 - [x] **The third proposal, a time limit** (D259): `myla test --timeout <s>`, 60 by default; the runner kills a child past it and, on Linux, the child's process group as the case ends; the child dies with the runner, the runner with `myla test`
 
 What, how and the evidence are on [[MYLA-792]]. The docs: [[Language/Attributes-and-testing]], [[Language/Standard-library/Test]], [[Language/Standard-library/Rt]], the `myla` skill. The remainder, a case's own children when the harness is killed and on Windows, is [[MYLA-819]]; an interpreted case blocked in a system call is [[MYLA-818]].
+
+Reviewed 2026-12-31 (D975): Own #test file (multi-line panic, empty Err, exit 256, -1, Err(())) reports alike interpreted and --native: 3/6, FAIL ee, FAIL un: (), exit [256] refused; rt.my --native gives the message.

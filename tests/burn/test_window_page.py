@@ -33,6 +33,7 @@ import tempfile
 import unittest
 
 from ._native import CAN_BUILD_NATIVE, SKIP_REASON
+from .test_window import MISFITS, MISFITS_OUT
 from .test_wasm import HAVE_WASM, NODE, WASM_SKIP, build_wasm, under_the_runner
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
@@ -256,6 +257,13 @@ class Canvas(unittest.TestCase):
                 self.assertEqual(host["cursor"], "pointer")
                 self.assertEqual(host["clipboard"], "key f5")
                 self.assertEqual((host["width"], host["height"], host["presented"]), (100 * scale, 50 * scale, 3))
+
+    def test_a_picture_whose_list_is_of_another_length(self):
+        wasm = os.path.join(self.tmp.name, "misfits.wasm")
+        build_wasm(MISFITS, wasm)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("MYLA_WINDOW", "MYLA_CANVAS"))}
+        p = subprocess.run([*NODE, under_the_runner(wasm)], capture_output=True, text=True, timeout=120, cwd=_REPO, env=env)
+        self.assertEqual((p.stdout, p.stderr, p.returncode), (MISFITS_OUT, "", 0))
 
     def test_the_close_ends_it(self):
         events = [([4, 8, 8, 0], "move 1 1"), ([8, 0, 0, 0], "close")]

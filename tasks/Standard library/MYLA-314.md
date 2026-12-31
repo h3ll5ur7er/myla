@@ -2,7 +2,7 @@
 id: MYLA-314
 title: "The standard library's extensions (the umbrella of the roadmap's tasks)"
 type: feature
-status: review
+status: done
 priority: high
 labels: [stdlib]
 ---
@@ -19,3 +19,5 @@ Found by Advent of Code ([[Project/AoC-2015-2021]], F5). There is no `split`, `t
 ## Evidence
 
 **Board audit, 2026-12-03:** moved from `todo` to `review`. Every child of the four waves is `done` (MYLA-313, 315, 316, 318..354, checked one by one); only MYLA-317 (interpreter speed, not a std module) is open. The last box ("rows with no task yet planned") is a planning remark. Umbrella; `todo`/`high` is wrong for a finished umbrella.
+
+Reviewed 2026-12-31 (D975): Waves done. Of the six rows, unicode, cache, TOML writer and bench are in lib/std (MYLA-402 to 404 done); std.crypto (#39) and std.tls (#40) have no task: Standard-library-roadmap.md:115,185. The last two rows are [[MYLA-2603]].

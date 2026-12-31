@@ -47,7 +47,7 @@ from collections.abc import Callable
 
 from ._native import CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, native_build, wine, wine_server, write_program
 from ._tools import STDLIB_ROOT, selfhost_tool
-from .test_window import xvfb_display
+from .test_window import MISFITS, MISFITS_OUT, xvfb_display
 
 QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 TOOLS = ("clang", "llvm-dlltool", "lld-link")
@@ -615,6 +615,12 @@ class UnderWine(unittest.TestCase):
             self.assertEqual(subprocess.run([*wine(), mover], env=self.env, timeout=120, **QUIET).returncode, 0)
 
         check_origin(self, [*wine(), exe], self.env, move)
+
+    def test_a_picture_whose_list_is_of_another_length(self):
+        with open(MISFITS, encoding="utf-8") as fh:
+            exe = self.build("misfits", fh.read())
+        r = subprocess.run([*wine(), exe], env=self.env, capture_output=True, text=True, timeout=120)
+        self.assertEqual((r.stdout, r.returncode), (MISFITS_OUT, 0), r.stderr)
 
     def test_the_bridges_get_it(self):
         exe = self.build("bridge", BRIDGE_PROGRAM)
