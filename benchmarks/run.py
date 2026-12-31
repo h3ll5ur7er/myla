@@ -2,7 +2,7 @@
 """Benchmarks: the gap to C (MYLA-242).
 
     python3 benchmarks/run.py [name ...] [--runs N] [--no-callgrind] [--json FILE]
-                              [--compare FILE]
+                              [--compare FILE] [--target wasm32-wasi]
 
 Each benchmark is a directory under benchmarks/ with `<name>.my`, `<name>.c`
 (idiomatic C), `<name>_myla.c` (C with Myla's semantics, myla_rt.h) and
@@ -22,6 +22,13 @@ matter). For the Myla version it also lists the functions the instructions
 went to. All C is compiled with -fwrapv (Myla's integers wrap) and linked
 with -lm.
 
+On an aarch64 machine it does the same, without callgrind's counts unless
+valgrind is there. `--target wasm32-wasi` builds each version for wasm and runs
+it under Node through tools/wasm/run.mjs (MYLA-270): Myla's against C by clang,
+which needs a libc for WASI (Ubuntu: wasi-libc, libclang-rt-18-dev-wasm32); the
+C versions are left out without one. The peak memory is the linear memory then,
+and the time has Node's start in it, given beside the machine.
+
 `--json FILE` saves the results with the date, the commit and the machine;
 `--compare FILE` adds, for the Myla version, its change against such a file
 (benchmarks/results/ keeps the baseline, MYLA-242).
@@ -31,6 +38,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import re
 import shutil
 import statistics
@@ -43,14 +51,25 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 OUT = os.path.join(REPO, "build", "bench")
 
-VARIANTS = ["myla", "c", "c_myla_gcc", "c_myla_clang", "c_myla_O0"]
+VARIANTS = ["myla", "c", "c_clang", "c_myla_gcc", "c_myla_clang", "c_myla_O0", "c_myla_clang_O0"]
 LABELS = {
     "myla": "Myla",
     "c": "C, gcc -O2",
+    "c_clang": "C, clang -O2",
     "c_myla_gcc": "C + Myla semantics, gcc -O2",
     "c_myla_clang": "C + Myla semantics, clang -O2",
     "c_myla_O0": "C + Myla semantics, gcc -O0",
+    "c_myla_clang_O0": "C + Myla semantics, clang -O0",
 }
+WASM = "wasm32-wasi"
+# what is measured: the machine's programs, or wasm's (gcc has no wasm)
+MEASURED = {"": ["myla", "c", "c_myla_gcc", "c_myla_clang", "c_myla_O0"],
+            WASM: ["myla", "c_clang", "c_myla_clang", "c_myla_clang_O0"]}
+# where the libc for WASI is (include/wasm32-wasi, lib/wasm32-wasi)
+WASI_SYSROOT = os.environ.get("WASI_SYSROOT", "/usr")
+# the features `myla build` uses too (D125), and as large a stack
+WASM_C = ["--target=wasm32-wasi", f"--sysroot={WASI_SYSROOT}", "-mbulk-memory", "-mnontrapping-fptoint", "-msign-ext",
+          "-msimd128", "-Wl,-z,stack-size=8388608"]
 
 
 def benchmarks() -> list[str]:
@@ -62,32 +81,40 @@ def config(name: str) -> dict:
         return json.load(fh)
 
 
-def build(name: str, variant: str, myla: str) -> str | None:
+def runner(target: str) -> list[str]:
+    """The command a program for `target` runs under."""
+    return ["node", "--stack-size=7000", os.path.join(REPO, "tools", "wasm", "run.mjs")] if target == WASM else []
+
+
+def build(name: str, variant: str, myla: str, target: str = "") -> str | None:
     """The binary of `variant`, built into build/bench/; None when its
-    compiler is missing."""
+    compiler, or wasm's libc, is missing."""
     src = os.path.join(HERE, name)
-    exe = os.path.join(OUT, f"{name}.{variant}")
+    exe = os.path.join(OUT, f"{name}.{variant}" + (".wasm" if target == WASM else ""))
     os.makedirs(OUT, exist_ok=True)
     if variant == "myla":
-        cmd = [myla, "build", os.path.join(src, f"{name}.my"), "-o", exe, "--symbols"]   # the names callgrind's addresses are given
+        cmd = [myla, "build", os.path.join(src, f"{name}.my"), "-o", exe]
+        cmd += ["--target", target] if target else ["--symbols"]   # the names callgrind's addresses are given
     else:
-        cc, opt = {"c": ("gcc", "-O2"), "c_myla_gcc": ("gcc", "-O2"), "c_myla_clang": ("clang", "-O2"),
-                   "c_myla_O0": ("gcc", "-O0")}[variant]
-        if shutil.which(cc) is None:
+        cc, opt = {"c": ("gcc", "-O2"), "c_clang": ("clang", "-O2"), "c_myla_gcc": ("gcc", "-O2"),
+                   "c_myla_clang": ("clang", "-O2"), "c_myla_O0": ("gcc", "-O0"), "c_myla_clang_O0": ("clang", "-O0")}[variant]
+        if shutil.which(cc) is None or target == WASM and not os.path.isdir(os.path.join(WASI_SYSROOT, "lib", WASM)):
             return None
-        file = f"{name}.c" if variant == "c" else f"{name}_myla.c"
-        cmd = [cc, opt, "-fwrapv", "-o", exe, os.path.join(src, file), "-lm"]
+        file = f"{name}_myla.c" if "_myla_" in variant else f"{name}.c"
+        cmd = [cc, opt, *(WASM_C if target == WASM else []), "-fwrapv", "-o", exe, os.path.join(src, file), "-lm"]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         raise SystemExit(f"building {name} ({variant}) failed:\n{proc.stdout}{proc.stderr}")
     return exe
 
 
-def run_once(exe: str, size: int) -> tuple[str, float, object]:
-    """Output, wall seconds and resource usage of one run."""
-    with tempfile.TemporaryFile() as out:
+def run_once(exe: str, size: int, target: str = "") -> tuple[str, float, object, int]:
+    """Output, wall seconds, resource usage and peak memory (KB) of one run."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryDirectory() as tmp:
+        linear = os.path.join(tmp, "memory")
         start = time.perf_counter()
-        proc = subprocess.Popen([exe, str(size)], stdout=out, stderr=subprocess.PIPE)
+        proc = subprocess.Popen([*runner(target), exe, str(size)], stdout=out, stderr=subprocess.PIPE,
+                                env=dict(os.environ, MYLA_WASM_MEMORY_OUT=linear) if target == WASM else None)
         _, status, usage = os.wait4(proc.pid, 0)
         wall = time.perf_counter() - start
         proc.returncode = os.waitstatus_to_exitcode(status)
@@ -96,7 +123,22 @@ def run_once(exe: str, size: int) -> tuple[str, float, object]:
         if proc.returncode != 0:
             raise SystemExit(f"{exe} {size} failed ({proc.returncode}): {err}")
         out.seek(0)
-        return out.read().decode(), wall, usage
+        kb = usage.ru_maxrss
+        if target == WASM:    # (Node's own memory isn't the program's)
+            with open(linear, encoding="ascii") as fh:
+                kb = int(fh.read()) // 1024
+        return out.read().decode(), wall, usage, kb
+
+
+def start_seconds(myla: str, target: str, runs: int) -> float:
+    """The median time of a program that does nothing: what of each time is
+    the runner's start."""
+    with tempfile.TemporaryDirectory() as tmp:
+        src, exe = os.path.join(tmp, "nothing.my"), os.path.join(tmp, "nothing")
+        with open(src, "w", encoding="utf-8") as fh:
+            fh.write("fun main() {}\n")
+        subprocess.run([myla, "build", src, "-o", exe, *(["--target", target] if target else [])], check=True)
+        return statistics.median(run_once(exe, 0, target)[1] for _ in range(runs))
 
 
 def symbols(exe: str) -> list[tuple[int, str]]:
@@ -149,24 +191,24 @@ def callgrind(exe: str, size: int, top: int) -> tuple[int, list[tuple[int, str]]
         return total, functions
 
 
-def measure(name: str, myla: str, runs: int, use_callgrind: bool, top: int) -> dict:
+def measure(name: str, myla: str, runs: int, use_callgrind: bool, top: int, target: str = "") -> dict:
     cfg = config(name)
     result = {"name": name, "measures": cfg.get("measures", ""), "size": cfg["size"],
               "profile_size": cfg["profile_size"], "variants": {}}
     reference = None
-    for variant in VARIANTS:
-        exe = build(name, variant, myla)
+    for variant in MEASURED[target]:
+        exe = build(name, variant, myla, target)
         if exe is None:
             continue
         outputs, walls, users, systems, faults, rss = set(), [], [], [], [], 0
         for _ in range(runs):
-            out, wall, usage = run_once(exe, cfg["size"])
+            out, wall, usage, kb = run_once(exe, cfg["size"], target)
             outputs.add(out)
             walls.append(wall)
             users.append(usage.ru_utime)
             systems.append(usage.ru_stime)
             faults.append(usage.ru_minflt)
-            rss = max(rss, usage.ru_maxrss)
+            rss = max(rss, kb)
         out = outputs.pop()
         if outputs:
             raise SystemExit(f"{name} ({variant}) printed different things on different runs")
@@ -197,7 +239,11 @@ def machine() -> dict:
                     break
     except OSError:
         pass
-    return {"cpu": model, "cores": os.cpu_count()}
+    if not model and shutil.which("lscpu"):    # (aarch64's cpuinfo has numbers only)
+        said = subprocess.run(["lscpu"], capture_output=True, text=True, env=dict(os.environ, LC_ALL="C")).stdout
+        found = re.search(r"^\s*Model name:\s*(.+)$", said, re.M)
+        model = found[1].strip() if found else ""
+    return {"cpu": model, "cores": os.cpu_count(), "arch": platform.machine()}
 
 
 def commit() -> str:
@@ -211,6 +257,26 @@ def load_results(path: str) -> dict[str, dict]:
         data = json.load(fh)
     results = data["results"] if isinstance(data, dict) else data
     return {r["name"]: r for r in results}
+
+
+def summary(results: list[dict]) -> str:
+    """One row per benchmark: each version's time, and Myla's by the C's with
+    its semantics (gcc's, or clang's for wasm)."""
+    there = [v for v in VARIANTS if any(v in r["variants"] for r in results)]
+    against = next((v for v in ("c_myla_gcc", "c_myla_clang") if v in there), None)
+    head = ["Benchmark (size)", *(LABELS[v] for v in there), *([f"Myla ÷ {LABELS[against]}"] if against else [])]
+    lines = ["| " + " | ".join(head) + " |", "|---|" + "---:|" * (len(head) - 1)]
+    ratios = []
+    for r in results:
+        secs = {v: e["seconds"] for v, e in r["variants"].items()}
+        row = [f"{r['name']} ({r['size']:,})", *(f"{secs[v] * 1000:,.0f} ms" if v in secs else "–" for v in there)]
+        if against:
+            ratios.append(secs["myla"] / secs[against])
+            row.append(f"{ratios[-1]:.2f}×")
+        lines.append("| " + " | ".join(row) + " |")
+    if ratios:
+        lines.append(f"\nMyla ÷ {LABELS[against]}, geometric mean: {statistics.geometric_mean(ratios):.2f}×.")
+    return "\n".join(lines) + "\n"
 
 
 def table(results: list[dict], baseline: dict[str, dict] | None = None) -> str:
@@ -259,16 +325,22 @@ def main() -> int:
     ap.add_argument("--top", type=int, default=8, help="functions to list for the Myla version")
     ap.add_argument("--json", help="also write the results to this file")
     ap.add_argument("--compare", help="results saved by --json to compare the Myla version with")
+    ap.add_argument("--target", choices=[WASM], default="", help="build for wasm and run under Node (default: this machine)")
     ap.add_argument("--myla", default=os.path.join(REPO, "build", "myla"), help="the myla CLI")
     args = ap.parse_args()
     names = args.names or benchmarks()
-    use_callgrind = not args.no_callgrind and shutil.which("valgrind") is not None
-    results = [measure(n, args.myla, args.runs, use_callgrind, args.top) for n in names]
+    use_callgrind = not args.no_callgrind and not args.target and shutil.which("valgrind") is not None
+    on = {**machine(), **({"target": args.target} if args.target else {}), "start_seconds": start_seconds(args.myla, args.target, args.runs)}
+    results = [measure(n, args.myla, args.runs, use_callgrind, args.top, args.target) for n in names]
     baseline = load_results(args.compare) if args.compare else None
+    print(f"On {on['cpu'] or on['arch']}, {on['cores']} cores{', ' + args.target + ' under Node' if args.target else ''}; "
+          f"a program that does nothing takes {on['start_seconds'] * 1000:.0f} ms.\n")
+    print(summary(results))
     print(table(results, baseline))
     if args.json:
+        os.makedirs(os.path.dirname(os.path.abspath(args.json)), exist_ok=True)
         with open(args.json, "w", encoding="utf-8") as fh:
-            json.dump({"date": time.strftime("%Y-%m-%d"), "commit": commit(), "machine": machine(),
+            json.dump({"date": time.strftime("%Y-%m-%d"), "commit": commit(), "machine": on,
                        "results": results}, fh, indent=1)
     return 0
 

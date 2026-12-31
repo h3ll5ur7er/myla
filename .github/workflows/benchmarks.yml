@@ -1,0 +1,55 @@
+# The benchmarks' times on hardware (MYLA-270): started by hand only
+# (Actions, Benchmarks, "Run workflow"), as a pull request's run gains nothing
+# from times that vary with the runner. On each machine every version of every
+# benchmark runs natively, then built for wasm32 under Node; the tables are on
+# the run's page, the JSON files in its artifacts, for benchmarks/results/.
+# docs/Development/Benchmarks.md says how to read them.
+name: Benchmarks
+
+on:
+  workflow_dispatch:
+    inputs:
+      names:
+        description: Benchmarks to run, by name (none for all)
+        default: ""
+      runs:
+        description: Timed runs of each version (their median counts)
+        default: "7"
+
+jobs:
+  measure:
+    name: On ${{ matrix.machine }}
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [ubuntu-24.04, ubuntu-24.04-arm]
+    env:
+      NAMES: ${{ inputs.names }}
+      RUNS: ${{ inputs.runs }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: clang and lld, the C library for WASI, valgrind
+        uses: ./.github/actions/packages
+        with:
+          group: benchmarks
+      - name: Bootstrap build/myla
+        run: scripts/bootstrap.sh build
+      - name: The machine's own programs
+        run: |
+          python3 benchmarks/run.py $NAMES --runs "$RUNS" --json "build/results/$(uname -m).json" > build/native.md
+          { echo "## $(uname -m)"; echo; cat build/native.md; } >> "$GITHUB_STEP_SUMMARY"
+      - name: The same built for wasm32, under Node
+        run: |
+          python3 benchmarks/run.py $NAMES --runs "$RUNS" --target wasm32-wasi --json "build/results/wasm32-on-$(uname -m).json" > build/wasm.md
+          { echo "## wasm32 on $(uname -m)"; echo; cat build/wasm.md; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: benchmarks-${{ matrix.machine }}
+          path: build/results
+          if-no-files-found: error
+          retention-days: 90
