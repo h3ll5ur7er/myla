@@ -658,9 +658,9 @@ impl Parts {
 
     // Whether instruction `i` is the call that takes the value of `c` over where
     // it is (`taker`), and is given no other way to it.
-    #test(pair_parts([]), given_insts(2), 1, given_taken())[true]
-    #test(pair_parts([]), given_insts(0), 1, given_taken())[false] // the pair as an argument too
-    #test(pair_parts([]), given_insts(2), 0, given_taken())[false]
+    #test(pair_parts([]), [Inst.Init(0), Inst.Init(0), Inst.Retain(Type.TStr, 0), Inst.CallSret("P.with$$moved", 3, [0, 2])], 3, pair_taken())[true]
+    #test(pair_parts([]), [Inst.Init(0), Inst.Init(0), Inst.Retain(Type.TStr, 0), Inst.CallSret("P.with$$moved", 3, [0, 0])], 3, pair_taken())[false] // as an argument too
+    #test(pair_parts([]), [Inst.Init(0), Inst.Init(0), Inst.Retain(Type.TStr, 0), Inst.CallSret("P.with$$moved", 3, [0, 2])], 2, pair_taken())[false]
     fun given(self, insts: [Inst], i: int32, c: Taken) -> bool {
         let Inst.Retain(t, p) = insts[c.at] else { return false }
         if i <= c.at || taker(insts, c.at, p) != i { return false }
@@ -982,12 +982,6 @@ fun pair_parts(extra: [Inst]) -> Parts { return parts_of(pair_cg(), pair_func(ex
 fun pair_taken() -> Taken {
     return Taken { block: 0, at: 2, ty: Type.TStr, slot: 0, lo: 0, hi: 8, into: 1, value: 1, tags: [] }
 }
-
-// The pair retained for a method that takes it over, given the temporary `x`
-// too, and that whole pair as it is taken.
-fun given_insts(x: int32) -> [Inst] { return [Inst.Retain(Type.TStruct("Pair", []), 0), Inst.CallSret("Pair.with$$moved", 3, [0, x])] }
-
-fun given_taken() -> Taken { return Taken { block: 0, at: 0, ty: Type.TStruct("Pair", []), slot: 0, lo: 0, hi: 16, into: -1, value: -1, tags: [] } }
 
 // The first string of an `Either`'s payload, its variant known by `tags`.
 fun payload_taken(tags: [(int32, int32)]) -> Taken {
