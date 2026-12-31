@@ -3,13 +3,15 @@ and Python's `unicodedata`.
 
 The conformance files of Unicode 15.1.0, the version of std.unicode's tables,
 are vendored in `tests/burn/data/unicode/` with Unicode's licence
-(`LICENSE.txt`): `GraphemeBreakTest.txt` (UAX #29, 1,187 cases) and
+(`LICENSE.txt`): `GraphemeBreakTest.txt` and `WordBreakTest.txt`
+(UAX #29, 1,187 and 1,826 cases) and
 `LineBreakTest.txt` (UAX #14, 10,274 cases). The driver is
 `tests/burn/drivers/unicode_driver.my`.
 
 - **Grapheme clusters**: every case's boundaries, as byte offsets, by
   `next_grapheme` forward, by `prev_grapheme` backward from the end and by
   `grapheme_ranges`.
+- **Words**: every case's boundaries by `word_breaks`.
 - **Line breaks**: every case's break opportunities by `line_breaks`, the
   end of the text required.
 - **Characters**: for every Unicode scalar, `category`, the full case
@@ -137,6 +139,18 @@ class UnicodeConformance:
         self.assertEqual(bad, [], f"{len(bad)} of {len(cs)} grapheme cases fail")
         return len(cs)
 
+    def check_words(self) -> int:
+        cs = cases("WordBreakTest.txt")
+        got = self.runner.run("words", driver_input(cs))
+        bad = []
+        for (cps, breaks), line in zip(cs, got, strict=True):
+            offs = byte_offsets(cps)
+            want = " ".join(str(offs[b]) for b in breaks)
+            if line != want:
+                bad.append(f"{' '.join(f'{c:04X}' for c in cps)}: want {want}, got {line}")
+        self.assertEqual(bad, [], f"{len(bad)} of {len(cs)} word cases fail")
+        return len(cs)
+
     def check_lines(self) -> int:
         cs = cases("LineBreakTest.txt")
         got = self.runner.run("lines", driver_input(cs))
@@ -220,6 +234,9 @@ class TestUnicodeNative(UnicodeConformance, unittest.TestCase):
     def test_grapheme_break_test(self) -> None:
         self.assertEqual(self.check_graphemes(), 1187)
 
+    def test_word_break_test(self) -> None:
+        self.assertEqual(self.check_words(), 1826)
+
     def test_line_break_test(self) -> None:
         self.assertEqual(self.check_lines(), 10274)
 
@@ -238,6 +255,9 @@ class TestUnicodeInterpreted(UnicodeConformance, unittest.TestCase):
 
     def test_grapheme_break_test(self) -> None:
         self.assertEqual(self.check_graphemes(), 1187)
+
+    def test_word_break_test(self) -> None:
+        self.assertEqual(self.check_words(), 1826)
 
     def test_line_break_test(self) -> None:
         self.assertEqual(self.check_lines(), 10274)

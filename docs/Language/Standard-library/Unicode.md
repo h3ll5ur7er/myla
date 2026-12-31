@@ -76,6 +76,36 @@ fun main() {
 
 All positions count bytes, ready for `s[a:b]`.
 
+## Words
+
+`word_breaks(s: str) -> [int]` gives the places, in bytes, where a word ends, or a space or sign between two words. The last is the end of the text. To list the words, keep the pieces that start with a letter or a digit:
+
+```myla
+import std.unicode as unicode
+
+fun words(s: str) -> [str] {
+    var out: [str] = []
+    var start = 0
+    for end in unicode.word_breaks(s) {
+        let first = s[start:end].chars()[0]
+        if unicode.is_alphabetic(first) || unicode.is_numeric(first) {
+            out.push(s[start:end])
+        }
+        start = end
+    }
+    return out
+}
+
+fun main() {
+    print(words("Don't pay 3.14 €, naïve reader!").join("|"))
+}
+// output:
+// Don't|pay|3.14|naïve|reader
+```
+
+- An apostrophe or a point inside a word or a number belongs to it. So `example.com` is one word.
+- Chinese, Japanese and Thai are written without spaces. There, nearly every character counts as a word.
+
 ## Join a letter and its accent
 
 `compose(a: char, b: char) -> Option<char>` gives the one character that `a` and the accent `b` after it make: `é` for `'e'` and `'\u{301}'`, `None` where there is none (`x` and an acute). A letter that has an accent takes another, so `ê` with a dot below is `ệ`.

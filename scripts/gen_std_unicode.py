@@ -10,8 +10,8 @@ directory (`--ucd DIR`), or downloads them into one first (`--fetch DIR`):
 
     UnicodeData.txt  SpecialCasing.txt  CaseFolding.txt  PropList.txt
     DerivedCoreProperties.txt  LineBreak.txt  EastAsianWidth.txt
-    auxiliary/GraphemeBreakProperty.txt  emoji/emoji-data.txt
-    CompositionExclusions.txt
+    auxiliary/GraphemeBreakProperty.txt  auxiliary/WordBreakProperty.txt
+    emoji/emoji-data.txt  CompositionExclusions.txt
 
     python3 scripts/gen_std_unicode.py --fetch /tmp/ucd           # download, then write
     python3 scripts/gen_std_unicode.py --ucd /tmp/ucd             # write the tables
@@ -26,11 +26,11 @@ every table is a `str` constant of digits in base 95, one byte each, the byte
 
 - Character properties: a three-stage trie. `STAGE1[cp >> 9]` is a block of
   `STAGE2`, whose entry `(cp >> 3) & 63` is a block of `STAGE3`, whose entry
-  `cp & 7` is a record. Every index is two digits. A record (`RECORDS`, five
+  `cp & 7` is a record. Every index is two digits. A record (`RECORDS`, six
   digits) is the general category; the grapheme cluster break property
   times 4 plus Indic_Conjunct_Break; the line break class; the East Asian
   width; and flags (Extended_Pictographic 1, Alphabetic 2, White_Space 4,
-  Cased 8, Case_Ignorable 16, Default_Ignorable_Code_Point 32).
+  Cased 8, Case_Ignorable 16, Default_Ignorable_Code_Point 32); and the word break property.
 - Case mappings: runs of code points `start, start + stride, ...` that map
   to themselves plus one delta (`UPPER`, `LOWER`, `TITLE` where the title
   case differs from the upper case, `FOLD`): eight digits a run, the start
@@ -71,7 +71,7 @@ VERSION = "15.1.0"
 BASE_URL = f"https://www.unicode.org/Public/{VERSION}/ucd/"
 FILES = ["UnicodeData.txt", "SpecialCasing.txt", "CaseFolding.txt", "PropList.txt",
          "DerivedCoreProperties.txt", "LineBreak.txt", "EastAsianWidth.txt",
-         "auxiliary/GraphemeBreakProperty.txt", "emoji/emoji-data.txt",
+         "auxiliary/GraphemeBreakProperty.txt", "auxiliary/WordBreakProperty.txt", "emoji/emoji-data.txt",
          "CompositionExclusions.txt"]
 BEGIN = "// --- BEGIN GENERATED TABLES"
 END = "// --- END GENERATED TABLES"
@@ -89,6 +89,8 @@ LB = ["XX", "AI", "AK", "AL", "AP", "AS", "B2", "BA", "BB", "BK", "CB", "CJ", "C
       "CR", "EB", "EM", "EX", "GL", "H2", "H3", "HL", "HY", "ID", "IN", "IS", "JL", "JT", "JV",
       "LF", "NL", "NS", "NU", "OP", "PO", "PR", "QU", "RI", "SA", "SG", "SP", "SY", "VF", "VI",
       "WJ", "ZW", "ZWJ"]
+WB = ["Other", "CR", "LF", "Newline", "Extend", "ZWJ", "Format", "Regional_Indicator", "Katakana", "Hebrew_Letter",
+      "ALetter", "Single_Quote", "Double_Quote", "MidNumLet", "MidLetter", "MidNum", "Numeric", "ExtendNumLet", "WSegSpace"]
 EAW = ["N", "A", "H", "W", "F", "Na"]
 BASE = 95
 SHIFT1, SHIFT2 = 9, 3
@@ -142,6 +144,7 @@ class Ucd:
         self.composites = {cp: p for cp, p in pairs.items()
                            if cp not in excluded and cp not in self.ccc and p[0] not in self.ccc}
         self.gcb = self.prop("GraphemeBreakProperty.txt", "Other")
+        self.wb = self.prop("WordBreakProperty.txt", "Other")
         self.lb = self.prop("LineBreak.txt", "XX")
         self.eaw = self.prop("EastAsianWidth.txt", "N")
         self.incb = self.prop("DerivedCoreProperties.txt", "None", "InCB")
@@ -343,7 +346,7 @@ def unicode_tables(u: Ucd) -> tuple[str, dict[str, int]]:
     ids = []
     for c in range(N):
         r = (GC.index(u.gc[c]), GCB.index(u.gcb[c]) * 4 + INCB.index(u.incb[c]), LB.index(u.lb[c]),
-             EAW.index(u.eaw[c]), flags[c])
+             EAW.index(u.eaw[c]), flags[c], WB.index(u.wb[c]))
         ids.append(recs.setdefault(r, len(recs)))
     b3: dict[tuple, int] = {}
     mid = []
@@ -358,7 +361,7 @@ def unicode_tables(u: Ucd) -> tuple[str, dict[str, int]]:
     stage1 = [d for x in top for d in digits(x, 2)]
     stage2 = [d for blk in b2 for x in blk for d in digits(x, 2)]
     stage3 = [d for blk in b3 for x in blk for d in digits(x, 2)]
-    records = [d for r in recs for d in digits(r[0], 1) + digits(r[1], 1) + digits(r[2], 1) + digits(r[3], 1) + digits(r[4], 1)]
+    records = [d for r in recs for field in r for d in digits(field, 1)]
 
     # simple mappings, without the identities
     upper = {c: t for c, t in u.upper.items() if t != c}
@@ -385,12 +388,13 @@ def unicode_tables(u: Ucd) -> tuple[str, dict[str, int]]:
     consts = [f"const GB_{n}: int = {i}" for i, n in enumerate(GCB_CONST)]
     consts += [f"const INCB_{n.upper()}: int = {i}" for i, n in enumerate(INCB)]
     consts += [f"const LB_{n}: int = {i}" for i, n in enumerate(LB)]
+    consts += [f"const WB_{n.upper()}: int = {i}" for i, n in enumerate(WB)]
     consts += [f"const EAW_{n.upper()}: int = {i}" for i, n in enumerate(EAW)]
     out.append("// The values of the records' fields.\n" + "\n".join(consts) + "\n")
     const("STAGE1", stage1, f"{len(top)} blocks of STAGE2, one per 512 code points")
     const("STAGE2", stage2, f"{len(b2)} blocks of 64 blocks of STAGE3")
     const("STAGE3", stage3, f"{len(b3)} blocks of 8 records")
-    const("RECORDS", records, f"{len(recs)} records of 5 digits")
+    const("RECORDS", records, f"{len(recs)} records of 6 digits")
     for name, m in (("UPPER", upper), ("LOWER", lower), ("TITLE", title), ("FOLD", fold)):
         const(name, run_table(m), f"{len(runs(m))} runs of simple {name.lower()} case mappings")
     for name, m in (("UPPER", full_upper), ("LOWER", full_lower), ("TITLE", full_title), ("FOLD", full_fold)):

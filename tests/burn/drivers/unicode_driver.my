@@ -6,6 +6,7 @@
 //   after the start as byte offsets, three times, `|` between them: by
 //   `next_grapheme`, by `prev_grapheme` from the end, and by
 //   `grapheme_ranges`.
+// - `words`: a line of hex code points; the answer is `word_breaks`.
 // - `lines`: a line of hex code points; the answer is `line_breaks`, each
 //   offset with a `!` when the break is required.
 // - `chars`: a line `first last` of hex code points; the answer is a line
@@ -182,6 +183,8 @@ fun main() {
             println(graphemes(text_of(line)))
         } else if mode == "lines" {
             println(lines(text_of(line)))
+        } else if mode == "words" {
+            println(join(unicode.word_breaks(text_of(line))))
         } else if mode == "compose" {
             println(composed(text_of(line)))
         } else if mode == "ignorable" {

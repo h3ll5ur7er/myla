@@ -409,16 +409,17 @@ From [[Language/Standard-library/Unicode]].
 
 Myla's constants hold scalars and strings, so every table is a `str` constant of base-95 digits, a printable byte each, read with `s[i]`:
 
-- the properties of a code point are a record (its general category, grapheme cluster break property, Indic_Conjunct_Break, line break class, East Asian width and six flags: Extended_Pictographic, Alphabetic, White_Space, Cased, Case_Ignorable, Default_Ignorable_Code_Point) found through a three-stage trie: `STAGE1[cp >> 9]`, then `STAGE2`, then `STAGE3[cp & 7]`, two digits an entry, 286 records of five digits;
+- the properties of a code point are a record (its general category, grapheme cluster break property, Indic_Conjunct_Break, line break class, East Asian width and six flags: Extended_Pictographic, Alphabetic, White_Space, Cased, Case_Ignorable, Default_Ignorable_Code_Point, and its word break property) found through a three-stage trie: `STAGE1[cp >> 9]`, then `STAGE2`, then `STAGE3[cp & 7]`, two digits an entry, 311 records of six digits;
 - each simple case mapping is a run of code points `start, start + stride, …` that move by one delta, eight digits a run, found by binary search; the mappings to several characters (SpecialCasing.txt's unconditional ones, CaseFolding.txt's F) are a small sorted table each and the UTF-8 text it points into.
 
 | Table | Bytes |
 | --- | --- |
-| `STAGE1` (2,176 entries), `STAGE2` (118 blocks of 64), `STAGE3` (1,158 blocks of 8) | 4,352 + 15,104 + 18,528 |
-| `RECORDS` (286) | 1,430 |
+| `STAGE1` (2,176 entries), `STAGE2` (118 blocks of 64), `STAGE3` (1,173 blocks of 8) | 4,352 + 15,232 + 18,768 |
+| `RECORDS` (311) | 1,866 |
 | Simple upper, lower, title (where it isn't the upper), fold: 200, 182, 14 and 195 runs | 1,600 + 1,456 + 112 + 1,560 |
 | Full upper (102), lower (1), title (48), fold (104) mappings, and their text | 612 + 6 + 288 + 624, and 1,182 |
-| All | 46,814 |
+| Composites (941) and their marks | 6,094 |
+| All | 53,712 |
 
 A lookup is six byte reads and no search; a case mapping beyond ASCII is two binary searches over a few hundred entries. Measured on x86-64 Linux (December 2026): `myla check` of a program that calls `unicode.to_upper` takes 10 ms, of one that uses every part 13 ms, where hello world takes 6; the module adds 53 KB to a binary that calls `to_upper`, 69 KB to one that uses every part. A case mapping alone still carries the property trie, which Final_Sigma and title case read. The same trie as functions that return list literals checked in 39 ms against 15 (both from `lib/`), made a binary of 219 KB against 65 and ran 900 times slower, interpreted 45 times slower, because a list literal is built again at every call.
 
@@ -430,4 +431,4 @@ The tables are generated: `python3 scripts/gen_std_unicode.py --fetch DIR` downl
 
 ### Not here yet
 
-Word and sentence boundaries (the rest of UAX #29), the bidirectional algorithm, collation, scripts and a language's tailorings.
+A dictionary for the words of Chinese, Japanese and Thai (`word_breaks` parts them after each character, as the standard says), and sentence boundaries (the rest of UAX #29), the bidirectional algorithm, collation, scripts and a language's tailorings.

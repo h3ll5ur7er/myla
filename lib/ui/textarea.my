@@ -44,7 +44,8 @@ from .element import Matcher
 from .events import Interaction, hit, find, EditCommand, EditPort
 from .menu import text_menu
 from .scroll import ScrollState, ScrollInfo, ScrollAxes, fresh_state, clamped, revealed
-from .textfield import word_before, word_after, word_at, printable, underlines, spot_in, BLINK_NS
+from .words import word_before, word_after, word_at
+from .textfield import printable, underlines, spot_in, BLINK_NS
 from .controls import faded
 from .richtext import GlyphRun, glyph_run, DocState, ParaLayout, ParaPlaced, RichSel, TextPos, DocText
 
