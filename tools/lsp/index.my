@@ -8,19 +8,23 @@
 // A declaration is its file's path and its name token's start (`def_key`); a
 // module is its file at 0:0. A file is resolved again when its text changes,
 // or when one of the files it read (`deps`) now outlines differently
-// (`fingerprint`). A file that doesn't parse contributes nothing. The server
-// (server.my, `refresh_index`) reads the files and resolves the stale ones,
-// answering other requests between files.
+// (`fingerprint`). A file that doesn't parse has no uses here, only what its
+// import lines lead to, so that a rename can tell when it would leave an old
+// name there (MYLA-1297). The server (server.my, `index_file`) reads the files
+// and resolves the stale ones, while nothing waits or between other requests.
 
+from ...selfhost.lexer import lex
+from ...selfhost.tokens import Token, TokenKind
 from .resolve import Resolution, Def, DefKind, Link
 from .symbols import Symbol, SymKind, Range, start_key, lsp_kind
-from .text import Pos
+from .text import Pos, lines_of, is_word
 
 // What the index keeps of one file, while `text` is its text and the files
 // in `deps` have the fingerprints `prints`.
 pub struct Indexed {
     text: str,
     ok: bool,                      // it parsed
+    loose: bool,                   // it didn't, nor did one of its import lines: it may import anything
     refs: [int64: [Range]],        // declaration (`key_of`) -> the ranges here that refer to it
     members: [str: [Range]],       // a name -> the identifiers after a `.` here that resolved to nothing
     shorthand: [int64: bool],      // the field patterns `P { x }` (start_key): a field's name and a binding's
@@ -64,19 +68,82 @@ pub fun pos_key(file: int64, p: Pos) -> int64 {
     return (file << 42) | ((p.line as int64) << 21) | c
 }
 
-// An entry for a file that doesn't parse: nothing refers from it.
-pub fun unparsed_entry(text: str) -> Indexed {
-    return Indexed { text: text, ok: false, refs: [:], members: [:], shorthand: [:], links: [], deps: [], prints: [] }
+// An entry for a file that doesn't parse: nothing refers from it, but its
+// import lines read the files `deps` (with the fingerprints `prints`), or
+// (`loose`) one of them doesn't parse either.
+pub fun unparsed_entry(text: str, deps: [str], prints: [uint64], loose: bool) -> Indexed {
+    return Indexed { text: text, ok: false, loose: loose, refs: [:], members: [:], shorthand: [:], links: [], deps: deps, prints: prints }
+}
+
+// The lines of `text` that import, as in a file that doesn't parse.
+#test("from .a import b\nfun f( {\n  pub import .c as c\nlet from_x = 1\nimportant()")[["from .a import b", "pub import .c as c"]]
+pub fun import_lines(text: str) -> [str] {
+    var out: [str] = []
+    for line in lines_of(text) {
+        let t = line.trim()
+        let u = if t.starts_with("pub ") { t[4:].trim() } else { t }
+        if u.starts_with("from ") || u.starts_with("import ") { out.push(t) }
+    }
+    return out
+}
+
+// The first line (from 1) of `text` with the identifier `name`, 0 for none:
+// by its tokens, or where it doesn't lex by each line's, and in a line that
+// doesn't lex by its letters.
+#test("let a = 1\nprint(ab) // a b\nprint(b)", "b")[3]
+#test("let a = \"open\nprint(ab) // b\nprint(b)", "b")[3]
+#test("let a = b + \"open\nprint(b)", "b")[1]
+#test("let ab = \"open\nbc()", "b")[0]
+pub fun line_with(text: str, name: str) -> int32 {
+    match lex(text) {
+        Ok(toks) => { return line_among(toks, name) },
+        Err(_) => {},
+    }
+    let lines = lines_of(text)
+    for i in 0..lines.len() {
+        let there = match lex(lines[i]) {
+            Ok(toks) => line_among(toks, name) > 0,
+            Err(_) => has_word(lines[i], name),
+        }
+        if there { return i + 1 }
+    }
+    return 0
+}
+
+fun line_among(toks: [Token], name: str) -> int32 {
+    for t in toks {
+        if t.kind == TokenKind.IDENT && t.lexeme == name { return t.line }
+    }
+    return 0
+}
+
+// Whether `name` stands in `line` with no letter or digit beside it.
+#test("f(größe)", "größe")[true]
+#test("f(größen, größe)", "größe")[true]
+#test("ab_", "ab")[false]
+fun has_word(line: str, name: str) -> bool {
+    let cs = line.chars()
+    var word = StringBuilder()
+    for c in cs {
+        if is_word(c) {
+            word.append_char(c)
+        } else {
+            if word.build() == name { return true }
+            word = StringBuilder()
+        }
+    }
+    return word.build() == name
 }
 
 // What a module offers its importers, as a number that changes when that
-// does: its outline (names, kinds, where each name is, signatures) and the
-// lines with which a facade passes names on.
+// does: its outline (names, kinds, where each name and parameter is,
+// signatures) and the lines with which a facade passes names on.
 pub fun fingerprint(text: str, symbols: [Symbol]) -> uint64 {
     var h = Hasher { state: 0 }
     for s in symbols {
         h = h.add_str(s.name).add_str(s.detail).add_i64(lsp_kind(s.kind)).add_i32(s.parent)
         h = h.add_i32(s.selection.start.line).add_i32(s.selection.start.character)
+        for p in s.params { h = h.add_i32(p) }
     }
     if text.contains("pub from") || text.contains("pub import") {
         for line in text.split("\n") {
@@ -125,7 +192,7 @@ impl Index {
             }
             members[m.def.name].push(m.range)
         }
-        return Indexed { text: text, ok: r.ok, refs: refs, members: members, shorthand: shorthand, links: r.links, deps: r.deps, prints: prints }
+        return Indexed { text: text, ok: r.ok, loose: false, refs: refs, members: members, shorthand: shorthand, links: r.links, deps: r.deps, prints: prints }
     }
 
     // The key of the declaration `d` (see `pos_key`).
@@ -163,11 +230,33 @@ impl Index {
         return out
     }
 
+    // A file that doesn't parse, could mean the declaration `d` by its name,
+    // and has it, with the name's line (from 1): a rename would leave it there.
+    fun left_behind(self, d: Def) -> Option<(str, int32)> {
+        let reach = self.dependents(d.path)
+        for p in reach.keys().sorted() {
+            match self.files.get(p) {
+                Some(e) => {
+                    if !e.ok {
+                        let line = line_with(e.text, d.name)
+                        if line > 0 { return Some((p, line)) }
+                    }
+                },
+                None => {},
+            }
+        }
+        return None
+    }
+
     // The files whose resolution depends on the file `path`, read directly or
-    // through others, and `path` itself.
+    // through others, and `path` itself; and those that may, for all their
+    // import lines tell.
     fun dependents(self, path: str) -> [str: bool] {
         var out: [str: bool] = [:]
         out[path] = true
+        for p in self.files.keys() {
+            if self.files[p].loose { out[p] = true }
+        }
         var grew = true
         while grew {
             grew = false

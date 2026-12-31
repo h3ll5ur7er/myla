@@ -961,7 +961,7 @@ class Case:
             self.out.append(f"let {said} = await {place}.{call}")
         elif how == "actor":
             a = f"Holds_{f}"
-            self.helpers += [f"actor {a} {{ held: any Svc{k} }}", f"impl {a} {{", f"    async fun go({'var ' * (m == 'step')}self{''.join(f', a{j}: {t}' for j, t in enumerate(self.service_params(m)))}) -> {gives} {{",
+            self.helpers += [f"actor {a} {{ held: any Svc{k} }}", "#allow(reentrancy)", f"impl {a} {{", f"    async fun go({'var ' * (m == 'step')}self{''.join(f', a{j}: {t}' for j, t in enumerate(self.service_params(m)))}) -> {gives} {{",
                              f"        return await self.held.{m}{k}({', '.join(f'a{j}' for j in range(len(args)))})", "    }", f"    fun now(self) -> any Svc{k} {{ return self.held }}", "}"]
             self.out += [f"let {f} = {a} {{ held: {place} }}", f"let {said} = await {f}.go({', '.join(args)})", f"{place} = await {f}.now()"]
         else:

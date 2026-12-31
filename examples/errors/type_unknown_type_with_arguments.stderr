@@ -1,0 +1,5 @@
+type error: unknown type 'ListIter'
+  --> examples/errors/type_unknown_type_with_arguments.my:5:10
+  |
+5 | fun f(x: ListIter<int>) {
+  |          ^^^^^^^^^^^^^

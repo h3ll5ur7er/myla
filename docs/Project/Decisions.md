@@ -6,7 +6,7 @@ Links in the early entries point at the design documents in [[Archive]], where t
 
 ## Adding a decision
 
-Add a row at the top with the next number (D1023, …; D995 to D1022 are held for the lanes of round 1, of which D1001, D1002 and D1013 to D1022 are proposed; D975 to D993 were decided by the owner on 2026-12-31, and D994 was not used; D951 to D957, D960 to D969 and D972 were accepted by the owner on 2026-12-29, D966 with the warning of [[MYLA-2553]], and D974 is the owner's; D970, D971 and D973 were not used; D941 to D943 and D945 to D950, async methods in traits, were accepted by the owner on 2026-12-28, and D945 replaces D934; D944 and D958 were not used; D957 replaces D959; D926, D927, D930 to D933, D935 and D936 were accepted by the owner on 2026-12-28; D937 to D939 were not used; D880, D887, D898, D906, D907 and D909 were answered by the owner on 2026-12-28; D879, D883, D884, D888 to D890, D893 to D896 (methods on built-in types), D897, D899 to D905 and D908 (trait objects) were accepted by the owner on 2026-12-28; D879 to D896 and D910 to D925 are set aside for the round's lanes; D864, D867 to D869 and D873 to D875 were accepted by the owner on 2026-12-27, and D863 declined; D865 to D878 are set aside for the round's lanes; D830 and D831 were accepted by the owner on 2026-12-27; D837, D838, D844, D845, D851 to D853, D856 and D857 were accepted by the owner on 2026-12-27; D823 to D862 are set aside for the round's lanes; D811 to D813 and D815 to D818 were accepted by the owner on 2026-12-27, D814 and D819 to D822 are unused; D758 was confirmed by the run of pull request 107 and is accepted; D734, D735, D740 to D742, D752 to D754 and D759 were accepted by the owner on 2026-12-25; D746 to D749 (checks out of loops, lane H1), D755, D760, D769, D770, D775 to D791 and D796 to D810 on 2026-12-26 (D781 in place of the proposals D767 and D768; D771 is dropped); D707 was accepted with them, after the run of pull request 107; D686, D690, D691, D700 to D702, D708, D709, D714 to D717, D723 to D725, D728 and D729 were accepted by the owner on 2026-12-25 (D701 until D790's primitive takes its place); set aside for the lanes started on 2026-12-25: D734 to D739 (G1), D740 to D745 (G2), D746 to D751 (H1), D752 to D757 (H3), D758 to D762 (H4); set aside for the lanes of 2026-12-24's follow-up round: D728 to D733 (F2), D686 to D688 (B1), D690 to D699 (F1), D700 to D706 (F3), D707 to D713 (F4), D714 to D722 (F5), D723 to D727 (F6), D689 isn't used; D660 (a fast path on raw memory beside a plain loop: lane W1; 2026-12-24) was accepted by the owner on 2026-12-24, D661 to D665 aren't used, D666 (x86-64 may swap a float sum's or product's operands: lane X1; 2026-12-24) was accepted by the owner on 2026-12-24, D667 to D675 aren't used, D676 to D678 (aarch64's registers: lane X2; 2026-12-24) were accepted by the owner on 2026-12-24, D679 to D685 aren't used; D640 to D644, D646 and D647 (hardware acceleration: the design round's P1 to P8; 2026-12-24) were accepted by the owner on 2026-12-24, D646 as a postponement in the owner's wording, D645 on the same day after a question; D625 to D627, D630 and D631 (internal modules, std's folders: lane S1; 2026-12-24) were accepted by the owner on 2026-12-24, D625 with a list of public modules as the other form, D628 and D629 on the same day after questions (nn stays a library beside std), D632 to D635 (the list of public modules; 2026-12-24) were accepted by the owner on 2026-12-24, D636 to D639 (`except`, [[MYLA-2041]]; 2026-12-24) were accepted by the owner on 2026-12-24, D648 to D653 (CI's time; 2026-12-24) were accepted by the owner on 2026-12-24, D654 to D659 aren't used; D613 to D624 (lib/ui's follow-ups; 2026-12-23) were accepted by the owner on 2026-12-23, D606 to D612 aren't used; D599 to D605 (std.window on Wayland; 2026-12-23) were accepted by the owner on 2026-12-23, D599 as Wayland first; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) were accepted by the owner on 2026-12-23, D588 as one look on every system; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
+Add a row at the top with the next number (D1023, …; D995 to D1022 are held for the lanes of round 1, of which D995, D996, D1001 to D1007, D1009, D1010 and D1013 to D1022 are proposed; D975 to D993 were decided by the owner on 2026-12-31, and D994 was not used; D951 to D957, D960 to D969 and D972 were accepted by the owner on 2026-12-29, D966 with the warning of [[MYLA-2553]], and D974 is the owner's; D970, D971 and D973 were not used; D941 to D943 and D945 to D950, async methods in traits, were accepted by the owner on 2026-12-28, and D945 replaces D934; D944 and D958 were not used; D957 replaces D959; D926, D927, D930 to D933, D935 and D936 were accepted by the owner on 2026-12-28; D937 to D939 were not used; D880, D887, D898, D906, D907 and D909 were answered by the owner on 2026-12-28; D879, D883, D884, D888 to D890, D893 to D896 (methods on built-in types), D897, D899 to D905 and D908 (trait objects) were accepted by the owner on 2026-12-28; D879 to D896 and D910 to D925 are set aside for the round's lanes; D864, D867 to D869 and D873 to D875 were accepted by the owner on 2026-12-27, and D863 declined; D865 to D878 are set aside for the round's lanes; D830 and D831 were accepted by the owner on 2026-12-27; D837, D838, D844, D845, D851 to D853, D856 and D857 were accepted by the owner on 2026-12-27; D823 to D862 are set aside for the round's lanes; D811 to D813 and D815 to D818 were accepted by the owner on 2026-12-27, D814 and D819 to D822 are unused; D758 was confirmed by the run of pull request 107 and is accepted; D734, D735, D740 to D742, D752 to D754 and D759 were accepted by the owner on 2026-12-25; D746 to D749 (checks out of loops, lane H1), D755, D760, D769, D770, D775 to D791 and D796 to D810 on 2026-12-26 (D781 in place of the proposals D767 and D768; D771 is dropped); D707 was accepted with them, after the run of pull request 107; D686, D690, D691, D700 to D702, D708, D709, D714 to D717, D723 to D725, D728 and D729 were accepted by the owner on 2026-12-25 (D701 until D790's primitive takes its place); set aside for the lanes started on 2026-12-25: D734 to D739 (G1), D740 to D745 (G2), D746 to D751 (H1), D752 to D757 (H3), D758 to D762 (H4); set aside for the lanes of 2026-12-24's follow-up round: D728 to D733 (F2), D686 to D688 (B1), D690 to D699 (F1), D700 to D706 (F3), D707 to D713 (F4), D714 to D722 (F5), D723 to D727 (F6), D689 isn't used; D660 (a fast path on raw memory beside a plain loop: lane W1; 2026-12-24) was accepted by the owner on 2026-12-24, D661 to D665 aren't used, D666 (x86-64 may swap a float sum's or product's operands: lane X1; 2026-12-24) was accepted by the owner on 2026-12-24, D667 to D675 aren't used, D676 to D678 (aarch64's registers: lane X2; 2026-12-24) were accepted by the owner on 2026-12-24, D679 to D685 aren't used; D640 to D644, D646 and D647 (hardware acceleration: the design round's P1 to P8; 2026-12-24) were accepted by the owner on 2026-12-24, D646 as a postponement in the owner's wording, D645 on the same day after a question; D625 to D627, D630 and D631 (internal modules, std's folders: lane S1; 2026-12-24) were accepted by the owner on 2026-12-24, D625 with a list of public modules as the other form, D628 and D629 on the same day after questions (nn stays a library beside std), D632 to D635 (the list of public modules; 2026-12-24) were accepted by the owner on 2026-12-24, D636 to D639 (`except`, [[MYLA-2041]]; 2026-12-24) were accepted by the owner on 2026-12-24, D648 to D653 (CI's time; 2026-12-24) were accepted by the owner on 2026-12-24, D654 to D659 aren't used; D613 to D624 (lib/ui's follow-ups; 2026-12-23) were accepted by the owner on 2026-12-23, D606 to D612 aren't used; D599 to D605 (std.window on Wayland; 2026-12-23) were accepted by the owner on 2026-12-23, D599 as Wayland first; D539 to D543 and D565 to D567 (the docs for readers, the tools' messages, two checks of the checker; 2026-12-22) were accepted by the owner on 2026-12-22; D544 to D548 (the font switch), D554 to D557 (Windows accessibility) and D560 to D564 (French, Italian, Vietnamese), of 2026-12-22, were accepted by the owner on 2026-12-22, D558 and D559 aren't used; D549 to D551 (features, a default that fixes a type parameter, `async let` arguments; 2026-12-22) were accepted by the owner on 2026-12-22, D552 and D553 aren't used; D568 to D575 (animation in lib/ui) and D591 to D598 (lib/nn: neural networks), of 2026-12-23, were accepted by the owner on 2026-12-23, D591 with the tools carrying `lib/nn`; D576 to D583 (input methods; 2026-12-23) were accepted by the owner on 2026-12-23; D584 to D590 (a window without the system's frame, lib/ui's title bar; 2026-12-23) were accepted by the owner on 2026-12-23, D588 as one look on every system; D518 to D522, D525 to D530 and D532 to D538 (binary size, compiler and std follow-ups, Monaspace Neon as the carried font "Myla Mono"; 2026-12-22) were accepted by the owner on 2026-12-22, D518 with names kept under `-g` or `--symbols`, D520 with accessibility in by default, D521 as D536 covers it; D511 to D515 (lane C1: the themes' tokens, drag payloads, the language in the bridges, lib/ui's numbers, the audit's `wrapped` rule; 2026-12-22) were accepted by the owner on 2026-12-22, D516 and D517 aren't used, D523 and D524 aren't used, D531 isn't used; D459 to D479 and D490 to D510 (accessibility's tree, audit, snapshot and its two bridges; std.dbus; std.i18n, `myla i18n` and internationalization in lib/ui; 2026-12-10) were accepted by the owner on 2026-12-22, who chose for D490 and D497 what was built, each bridge on by default with a way to turn it off, and for D462 that lib/ui's themes are fixed to meet AA; D489 isn't used; D480 to D488 (internationalization, [[Project/Proposals/Internationalization]]) were accepted by the owner on 2026-12-10 with their own answers: Fluent, usable in any program, the module committed, `en-GB`, `en-US` and `de-CH` first, right-to-left and catalogs loaded at run time later; D450 to D458 (accessibility, [[Project/Proposals/Accessibility]]) and D434 to D442 (the automation server and its follow-ups), of 2026-12-09, were accepted by the owner on 2026-12-10, who has no screen reader to check with, so D458's manual check waits for someone who has; D443 to D449 weren't used; D427 to D433 (what the `view` declaration's build left to choose, 2026-12-09) were accepted by the owner on 2026-12-09; D419 to D426 (the `view` declaration, built as sugar over slots) are the owner's answers of 2026-12-09 and replace D397; D412 to D418 (package names on the command line, reserved names, lib/ui's slot follow-ups, focus and private internals) were accepted by the owner on 2026-12-09; D399 and D400 (private fields) and D410 and D411 (Genbeya Lite on slots), of 2026-12-07, were accepted by the owner on 2026-12-08, D400 as revised (a package's name is its folder's unless `myla.toml` sets it); D401 to D409 weren't used; D390 to D398 (a view's own state) were accepted by the owner on 2026-12-07, D397 to be reconsidered once slots are in use; D388 and D389 (the browser, 2026-12-06) were accepted by the owner on 2026-12-06; D382 to D387 (the first step of the GUI plan's order, 2026-12-06) were accepted by the owner on 2026-12-06; D381 is the owner's own choice of 2026-12-05, Fira Code carried by the tools; D378 to D380 are the performance round's of 2026-12-04, accepted by the owner on 2026-12-05; D364 to D367 are the editor plan's and D368 to D377 Genbeya Lite's, accepted by the owner on 2026-12-04 (with D371 the owner isn't sure about one font face whose bold and italic are synthesized: real faces are [[MYLA-1331]] and [[MYLA-1283]]); D349 to D363 are round 9's, accepted by the owner on 2026-12-03, D350 with its part (3) revised: `ui` is an ordinary name; round 8 gave out D315 to D347, of which D324, D325, D327, D329 to D332, D335, D336, D339, D340 and D347 weren't used), today's date, the decision and the reason, and update the affected [[Language]] or [[Architecture]] pages. Decisions that tasks need are referenced from the task (for example [[MYLA-6]] asks for one on float-to-integer casts).
 
 ## Index
 
@@ -22,8 +22,17 @@ Add a row at the top with the next number (D1023, …; D995 to D1022 are held fo
 | [D1015](#d1015) | 2026-12-31 | `str` and lists cross to C for the call only; `out`, `inout` and `errno` become results |  |
 | [D1014](#d1014) | 2026-12-31 | `extern` and `std.raw` need the consent of D782 in both manifests, a single file `--link` |  |
 | [D1013](#d1013) | 2026-12-31 | C is declared in `extern "library"` blocks, with opaque types and C structs |  |
+| [D1010](#d1010) | 2026-12-31 | Sorting for people compares letters, then accents, then case, and numbers by their value |  |
+| [D1009](#d1009) | 2026-12-31 | lib/ui's words are UAX #29's, with two exceptions |  |
+| [D1007](#d1007) | 2026-12-31 | An input of the REPL is a scope for its child tasks and its `defer`s |  |
+| [D1006](#d1006) | 2026-12-31 | A rename is refused when a file that doesn't parse, and whose imports reach the declaration, has the name |  |
+| [D1005](#d1005) | 2026-12-31 | The language server's workspace leaves out folders that begin with a dot or that a `.gitignore` names |  |
+| [D1004](#d1004) | 2026-12-31 | The bounds of `myla check` and `myla interp` stay about 5 % over the count |  |
+| [D1003](#d1003) | 2026-12-31 | A test that no CI machine runs fails CI, unless `tests/burn/_local_only.py` lists it with a reason |  |
 | [D1002](#d1002) | 2026-12-31 | The size a program asks for is its body's when lib/ui adds a title bar unasked; with `.Drawn` the bar is part of the size |  |
 | [D1001](#d1001) | 2026-12-31 | A picture whose list doesn't match its size is an `Err(Mismatch)` on every system, too long included |  |
+| [D996](#d996) | 2026-12-31 | `early_defer` warns when a `defer` uses what a `become` hands on |  |
+| [D995](#d995) | 2026-12-31 | The warning for an awaited call that writes an actor's field back is `reentrancy` too |  |
 | [D993](#d993) | 2026-12-31 | The next locales are Spanish, Portuguese and Dutch |  |
 | [D992](#d992) | 2026-12-31 | Catalogs loaded at run time come only from a folder the program names |  |
 | [D991](#d991) | 2026-12-31 | The website's UI demos share one module, with a bound on its size |  |
@@ -907,6 +916,69 @@ Add a row at the top with the next number (D1023, …; D995 to D1022 are held fo
 
 **Rationale.** One place for each library, and no header or C compiler. Alternatives: an attribute for each function; the compiler reads headers.
 
+<a id="d1010"></a>
+### D1010: Sorting for people compares letters, then accents, then case, and numbers by their value
+
+*2026-12-31*
+
+**Decision.** *(proposed; built by [[MYLA-1654]])* A language's tag matters only where its order differs.
+
+**Rationale.** It agrees with ICU for the languages asked for, without a table. Alternative: CLDR's table.
+
+<a id="d1009"></a>
+### D1009: lib/ui's words are UAX #29's, with two exceptions
+
+*2026-12-31*
+
+**Decision.** *(proposed; built by [[MYLA-1453]])* `.` and `:` between letters part words, and neighbours of one script without spaces are one word.
+
+**Rationale.** `self.held` stays two words, and a double click takes more than one Chinese character. Alternatives: the plain standard; a dictionary.
+
+<a id="d1007"></a>
+### D1007: An input of the REPL is a scope for its child tasks and its `defer`s
+
+*2026-12-31*
+
+**Decision.** *(proposed; built by [[MYLA-2554]])* Both end before the next prompt, and results can still be awaited.
+
+**Rationale.** Nothing runs or prints behind the prompt. Alternative: tasks go on between prompts, which needs an executor beside the line editor.
+
+<a id="d1006"></a>
+### D1006: A rename is refused when a file that doesn't parse, and whose imports reach the declaration, has the name
+
+*2026-12-31*
+
+**Decision.** *(proposed; built by [[MYLA-1297]])*
+
+**Rationale.** Half a rename is silent. Alternative: rename, and list the files left out.
+
+<a id="d1005"></a>
+### D1005: The language server's workspace leaves out folders that begin with a dot or that a `.gitignore` names
+
+*2026-12-31*
+
+**Decision.** *(proposed; built by [[MYLA-1290]])* Never single ignored files.
+
+**Rationale.** Other checkouts were indexed. Alternative: a fixed list of folders.
+
+<a id="d1004"></a>
+### D1004: The bounds of `myla check` and `myla interp` stay about 5 % over the count
+
+*2026-12-31*
+
+**Decision.** *(proposed; built by [[MYLA-2516]])* The commit that raises one says what for.
+
+**Rationale.** The counts don't differ by machine any more. Alternative: 10 % (D283), which lets growth through unseen.
+
+<a id="d1003"></a>
+### D1003: A test that no CI machine runs fails CI, unless `tests/burn/_local_only.py` lists it with a reason
+
+*2026-12-31*
+
+**Decision.** *(proposed; built by [[MYLA-2558]])*
+
+**Rationale.** A skip is green: the JPEG decoder's tests went unseen. Alternative: only a suite skipped whole fails.
+
 <a id="d1002"></a>
 ### D1002: The size a program asks for is its body's when lib/ui adds a title bar unasked; with `.Drawn` the bar is part of the size
 
@@ -924,6 +996,24 @@ Add a row at the top with the next number (D1023, …; D995 to D1022 are held fo
 **Decision.** *(proposed; built by [[MYLA-2120]])*
 
 **Rationale.** The same kind of error as a wrong width or height, and the program can go on. Alternative: a panic, as X11 did.
+
+<a id="d996"></a>
+### D996: `early_defer` warns when a `defer` uses what a `become` hands on
+
+*2026-12-31*
+
+**Decision.** *(proposed; built by [[MYLA-2553]])* Not only when it closes it.
+
+**Rationale.** The checker can't know which method releases. Alternative: only for methods named `close` and the like.
+
+<a id="d995"></a>
+### D995: The warning for an awaited call that writes an actor's field back is `reentrancy` too
+
+*2026-12-31*
+
+**Decision.** *(proposed; built by [[MYLA-2552]])* It stays quiet behind a flag the checker recognises and for a receiver that never changes.
+
+**Rationale.** The same hazard and the same `#allow`; sockets would be noise. Alternatives: always warn; a name of its own.
 
 <a id="d993"></a>
 ### D993: The next locales are Spanish, Portuguese and Dutch

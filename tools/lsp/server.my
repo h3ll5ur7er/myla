@@ -1,7 +1,7 @@
 // server.my: the language server's state and its handling of messages
 // (MYLA-80).
 //
-// Documents are synced in full. Opening or saving a document checks it as
+// Documents are synced by their changes (MYLA-1268). Opening or saving a document checks it as
 // soon as no other message is waiting; a change waits until no message has
 // come for DEBOUNCE_MS, so a burst of keystrokes is checked once. A check
 // runs the self-hosted loader and checker with the text of every open
@@ -14,7 +14,9 @@
 // still waiting answers it RequestCancelled at once (MYLA-188). Between a
 // check's loading and its type checking, and between the checks of several
 // documents, it answers the requests that are waiting, up to the first
-// notification (which could change a document).
+// notification (which could change a document). When nothing waits and no
+// document is to be checked, it brings the index of the workspace up to date,
+// a file at a time (MYLA-1290), so that references and rename find it ready.
 
 from std.io import stdin
 from std.data.json import Json, field, to_string
@@ -33,10 +35,11 @@ from .workspace import Workspace, Entry, new_workspace
 from .semantic import semantic_tokens_by, tokens_of, def_class, token_types, token_modifiers
 from .resolve import Resolution, Outline, Completion, Def, DefKind, Use, resolve, resolve_at, at_position, same_def, render_local, outline_of, reaches_member, package_at
 from .projects import Context, context_of, manifest_problems, project_manifest
-from .index import Index, new_index, unparsed_entry, fingerprint, def_key, crosses_files
+from .index import Index, new_index, unparsed_entry, import_lines, fingerprint, def_key, crosses_files
 from .rename import Edit, name_problem, apply, shifted, text_in, units
 from .imports import import_spot, module_candidates, module_exports
 from .actions import stubs_edit
+from .comments import doc_of
 from .calls import CallSpot, call_spot, param_labels, param_name, text_of
 
 const DEBOUNCE_MS: int32 = 400
@@ -73,9 +76,21 @@ pub struct Server {
     pending: [Json],               // messages read but not handled yet, in order
     ended: bool,                   // the input ended (after the pending messages)
     index: Index,                  // what each file of the workspace refers to (MYLA-1260)
-    round_texts: [str: str],       // while the index is brought up to date: the files' texts
-    round_prints: [str: uint64],   // … and the fingerprints of those that are read
+    round: Round,                  // … while it is brought up to date
+    fresh: int,                    // the stamp for which the index was brought up to date last (-1: none)
+    fresh_dirs: [str],             // … with these packages' directories
     active: str,                   // the document a request or change was last about
+}
+
+// The index being brought up to date for the document `active`, at the stamp
+// `stamp`: the files, those from `at` on still to be looked at; the open
+// documents' texts; the packages' directories; the texts of the files looked
+// at, and the fingerprints of those files and the modules they read.
+struct Round { active: str, stamp: int, files: [str], at: int32, overrides: [str: str], dirs: [str],
+               texts: [str: str], prints: [str: uint64] }
+
+fun no_round() -> Round {
+    return Round { active: "", stamp: -1, files: [], at: 0, overrides: [:], dirs: [], texts: [:], prints: [:] }
 }
 
 // A document's resolution, while its text and the stamp are the same.
@@ -91,7 +106,7 @@ pub fun new_server(stdlib: str) -> Server {
     if lib != EMBEDDED_ROOT { lib = resolved_path(lib) }
     return Server { ch: Channel { input: stdin() }, stdlib: lib, docs: [:], paths: [:], dirty: [], urgent: false,
                     elsewhere: [:], shut_down: false, ws: new_workspace(), good: [:], resolved: [:], known: [:], stamp: 0,
-                    pending: [], ended: false, index: new_index(), round_texts: [:], round_prints: [:], active: "" }
+                    pending: [], ended: false, index: new_index(), round: no_round(), fresh: -1, fresh_dirs: [], active: "" }
 }
 
 impl Server {
@@ -114,8 +129,8 @@ impl Server {
                     }
                 } else if self.ended {
                     return 0
-                } else {
-                    // nothing waiting: wait for the next message
+                } else if !self.index_idle() {
+                    // nothing waiting, nothing to do: wait for the next message
                     match self.ch.next() {
                         Incoming.Message(msg) => { self.pending.push(msg) },
                         Incoming.Malformed => { send(error_response(Json.Null, PARSE_ERROR, "the message isn't JSON")) },
@@ -202,6 +217,7 @@ impl Server {
         }
         if method == "initialize" {
             self.ws.roots = workspace_roots(params)
+            self.fresh = -1
             self.reply(id, initialize_result())
         } else if method == "shutdown" {
             self.shut_down = true
@@ -217,8 +233,12 @@ impl Server {
             let uri = str_field(field_or_null(params, "textDocument"), "uri")
             match field(params, "contentChanges") {
                 Some(Json.Array(changes)) => {
+                    // (none of a document that isn't open: there is no text
+                    // to change, unless the change is the whole text)
+                    var text = self.docs.get(uri).unwrap_or("")
+                    for c in changes { text = changed(text, c) }
                     if changes.len() > 0 {
-                        self.docs[uri] = str_field(changes[changes.len() - 1], "text")
+                        self.docs[uri] = text
                         self.mark(uri, false)
                     }
                 },
@@ -257,6 +277,8 @@ impl Server {
             self.reply(id, self.references(params))
         } else if method == "textDocument/completion" {
             self.reply(id, self.completion(params))
+        } else if method == "completionItem/resolve" {
+            self.reply(id, self.completion_resolved(params))
         } else if method == "textDocument/signatureHelp" {
             self.reply(id, self.signature_help(params))
         } else if method == "textDocument/codeAction" {
@@ -599,12 +621,14 @@ impl Server {
         }
         var text = ""
         var below = ""
+        var doc = ""
         let res = self.resolution(d)
         match at_position(res, pos) {
             Some(def) => {
                 match def.kind {
                     DefKind.Global(k) => {
                         text = render(def.name, k, def.detail)
+                        doc = self.doc_comment(def.path, def.range.start, d)
                         // a `priv` member: whose it is (D395, D400)
                         if is_priv_detail(def.detail) { below = "\n\nPrivate to " + package_words(package_at(def.path, self.context(d.path).opts)) + "." }
                     },
@@ -614,17 +638,60 @@ impl Server {
             None => {
                 if res.ok { return Json.Null }
                 match best_match(d.symbols, ident) {
-                    Some(s) => { text = render(s.name, s.kind, s.detail) },
+                    Some(s) => {
+                        text = render(s.name, s.kind, s.detail)
+                        doc = self.doc_comment(d.path, s.selection.start, d)
+                    },
                     None => {
                         let matches = self.ws.lookup(ident, self.overrides(), self.context(d.path).package_dirs)
                         if matches.len() == 0 { return Json.Null }
                         text = render(matches[0].name, matches[0].kind, matches[0].detail)
+                        doc = self.doc_comment(matches[0].path, matches[0].range.start, d)
                     },
                 }
             },
         }
-        let contents = Json.Object([("kind", Json.Str("markdown")), ("value", Json.Str("```myla\n" + text + "\n```" + below))])
-        return Json.Object([("contents", contents)])
+        if doc != "" { below = below + "\n\n" + doc }
+        return Json.Object([("contents", markdown("```myla\n" + text + "\n```" + below))])
+    }
+
+    // The comment above the declaration whose name is at `at` in the file
+    // `path` (MYLA-2555), in the text `d` was resolved with when it is that
+    // document; "" without one, and for the prelude's (path "").
+    fun doc_comment(self, path: str, at: Pos, d: Doc) -> str {
+        if path == "" { return "" }
+        return doc_of(if path == d.path { d.text } else { file_text(path, self.overrides()) }, at)
+    }
+
+    // A completion item the user looks at, with its declaration's comment
+    // (`item_data` says where that is; read only now, as a list may hold
+    // hundreds from as many files). Unchanged when there is none.
+    fun completion_resolved(var self, item: Json) -> Json {
+        let data = field_or_null(item, "data")
+        var path = str_field(data, "path")
+        var at = pos_of(data)
+        var detail = ""
+        let line = str_field(data, "import")
+        if line != "" {
+            // a name of a module, `from m import name` written in `path`: the
+            // declaration it is, wherever a facade has it from
+            let r = resolve(path, line, self.context(path).opts, self.known)
+            self.known = r.known
+            let Some(def) = at_position(r, Pos { line: 0, character: units(line) }) else { return item }
+            path = def.path
+            at = def.range.start
+            detail = def.detail
+        }
+        var members: [(str, Json)] = match item {
+            Json.Object(ms) => ms,
+            _ => { return item },
+        }
+        if detail != "" && str_field(item, "detail") == "" { members.push(("detail", Json.Str(detail))) }
+        if path != "" {
+            let doc = doc_of(file_text(path, self.overrides()), at)
+            if doc != "" { members.push(("documentation", markdown(doc))) }
+        }
+        return Json.Object(members)
     }
 
     fun references(var self, params: Json) -> Json {
@@ -867,6 +934,11 @@ impl Server {
                 }
                 if def_key(l.member) == def_key(def) { decls.push(l.method) }
             }
+            // a file that doesn't parse has no uses in the index (MYLA-1297)
+            match self.index.left_behind(def) {
+                Some((p, line)) => { return Err(f"{base_name(p)}:{line} has '{def.name}', and the file doesn't parse, so the server can't tell whether that is this one: rename once it parses") },
+                None => {},
+            }
             if is_member(def.kind) {
                 match self.unknown_access(def) {
                     Some(m) => { return Err(m) },
@@ -1059,8 +1131,44 @@ impl Server {
     // imports now outline differently, answering the requests that wait
     // between files.
     fun refresh_index(var self, path: str) {
+        self.begin_round(self.context(path).package_dirs)
+        while self.round.at < self.round.files.len() {
+            if self.index_file() { self.answer_between() }
+        }
+        self.end_round()
+    }
+
+    // While nothing waits (MYLA-1290): one file further in bringing the index
+    // up to date, for the document the user is in; false when it is, so far
+    // as the messages tell (a request that reads the index looks at every
+    // file again, but finds most of them unchanged).
+    fun index_idle(var self) -> bool {
+        let going = self.round.stamp >= 0
+        if !going || self.round.stamp != self.stamp || self.round.active != self.active {
+            if !going && self.fresh == self.stamp && self.round.active == self.active { return false }
+            var dirs: [str] = []
+            if self.active != "" { dirs = self.context(self.doc_path(self.active)).package_dirs }
+            if !going && self.fresh == self.stamp && dirs == self.fresh_dirs {
+                self.round.active = self.active
+                return false
+            }
+            self.begin_round(dirs)
+            return true
+        }
+        if self.round.at < self.round.files.len() {
+            let resolved = self.index_file()
+        } else {
+            self.end_round()
+        }
+        return true
+    }
+
+    // Start bringing the index up to date: list the files, with those in the
+    // packages' directories `dirs` and the open documents, and drop the ones
+    // that went.
+    fun begin_round(var self, dirs: [str]) {
         let overrides = self.overrides()
-        var files = self.ws.files(self.context(path).package_dirs)
+        var files = self.ws.files(dirs)
         var listed: [str: bool] = [:]
         for f in files { listed[f] = true }
         for p in overrides.keys() {
@@ -1069,62 +1177,76 @@ impl Server {
                 listed[p] = true
             }
         }
-        // this round's texts and fingerprints
-        self.round_texts = [:]
-        self.round_prints = [:]
-        var stale: [str] = []
-        for f in files {
-            var text = ""
-            match overrides.get(f) {
-                Some(t) => { text = t },
-                None => {
-                    match read_to_string(f) {
-                        Ok(t) => { text = t },
-                        Err(e) => { continue },          // it went
-                    }
-                },
-            }
-            self.round_texts[f] = text
-            match self.index.files.get(f) {
-                Some(e) => {
-                    if e.text != text {
-                        stale.push(f)
-                    } else {
-                        var i = 0
-                        while i < e.deps.len() {
-                            if self.print_of(e.deps[i], overrides) != e.prints[i] {
-                                stale.push(f)
-                                // an open document's resolution too
-                                self.forget_resolution(f)
-                                break
-                            }
-                            i += 1
-                        }
-                    }
-                },
-                None => { stale.push(f) },
-            }
-        }
-        // the files that went
-        var gone: [str] = []
         for f in self.index.files.keys() {
-            if !self.round_texts.contains(f) { gone.push(f) }
+            if !listed.contains(f) { self.index.files.remove(f) }
         }
-        for f in gone { self.index.files.remove(f) }
-        for f in stale {
-            let text = self.round_texts[f]
-            let r = self.resolution_of(f, text)
-            if r.ok {
-                var ps: [uint64] = []
-                for dep in r.deps { ps.push(self.print_of(dep, overrides)) }
-                self.index.files[f] = self.index.entry(text, r, ps)
-            } else {
-                self.index.files[f] = unparsed_entry(text)
+        self.round = Round { active: self.active, stamp: self.stamp, files: files, at: 0, overrides: overrides, dirs: dirs, texts: [:], prints: [:] }
+    }
+
+    fun end_round(var self) {
+        let active = self.round.active
+        self.fresh = self.round.stamp
+        self.fresh_dirs = self.round.dirs
+        self.round = no_round()
+        self.round.active = active
+    }
+
+    // Look at the round's next file: resolve it again when its text changed
+    // or a module it read outlines differently; whether it was.
+    fun index_file(var self) -> bool {
+        let f = self.round.files[self.round.at]
+        self.round.at += 1
+        var text = ""
+        match self.round.overrides.get(f) {
+            Some(t) => { text = t },
+            None => {
+                match read_to_string(f) {
+                    Ok(t) => { text = t },
+                    Err(_) => {                              // it went
+                        if self.index.files.contains(f) { self.index.files.remove(f) }
+                        return false
+                    },
+                }
+            },
+        }
+        self.round.texts[f] = text
+        match self.index.files.get(f) {
+            Some(e) => {
+                if e.text == text {
+                    var same = true
+                    var i = 0
+                    while same && i < e.deps.len() {
+                        same = self.print_of(e.deps[i]) == e.prints[i]
+                        i += 1
+                    }
+                    if same { return false }
+                    // an open document's resolution too
+                    self.forget_resolution(f)
+                }
+            },
+            None => {},
+        }
+        let r = self.resolution_of(f, text)
+        if r.ok {
+            var ps: [uint64] = []
+            for dep in r.deps { ps.push(self.print_read(dep)) }
+            self.index.files[f] = self.index.entry(text, r, ps)
+        } else {
+            // what its import lines lead to (MYLA-1297)
+            var deps: [str: bool] = [:]
+            var loose = false
+            let opts = self.context(f).opts
+            for line in import_lines(text) {
+                let one = resolve(f, line, opts, self.known)
+                self.known = one.known
+                if !one.ok { loose = true }
+                for dep in one.deps { deps[dep] = true }
             }
-            self.answer_between()
+            var ps: [uint64] = []
+            for dep in deps.keys() { ps.push(self.print_read(dep)) }
+            self.index.files[f] = unparsed_entry(text, deps.keys(), ps, loose)
         }
-        self.round_texts = [:]
-        self.round_prints = [:]
+        return true
     }
 
     // Drop the kept resolution of the open document at `path`.
@@ -1149,24 +1271,35 @@ impl Server {
         return r
     }
 
+    // The fingerprint of the file `path` as the resolution just made read it; 0
+    // when that didn't find it. Not `print_of`'s, which reads the file again:
+    // one saved in between would be taken for the one that was resolved, and
+    // the index would stay wrong until it changes once more.
+    fun print_read(self, path: str) -> uint64 {
+        return match self.known.get(path) {
+            Some(o) => fingerprint(o.text, o.symbols),
+            None => 0,
+        }
+    }
+
     // The fingerprint of the file `path` this round (see index.my); 0 when it
     // can't be read.
-    fun print_of(var self, path: str, overrides: [str: str]) -> uint64 {
-        match self.round_prints.get(path) {
+    fun print_of(var self, path: str) -> uint64 {
+        match self.round.prints.get(path) {
             Some(p) => { return p },
             None => {},
         }
         var text = ""
-        match self.round_texts.get(path) {
+        match self.round.texts.get(path) {
             Some(t) => { text = t },
             None => {
-                match source_text(path, overrides) {
+                match source_text(path, self.round.overrides) {
                     Some(t) => { text = t },
                     None => {
                         match read_to_string(path) {
                             Ok(t) => { text = t },
                             Err(e) => {
-                                self.round_prints[path] = 0
+                                self.round.prints[path] = 0
                                 return 0
                             },
                         }
@@ -1191,7 +1324,7 @@ impl Server {
             self.known[path] = o
         }
         let p = fingerprint(text, symbols)
-        self.round_prints[path] = p
+        self.round.prints[path] = p
         return p
     }
 
@@ -1221,6 +1354,8 @@ impl Server {
                 for s in module_exports(spot, d.path, self.context(d.path).opts) {
                     var members: [(str, Json)] = [("label", Json.Str(s.name)), ("kind", Json.Int(completion_kind(s.kind)))]
                     if s.detail != "" { members.push(("detail", Json.Str(s.detail))) }
+                    let written = "from " + ".".repeat(spot.dots) + spot.segments.join(".") + " import " + s.name
+                    members.push(("data", Json.Object([("path", Json.Str(d.path)), ("import", Json.Str(written))])))
                     items.push(Json.Object(members))
                 }
                 return completion_list(items)
@@ -1363,7 +1498,7 @@ impl Server {
             _ => {},
         }
         let Some(d) = self.doc_of(params) else { return Json.Array([]) }
-        let line = position_of(Json.Object([("position", field_or_null(field_or_null(params, "range"), "start"))])).line
+        let line = pos_of(field_or_null(field_or_null(params, "range"), "start")).line
         let res = self.resolution(d)
         var out: [Json] = []
         for g in res.gaps {
@@ -1446,7 +1581,7 @@ impl Server {
 #test("shutdown")[false]
 fun reads_only(method: str) -> bool {
     return method == "textDocument/hover" || method == "textDocument/definition" || method == "textDocument/references"
-        || method == "textDocument/completion" || method == "textDocument/signatureHelp" || method == "textDocument/codeAction" || method == "textDocument/documentSymbol"
+        || method == "textDocument/completion" || method == "completionItem/resolve" || method == "textDocument/signatureHelp" || method == "textDocument/codeAction" || method == "textDocument/documentSymbol"
         || method == "textDocument/semanticTokens/full" || method == "myla/stdSource" || method == "textDocument/prepareRename"
         || method == "textDocument/rename" || method == "workspace/symbol"
 }
@@ -1818,10 +1953,10 @@ fun kind_code(kind: str) -> str {
 }
 
 fun initialize_result() -> Json {
-    let sync = Json.Object([("openClose", Json.Bool(true)), ("change", Json.Int(1)),
+    let sync = Json.Object([("openClose", Json.Bool(true)), ("change", Json.Int(2)),
                             ("save", Json.Object([("includeText", Json.Bool(false))]))])
     let caps = Json.Object([("positionEncoding", Json.Str("utf-16")), ("textDocumentSync", sync),
-                            ("completionProvider", Json.Object([("triggerCharacters", strings(["."]))])), ("hoverProvider", Json.Bool(true)),
+                            ("completionProvider", Json.Object([("triggerCharacters", strings(["."])), ("resolveProvider", Json.Bool(true))])), ("hoverProvider", Json.Bool(true)),
                             ("signatureHelpProvider", Json.Object([("triggerCharacters", strings(["(", ","]))])),
                             ("codeActionProvider", Json.Object([("codeActionKinds", strings([QUICK_FIX]))])),
                             ("definitionProvider", Json.Bool(true)), ("referencesProvider", Json.Bool(true)),
@@ -1835,6 +1970,28 @@ fun initialize_result() -> Json {
 // The open document a request is about: `text` is what to look up tokens in
 // and `symbols` its outline (both maybe the last good text's, see doc_of).
 struct Doc { uri: str, path: str, text: str, symbols: [Symbol] }
+
+// `text` after the change `change` of a `didChange` (MYLA-1268): its range
+// (UTF-16 positions, one past a line's end is its end, past the last line the
+// text's) replaced by its text, or without a range all of it.
+fun changed(text: str, change: Json) -> str {
+    let new = str_field(change, "text")
+    return match field(change, "range") {
+        Some(r) => apply(text, [Edit { path: "", range: Range { start: pos_of(field_or_null(r, "start")), end: pos_of(field_or_null(r, "end")) }, text: new }]),
+        None => new,
+    }
+}
+
+#test("ab\ncd", 0, 1, 1, 1, "X")["aXd"]
+#test("ab\r\ncd", 0, 2, 1, 0, "")["abcd"]
+#test("a😀b", 0, 3, 0, 4, "c")["a😀c"]
+#test("ab\ncd", 0, 9, 0, 9, "!")["ab!\ncd"]
+#test("ab\n", 1, 0, 1, 0, "c")["ab\nc"]
+#test("ab", 7, 0, 9, 3, "c")["abc"]
+fun changed_at(text: str, line: int32, character: int32, end_line: int32, end_character: int32, new: str) -> str {
+    let r = Range { start: Pos { line: line, character: character }, end: Pos { line: end_line, character: end_character } }
+    return changed(text, Json.Object([("range", range_json(r)), ("text", Json.Str(new))]))
+}
 
 // The path `p` normalized and without a symbolic link (fs.canonical), so that
 // a file reached through a link and by its own path is one file (MYLA-1383):
@@ -1880,7 +2037,11 @@ fun workspace_roots(params: Json) -> [str] {
 }
 
 fun position_of(params: Json) -> Pos {
-    let p = field_or_null(params, "position")
+    return pos_of(field_or_null(params, "position"))
+}
+
+// A Position.
+fun pos_of(p: Json) -> Pos {
     var line = 0
     var character = 0
     match field(p, "line") { Some(Json.Int(n)) => { line = n as int32 }, _ => {} }
@@ -1890,7 +2051,7 @@ fun position_of(params: Json) -> Pos {
 
 // The line a diagnostic starts at.
 fun start_line(diagnostic: Json) -> int32 {
-    return position_of(Json.Object([("position", field_or_null(field_or_null(diagnostic, "range"), "start"))])).line
+    return pos_of(field_or_null(field_or_null(diagnostic, "range"), "start")).line
 }
 
 fun range_json(r: Range) -> Json {
@@ -1944,6 +2105,7 @@ fun completion_kind(k: SymKind) -> int64 {
 fun completion_item(e: Entry) -> Json {
     var members: [(str, Json)] = [("label", Json.Str(e.name)), ("kind", Json.Int(completion_kind(e.kind)))]
     if e.detail != "" { members.push(("detail", Json.Str(e.detail))) }
+    members.push(("data", item_data(e.path, e.range.start)))
     return Json.Object(members)
 }
 
@@ -1962,7 +2124,21 @@ fun def_item(d: Def) -> Json {
     }
     var members: [(str, Json)] = [("label", Json.Str(d.name)), ("kind", Json.Int(kind))]
     if detail != "" { members.push(("detail", Json.Str(detail))) }
+    match d.kind {
+        DefKind.Global(_) => { if d.path != "" { members.push(("data", item_data(d.path, d.range.start))) } },
+        _ => {},
+    }
     return Json.Object(members)
+}
+
+// Where a completion item's declaration is, which the client sends back when
+// the item is looked at (`completion_resolved`).
+fun item_data(path: str, at: Pos) -> Json {
+    return Json.Object([("path", Json.Str(path)), ("line", Json.Int(at.line as int64)), ("character", Json.Int(at.character as int64))])
+}
+
+fun markdown(text: str) -> Json {
+    return Json.Object([("kind", Json.Str("markdown")), ("value", Json.Str(text))])
 }
 
 fun completion_list(items: [Json]) -> Json {

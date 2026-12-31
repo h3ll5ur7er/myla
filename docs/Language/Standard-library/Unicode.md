@@ -76,36 +76,55 @@ fun main() {
 
 All positions count bytes, ready for `s[a:b]`.
 
-## Join a letter and its accent
+## Words
 
-`compose(a: char, b: char) -> Option<char>` gives the one character that `a` and the accent `b` after it make: `é` for `'e'` and `'\u{301}'`, `None` where there is none (`x` and an acute). A letter that has an accent takes another, so `ê` with a dot below is `ệ`. Go through the characters to join those of a whole text:
+`word_breaks(s: str) -> [int]` gives the places, in bytes, where a word ends, or a space or sign between two words. The last is the end of the text. To list the words, keep the pieces that start with a letter or a digit:
 
 ```myla
 import std.unicode as unicode
 
-fun composed(s: str) -> str {
-    var out: [char] = []
-    for c in s {
-        if out.len() > 0 {
-            if let Some(both) = unicode.compose(out[^1], c) {
-                out[out.len() - 1] = both
-                continue
-            }
+fun words(s: str) -> [str] {
+    var out: [str] = []
+    var start = 0
+    for end in unicode.word_breaks(s) {
+        let first = s[start:end].chars()[0]
+        if unicode.is_alphabetic(first) || unicode.is_numeric(first) {
+            out.push(s[start:end])
         }
-        out.push(c)
+        start = end
     }
-    return out.map((c) => f"{c}").join("")
+    return out
 }
 
 fun main() {
-    print(composed("Vie\u{323}\u{302}t Nam") == "Việt Nam")
+    print(words("Don't pay 3.14 €, naïve reader!").join("|"))
+}
+// output:
+// Don't|pay|3.14|naïve|reader
+```
+
+- An apostrophe or a point inside a word or a number belongs to it. So `example.com` is one word.
+- Chinese, Japanese and Thai are written without spaces. There, nearly every character counts as a word.
+
+## Join a letter and its accent
+
+`compose(a: char, b: char) -> Option<char>` gives the one character that `a` and the accent `b` after it make: `é` for `'e'` and `'\u{301}'`, `None` where there is none (`x` and an acute). A letter that has an accent takes another, so `ê` with a dot below is `ệ`.
+
+```myla
+import std.unicode as unicode
+
+fun main() {
+    print(unicode.compose('e', '\u{301}') == Some('é'))
+    print(unicode.compose('x', '\u{301}') == None)
 }
 // output:
 // true
+// true
 ```
 
+To join the letters of a whole text, use [[Language/Standard-library/Normalize]].
+
 - Korean syllables written as single letters are joined too.
-- An accent that makes no character with its letter stays, and those after it are not joined.
 
 ## What kind of character?
 
@@ -114,6 +133,7 @@ fun main() {
 | `is_alphabetic(c: char) -> bool` | whether it is a letter, of any script |
 | `is_numeric(c: char) -> bool` | whether it is a digit or number, such as `٣` or `½` |
 | `is_whitespace(c: char) -> bool` | whether it is a space or line break, the special ones included |
+| `is_default_ignorable(c: char) -> bool` | whether it shows nothing by itself, such as a joiner, a direction mark or a soft hyphen |
 | `category(c: char) -> Category` | its category in the Unicode standard |
 
 A `Category` prints as its two letters (also `abbrev()`); `name()` gives the long name, such as `Uppercase_Letter`:
@@ -165,9 +185,9 @@ The end of the text counts as a required one. To wrap plain text at a width, [[L
 - **Three ways to count**: `s.len()` counts bytes, `s.chars().len()` characters of Unicode, `unicode.grapheme_count(s)` what a reader sees.
 - **Comparing without regard to case**: compare `fold(a) == fold(b)`, not `to_lower`.
 - **`to_upper` can make text longer**: `ß` becomes `SS`.
-- **The same `é` can be written in two ways**, as one character or as `e` with an accent. `==` tells them apart. `compose` joins them ([[#join-a-letter-and-its-accent]]).
-- **Sorting by a language's rules** isn't available: `sorted()` puts `é` after `z`.
+- **The same `é` can be written in two ways**, as one character or as `e` with an accent. `==` tells them apart. `nfc` of [[Language/Standard-library/Normalize]] makes them equal.
+- **`sorted()` puts `é` after `z`**: it compares bytes. For the order people expect, use [[Language/Standard-library/Collate]].
 
 ## See also
 
-[[Language/Standard-library/Str]], [[Language/Standard-library/Char]], [[Language/Standard-library/I18n]].
+[[Language/Standard-library/Normalize]], [[Language/Standard-library/Str]], [[Language/Standard-library/Char]], [[Language/Standard-library/I18n]].

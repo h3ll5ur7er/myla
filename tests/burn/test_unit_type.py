@@ -150,6 +150,63 @@ fun main() {
 VOID_WANT = "a\ntrue\nb!\nc\ntrue\nd\nd\ne!\ne!\n[f]\n[f]\ng!\nh\nwrapped\nok\ni\n2\n"
 
 
+AWAITED = """struct Box { n: int }
+
+impl Box {
+    async fun show(self) { print(f"box {self.n}") }
+    async fun again(self, times: int) {
+        if times > 0 { return await self.show() }
+        print("not shown")
+    }
+}
+
+actor Tally { n: int }
+
+impl Tally {
+    fun add(var self, k: int) { self.n += k }
+    fun get(self) -> int { return self.n }
+}
+
+async fun down(n: int) {
+    defer { print(f"left {n}") }
+    if n > 0 { return await down(n - 1) }
+    print("bottom")
+}
+
+async fun count(t: Tally) { return await t.add(2) }
+
+async fun same<T>(f: async () -> T) -> T { return await f() }
+
+async fun child() {
+    async let c = down(0)
+    return await c
+}
+
+fun took(u: ()) -> int { return if u == () { 1 } else { 0 } }
+
+async fun main() {
+    await down(2)
+    await Box { n: 3 }.again(1)
+    await Box { n: 3 }.again(0)
+    let t = Tally { n: 1 }
+    await count(t)
+    let u = await count(t)
+    print(took(u) + took(await count(t)) + await t.get())
+    let f = async () => { return await count(t) }
+    await f()
+    let g = async () => await count(t)
+    await g()
+    let v = if await t.get() > 0 { await count(t) } else { () }
+    let w = match await t.get() { 0 => (), _ => await count(t) }
+    print([v, w, await count(t)].len() + await t.get())
+    print(await same<()>(async () => await count(t)) == ())
+    await child()
+}
+"""
+
+AWAITED_WANT = ("bottom\nleft 0\nleft 1\nleft 2\nbox 3\nnot shown\n9\n20\ntrue\nbottom\nleft 0\n")
+
+
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class UnitType(unittest.TestCase):
     def test_a_function_without_a_result_returns_unit(self):
@@ -195,6 +252,11 @@ class UnitType(unittest.TestCase):
         src = ("fun nothing() {\n}\n\nfun main() {\n    let c = true\n    let b = if c { nothing() } else { () }\n"
                "    print(b == ())\n    let m = match 1 {\n        1 => nothing(),\n        _ => (),\n    }\n    print(m == ())\n}\n")
         self.assertEqual(run_source_both_now(src), ("true\ntrue\n", "", 0))
+
+    def test_an_awaited_call_without_a_result(self):
+        # MYLA-2545: `return await f()` ends a function without a result, as
+        # `return f()` does (D140), and `await f()` is `()` wherever a value stands
+        self.assertEqual(run_source_both_now(AWAITED), (AWAITED_WANT, "", 0))
 
     def test_errors(self):
         cases = {

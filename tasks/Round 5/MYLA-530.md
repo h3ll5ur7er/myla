@@ -20,9 +20,9 @@ if h == 0 {
 }
 ```
 
-- [ ] Find where the time goes (which worker runs the woken frame, how often a sleeping one is woken, the spin's length and glances against the client's round trip)
-- [ ] If it is the notifier's hop: an awaited `__sock_lot_wait(lot)` the reactor wakes directly (a frame watching the lot), or a worker that lingers on its own connection while another worker waits on the lot
-- [ ] Lane D's HTTP benchmark: one keep-alive client within the noise of a worker waiting on its connection
+- [x] (Settled by the check of 2026-12-02 below.) Find where the time goes (which worker runs the woken frame, how often a sleeping one is woken, the spin's length and glances against the client's round trip)
+- [x] (Settled by the check of 2026-12-02 below.) If it is the notifier's hop: an awaited `__sock_lot_wait(lot)` the reactor wakes directly (a frame watching the lot), or a worker that lingers on its own connection while another worker waits on the lot
+- [x] (Settled by the check of 2026-12-02 below.) Lane D's HTTP benchmark: one keep-alive client within the noise of a worker waiting on its connection
 
 **Checked 2026-12-02 (round 8, lane M, on `a2004e9`): it no longer holds.** Lane D's benchmark isn't in the repository, so the same measurement again: a std.http server of 4 workers (`MYLA_THREADS=4`, handler `http.response(200, "hello, world\n")`) against one keep-alive `http.client()` making 20,000 `GET`s one after the other, both native, on loopback, with six lanes' work beside them (load 2 to 3.5 on 4 CPUs). Against it the same server with the worker waiting on its connection, as before [[MYLA-468]] (in `serve_ready`, `await link.w.fill_async()` where the connection is parked, in a copy of the library), the two interleaved run by run:
 

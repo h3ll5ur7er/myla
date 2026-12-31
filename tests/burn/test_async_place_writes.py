@@ -182,6 +182,7 @@ fun nums(x: str, gate: Gate) -> Nums { return Nums { xs: [x], n: 1, gate: gate }
 fun gate() -> Gate { return Gate { began: task.channel(4), go: task.channel(4) } }
 
 actor Hub { nums: [str: Nums], any_of: [int: any Source], keyed: [[Key: Nums]], slots: [str: Slot], gate: Gate }
+#allow(reentrancy)
 impl Hub {
     async fun of_nums(var self, k: str, n: int) -> int { return await self.nums[k + ""].read(n) }
     async fun of_any(var self, k: int, n: int) -> int { return await self.any_of[k].read(n) }
@@ -359,6 +360,7 @@ class AsyncPlaceWrites(unittest.TestCase):
         # `m[k].s = v` would say
         for call, spoil in (('self.nums["q"]', ""), ('self.slots["a"].s', "self.slots.remove(\"a\")")):
             src = IN_A_MAP[:IN_A_MAP.index("actor Hub")] + f"""actor Hub {{ nums: [str: Nums], slots: [str: Slot] }}
+#allow(reentrancy)
 impl Hub {{
     async fun go(var self) -> int {{ return await {call}.read(1) }}
     fun spoil(var self) {{ {spoil} }}

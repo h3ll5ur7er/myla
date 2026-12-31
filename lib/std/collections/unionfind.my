@@ -70,7 +70,7 @@ impl UnionFind {
     // are in the same set when `find` gives the same root. Points the
     // elements on the way at the root.
     #test(new(4), 2)[2]
-    #test(new(3), -1)[panic("unionfind.find: element -1 is out of range for 3 elements")] // D184, MYLA-550
+    #test(new(3), -1)[panic("unionfind.find: element -1 is out of range for 3 elements")]
     #test(new(3), 3)[panic("unionfind.find: element 3 is out of range for 3 elements")]
     #track_caller
     fun find(var self, x: int) -> int {

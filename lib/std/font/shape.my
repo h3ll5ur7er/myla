@@ -687,15 +687,30 @@ pub fun substitute(f: Font, gs: [int]) -> [int] {
 }
 
 // The glyphs of `text`'s characters in `f`, its features applied (-1 for a
-// character below U+0020, and for an accent drawn with the letter before
-// it).
+// character that shows nothing (`hidden`), and for an accent drawn with the
+// letter before it).
 pub fun glyphs_of(f: Font, text: str) -> [int] {
     return shaped(f, composed([f], text.chars()))
 }
 
+// Whether `c` takes no glyph and no room: a control character (`composed`'s
+// `\0` for a mark composed away too), or one that Unicode says to ignore
+// where text is drawn, such as a direction mark or a joiner.
+#test('\r')[true]
+#test('\u{200E}')[true]
+#test('\u{AD}')[true]
+#test(' ')[false]
+#test('\u{E9}')[false]
+#test('\u{2010}')[false]
+pub fun hidden(c: char) -> bool {
+    let v = c as int
+    return v < 0x20 || v >= 0xAD && unicode.is_default_ignorable(c)
+}
+
 // The glyphs of the characters `cs` (`composed`'s) in `f`, its features
-// applied: -1 for a control character and for a mark composed away, which
-// the features don't see.
+// applied: -1 for a character that shows nothing (`hidden`). The features
+// see the ignorable ones, which can keep two letters apart, but not a mark
+// composed away.
 pub fun shaped(f: Font, cs: [char]) -> [int] {
     var gs: [int] = []
     for c in cs {
@@ -704,16 +719,11 @@ pub fun shaped(f: Font, cs: [char]) -> [int] {
         }
     }
     let to = substitute(f, gs)
-    if to.len() == cs.len() {
-        return to
-    }
     var out: [int] = []
     var k = 0
     for c in cs {
-        if c == '\0' {
-            out.push(-1)
-        } else {
-            out.push(to[k])
+        out.push(if hidden(c) { -1 } else { to[k] })
+        if c != '\0' {
             k += 1
         }
     }

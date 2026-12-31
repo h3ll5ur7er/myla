@@ -198,7 +198,7 @@ On 27 December, with Linux in three shards, aarch64 in two and Windows in four, 
 
 - **A fast tier on each push, Windows and aarch64 only before the merge.** In 6 of the last 11 runs with failing tests the Linux burn job was green, and Windows or aarch64 found the problem. A slow tier would tell us that later, and with shards it isn't needed for the time.
 - **Building the tools once and passing them on.** Saves 10 to 45 s of a job and makes the jobs wait for one another.
-- **Caching the packages.** The installs take 8 to 66 s. In November GitHub's mirror was slow for a day (37 minutes); a cache would help on such a day only.
+- **Caching the packages.** The installs take 8 to 66 s. In November GitHub's mirror was slow for a day (37 minutes); a cache would help on such a day only. (Built since, [[MYLA-2515]]: such days came again, 821 s on 2026-12-28, and the `.deb` files of each group are cached.)
 - **Larger runners.** They cost money, also for public repositories; the standard ones are free. Shards give the same for nothing.
 - **Cancelling runs that a newer push replaces** is in place already.
 

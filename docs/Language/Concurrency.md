@@ -146,7 +146,7 @@ async fun pay_out(var self, amount: int, audit: Auditor) -> bool {
 }
 ```
 
-Without the second check, the checker warns: `'self.balance' was checked before an 'await' and is changed after it`. Methods without `async` can't be interrupted.
+Without the second check, the checker warns: `'self.balance' was checked before an 'await' and is changed after it`. An `await` in a branch that leaves the method (`return`, `become`) doesn't count for what follows the branch. Methods without `async` can't be interrupted.
 
 ### Awaiting a method of a field
 
@@ -185,9 +185,24 @@ async fun main() {
 
 An element of a list or a map in the actor works the same way. If another call removes the key from the map while the method waits, writing the copy back puts it in again.
 
-The checker doesn't warn here. It matters most for a stream in an actor's field. Copies of a socket are the same connection, so `await self.socket.read_async(n)` loses nothing. But a reader made by `io.buffered` holds what it has read ahead, and that is copied: when two calls wait in `await self.input.read_line_async()`, lines can get lost or mixed up.
+The checker warns at the call: `'take' waits with a copy of 'self.tickets' and writes it back at its end: what another call to this actor changes in it meanwhile is lost`. It matters most for a stream in an actor's field. A reader made by `io.buffered` holds what it has read ahead, and that is copied: when two calls wait in `await self.input.read_line_async()`, lines can get lost or mixed up. There is no warning where nothing can get lost: copies of a socket are the same connection, so `await self.socket.read_async(n)` writes back what was there. That holds as long as no method of the actor sets `self.socket` to another one.
 
-Let one task read, and hand what it reads to the others through a channel. Or change the field in a method without `async`, and wait outside of it.
+There are three ways out:
+
+- Let one task make these calls, and send it the requests through a channel.
+- Change the field in a method without `async`, and wait outside of it.
+- Let in one call at a time with a `bool` field. Test it and set it with no `await` in between:
+
+```myla fragment
+async fun serve(var self) -> int {
+    if self.busy { return -1 }           // or: while self.busy { await task.sleep(10) }
+    self.busy = true
+    defer { self.busy = false }
+    return await self.tickets.take()
+}
+```
+
+The checker understands such a flag and doesn't warn, as long as no other method of the actor uses the field or changes the flag. It can't see that only one task ever calls the method. If you know that, write `#allow(reentrancy)` above it.
 
 ### An actor behind a trait
 
@@ -256,7 +271,7 @@ async fun main() {
 
 - It works for every call that `await` works for: a function, a function value, a method, also through a bound, of an object or of an actor. It may stand in an async lambda.
 - What it passes may be made in the function that ends, and there may be any number of arguments. The limits of a plain [[Language/Statements#become]] don't apply.
-- The arguments are computed first. Then the function ends: it waits for its children, its `defer` blocks run, and then the call starts.
+- The arguments are computed first. Then the function ends: it waits for its children, its `defer` blocks run, and then the call starts. The checker warns when such a block uses what the call gets ([[Language/Statements#a-defer-before-a-become]]).
 - An actor's method leaves the actor before the call. So `become await self.run()` lets other calls in at each round.
 - `become f(args)` without `await` is an error in an async function. Write `return f(args)`: a function that isn't async can't call back, so nothing piles up.
 
@@ -360,13 +375,14 @@ A long computation without any `await` keeps its processor to itself. `await tas
 | A task that outlives its function | can't happen |
 | Two actors waiting for each other's calls | can't happen: an actor goes on serving while it waits |
 | Checking, waiting, then acting on old facts | a warning within an actor; between several actors, your responsibility |
-| Two calls of an actor changing one field by an awaited method | possible, the later one wins: [[#awaiting-a-method-of-a-field]] |
+| Two calls of an actor changing one field by an awaited method | a warning; the later one wins: [[#awaiting-a-method-of-a-field]] |
 | Tasks that all wait for each other on channels or notifiers | possible; the program ends with `every task waits for another one` |
 | A fixed order of output | only what `await` fixes |
 
 ## Pitfalls
 
 - **`let x = fetch(1)`**: `a call to the async function 'fetch' needs 'await'`.
+- **`await f()?`** means `await (f()?)`: what follows a call binds first. The message is `'await' needs a call that may suspend`. Write `(await f())?`.
 - **`await` in an ordinary function**: `'await' can only stand in an async function`. Make it `async`.
 - **`c.count`** from outside an actor: `'count' belongs to the actor 'Counter': only its own methods reach it`. Write a method.
 - **`async let a = f(x.next())`**, where `next` changes `x`: `an 'async let' can't change 'x': its child task works on a copy, so 'x' would stay as it is`. Call it on a line before: `let n = x.next()`. `async let a = x.next()` by itself is allowed: the child changes its own copy, and `x` stays as it is.

@@ -1,0 +1,174 @@
+// ui.words: the words of a text as double clicks, ctrl with an arrow or
+// Backspace, and assistive technology take them: std.unicode's (UAX #29),
+// but for two things. `.` and `:` between letters part them (`std.font` in
+// an editor is two words; `3.14` stays one), and in scripts written without
+// spaces, where the standard has a word end after each character, the
+// characters of one script together are one.
+
+import std.unicode as unicode
+
+// What a piece of a text is: the spaces between words, other signs, a line
+// break, a word, or a word in a script without spaces.
+const SPACE: int = 0
+const SIGNS: int = 1
+const LINE_END: int = 2
+const WORD: int = 3
+const HIRAGANA: int = 4
+const KATAKANA: int = 5
+const UNCASED: int = 6 // ideographs, Thai and other letters without a capital
+
+// The kind of the piece `s` by its first character.
+#test("don't")[WORD]
+#test("_x")[WORD]
+#test("3.14")[WORD]
+#test(" ")[SPACE]
+#test("\t")[SPACE]
+#test(",")[SIGNS]
+#test("👍")[SIGNS]
+#test("の")[HIRAGANA]
+#test("カナ")[KATAKANA]
+#test("語")[UNCASED]
+#test("々")[UNCASED]
+#test("\n")[LINE_END]
+fun kind_of(s: str) -> int {
+    let c = s.chars()[0]
+    if c == '\n' || c == '\r' {
+        return LINE_END
+    }
+    if c == '_' || unicode.is_numeric(c) {
+        return WORD
+    }
+    if unicode.is_alphabetic(c) {
+        if c >= '\u{3041}' && c <= '\u{309F}' {
+            return HIRAGANA
+        }
+        if c >= '\u{30A0}' && c <= '\u{30FF}' {
+            return KATAKANA
+        }
+        return if c == '々' || unicode.category(c) == unicode.Category.Lo { UNCASED } else { WORD }
+    }
+    return if unicode.is_whitespace(c) { SPACE } else { SIGNS }
+}
+
+// A piece of a text, from byte `start` to `end`: a word, or what is between
+// two.
+struct Piece {
+    start: int,
+    end: int,
+    kind: int,
+}
+
+// The pieces of `t`, one after the other.
+#test("a.b")[[Piece { start: 0, end: 1, kind: WORD }, Piece { start: 1, end: 2, kind: SIGNS }, Piece { start: 2, end: 3, kind: WORD }]]
+#test("3.14")[[Piece { start: 0, end: 4, kind: WORD }]]
+#test("a \t--")[[Piece { start: 0, end: 1, kind: WORD }, Piece { start: 1, end: 3, kind: SPACE }, Piece { start: 3, end: 5, kind: SIGNS }]]
+#test("\n\n")[[Piece { start: 0, end: 1, kind: LINE_END }, Piece { start: 1, end: 2, kind: LINE_END }]]
+#test("")[[]]
+fun pieces(t: str) -> [Piece] {
+    var out: [Piece] = []
+    var first = 0
+    for end in unicode.word_breaks(t) {
+        for i in first..end {
+            // a sign between two letters: a word of its own on each side
+            if (t[i] == '.' || t[i] == ':') && i > first && i + 1 < end && !numeric_at(t, i + 1) {
+                out.push(Piece { start: first, end: i, kind: kind_of(t[first:i]) })
+                out.push(Piece { start: i, end: i + 1, kind: SIGNS })
+                first = i + 1
+            }
+        }
+        let kind = kind_of(t[first:end])
+        if out.len() > 0 && out[^1].kind == kind && kind != WORD && kind != LINE_END {
+            out[out.len() - 1].end = end
+        } else {
+            out.push(Piece { start: first, end: end, kind: kind })
+        }
+        first = end
+    }
+    return out
+}
+
+fun numeric_at(t: str, at: int) -> bool {
+    return unicode.is_numeric(t[at:unicode.next_grapheme(t, at)].chars()[0])
+}
+
+// The offset a move one word back from `at` lands on: over what is before it
+// that is no word, then over the word.
+#test("one two, three", 14)[9]
+#test("one two, three", 9)[4]
+#test("one two, three", 6)[4]
+#test("one two, three", 4)[0]
+#test("one", 0)[0]
+#test("  ", 2)[0]
+#test("I don't", 7)[2]
+#test("about 3.14!", 11)[6]
+#test("std.font", 8)[4]
+#test("日本語のテキスト", 24)[12]
+#test("日本語のテキスト", 12)[9]
+pub fun word_before(t: str, at: int) -> int {
+    var to = 0
+    for p in pieces(t) {
+        if p.start >= at {
+            break
+        }
+        if p.kind >= WORD {
+            to = p.start
+        }
+    }
+    return to
+}
+
+// The offset a move one word on from `at` lands on: over what is no word,
+// then to the word's end.
+#test("one two, three", 4)[7]
+#test("one two, three", 5)[7]
+#test("one two, three", 7)[14]
+#test("one two, three", 0)[3]
+#test("one", 3)[3]
+#test("one ,", 3)[5]
+#test("don't go", 0)[5]
+#test("std.font", 0)[3]
+#test("日本語のテキスト", 0)[9]
+pub fun word_after(t: str, at: int) -> int {
+    for p in pieces(t) {
+        if p.end > at && p.kind >= WORD {
+            return p.end
+        }
+    }
+    return t.len()
+}
+
+// What a double click at this position selects: the word around it, or the
+// spaces or the signs, as its start and end.
+#test("one two, three", 5)[(4, 7)]
+#test("one two, three", 7)[(7, 8)] // the comma
+#test("one two, three", 3)[(3, 4)] // the space after one
+#test("one two", 7)[(4, 7)] // the end: the word before it
+#test("", 0)[(0, 0)]
+#test("naïve x", 2)[(0, 6)]
+#test("nai\u{308}ve x", 2)[(0, 7)]
+#test("I don't know", 5)[(2, 7)]
+#test("‘l’été’", 6)[(3, 12)]
+#test("is 3.14.", 5)[(3, 7)]
+#test("a.b", 0)[(0, 1)]
+#test("x --> y", 3)[(2, 5)]
+#test("日本語のテキスト", 3)[(0, 9)]
+#test("ภาษาไทย ดี", 3)[(0, 21)]
+pub fun word_at(t: str, at: int) -> (int, int) {
+    var found = (0, 0)
+    for p in pieces(t) {
+        if p.start > at && p.start > 0 {
+            break
+        }
+        found = (p.start, p.end)
+    }
+    return found
+}
+
+// Whether a word starts, goes on or ends at the character `c` of a text.
+#test('é')[true]
+#test('_')[true]
+#test(' ')[false]
+#test('.')[false]
+pub fun in_word(c: char) -> bool {
+    return c == '_' || unicode.is_alphabetic(c) || unicode.is_numeric(c)
+}

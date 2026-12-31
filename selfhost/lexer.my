@@ -1,9 +1,8 @@
-// lexer.my — the Myla lexer (mirror of src/myla/lexer.py).
+// lexer.my — the Myla lexer.
 //
-// The source is decoded to a list of Unicode scalars so column counting matches
-// the Python oracle (which indexes a codepoint string) and multi-byte literals
-// lex correctly. The first error is recorded with the Python lexer's message
-// and position, and lexing stops there (`fail` jumps to the end of the input).
+// The source is decoded to a list of Unicode scalars so a column counts
+// characters, not bytes. The first error is recorded with its message and
+// position, and lexing stops there (`fail` jumps to the end of the input).
 
 from .util import cp_utf8, is_digit, is_ident_start, is_ident_continue
 from .util import digit_value, parse_value, is_blank, escape
@@ -94,7 +93,7 @@ fun one_char_text(c: int32) -> str {
     }
 }
 
-// One canonical token line (mirror of src/myla/canon.py:canonical_token).
+// One canonical token line.
 #test(Token { kind: TokenKind.IDENT, lexeme: "East", line: 64, column: 19, eline: 64, ecol: 23, ival: 0, suffix: "", big: "" })["IDENT 64 19 \"East\" end=64:23"]
 #test(Token { kind: TokenKind.IDENT, lexeme: "Direction", line: 62, column: 9, eline: 62, ecol: 18, ival: 0, suffix: "", big: "" })["IDENT 62 9 \"Direction\" end=62:18"]
 #test(Token { kind: TokenKind.IDENT, lexeme: "Direction", line: 65, column: 9, eline: 65, ecol: 18, ival: 0, suffix: "", big: "" })["IDENT 65 9 \"Direction\" end=65:18"]

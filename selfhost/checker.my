@@ -421,6 +421,16 @@ fun is_call_expr(e: Expr) -> bool {
     return match e.kind { ExprKind.Call(c, args, _) => true, _ => false }
 }
 
+// Whether `e` has the value `()` when it has no other: a call (D140) or an
+// `await` of one (or of a child task), as `return await f()` (MYLA-2545).
+#test(expr_of("f(1)"))[true]
+#test(expr_of("await f(1)"))[true]
+#test(expr_of("await child"))[true]
+#test(expr_of("x"))[false]
+fun may_be_unit(e: Expr) -> bool {
+    return match e.kind { ExprKind.Await(_) => true, _ => is_call_expr(e) }
+}
+
 // A function's result written as `t`: none for `()`, the same thing (D140).
 #test(Type.TTuple([]))[None]
 #test(Type.TBool)[Some(Type.TBool)]
@@ -842,6 +852,201 @@ fun place_text(e: Expr) -> str {
         ExprKind.GetField(t, f) => place_text(t) + "." + f,
         ExprKind.TupleIndex(t, i) => f"{place_text(t)}.{i}",
         _ => "x",
+    }
+}
+
+// The call that `e` begins with, and what follows it, as a message writes it.
+#test(expr_of("f(1)?"))[(Some(expr_of("f(1)")), "?")]
+#test(expr_of("s.f(1)?.n[2].0"))[(Some(expr_of("s.f(1)")), "?.n[…].0")]
+#test(expr_of("f(1)"))[(Some(expr_of("f(1)")), "")]
+#test(expr_of("x.n?"))[(None, ".n?")]
+fun postfix_call(e: Expr) -> (Option<Expr>, str) {
+    var at = e
+    var after = ""
+    while true {
+        match at.kind {
+            ExprKind.Try(x) => {
+                after = "?" + after
+                at = x
+            },
+            ExprKind.GetField(x, f) => {
+                after = "." + f + after
+                at = x
+            },
+            ExprKind.TupleIndex(x, i) => {
+                after = f".{i}{after}"
+                at = x
+            },
+            ExprKind.Index(x, _) => {
+                after = "[…]" + after
+                at = x
+            },
+            ExprKind.Call(_, _, _) => { return (Some(at), after) },
+            _ => { return (None, after) },
+        }
+    }
+    unreachable()
+}
+
+// The place `e` as written, up to its first index (`a.b` of `a.b[i].c`), "" for
+// what is no place.
+#test(expr_of("a.b.0"))["a.b.0"]
+#test(expr_of("a.b[i].c"))["a.b"]
+#test(expr_of("f(a).b"))[""]
+fun place_name(e: Expr) -> str {
+    let root = root_name(e)
+    if root == "" { return "" }
+    return match e.kind {
+        ExprKind.GetField(t, f) => if indexed(t) { place_name(t) } else { place_name(t) + "." + f },
+        ExprKind.TupleIndex(t, i) => if indexed(t) { place_name(t) } else { f"{place_name(t)}.{i}" },
+        ExprKind.Index(t, _) => place_name(t),
+        _ => root,
+    }
+}
+
+// Whether the place `e` has an index in it.
+#test(expr_of("a[0].b"))[true]
+#test(expr_of("a.b"))[false]
+fun indexed(e: Expr) -> bool {
+    return match e.kind {
+        ExprKind.GetField(t, _) => indexed(t),
+        ExprKind.TupleIndex(t, _) => indexed(t),
+        ExprKind.Index(_, _) => true,
+        _ => false,
+    }
+}
+
+// What a block does to places: those it sets, and the methods it calls with
+// the receiver of each, outside its lambdas.
+struct Touched { places: [Expr], calls: [(Expr, str)] }
+
+fun touched(b: Block) -> Touched {
+    var out = Touched { places: [], calls: [] }
+    out.block(b)
+    return out
+}
+
+impl Touched {
+    fun block(var self, b: Block) {
+        for s in b.stmts {
+            if let StmtKind.Assign(target, _) = s.kind { self.places.push(target) }
+            for x in stmt_exprs(s) { self.expr(x) }
+            for inner in stmt_blocks(s) { self.block(inner) }
+        }
+    }
+
+    fun expr(var self, e: Expr) {
+        match e.kind {
+            ExprKind.Lambda(_, _, _, _) => { return },
+            ExprKind.Call(c, args, _) => {
+                match c.kind {
+                    ExprKind.GetField(recv, m) => {
+                        self.calls.push((recv, m))
+                        self.expr(recv)
+                    },
+                    _ => { self.expr(c) },
+                }
+                for a in args { self.expr(a) }
+            },
+            _ => {
+                for x in sub_exprs(e) { self.expr(x) }
+                for b in sub_blocks(e) { self.block(b) }
+            },
+        }
+    }
+}
+
+// The expressions directly in the statement `s`.
+fun stmt_exprs(s: Stmt) -> [Expr] {
+    return match s.kind {
+        StmtKind.VarDecl(_, _, _, init) => [init],
+        StmtKind.DestructDecl(_, _, _, init) => [init],
+        StmtKind.Assign(target, v) => [target, v],
+        StmtKind.IfS(c, _, _) => [c],
+        StmtKind.WhileS(c, _) => [c],
+        StmtKind.ForS(_, start, end, _, iter) => {
+            var out: [Expr] = []
+            for part in [start, end, iter] { if let Some(x) = part { out.push(x) } }
+            out
+        },
+        StmtKind.ReturnS(Some(x), _) => [x],
+        StmtKind.ExprStmt(x) => [x],
+        _ => [],
+    }
+}
+
+// The blocks directly in the statement `s`, an `else if` as a block of it.
+fun stmt_blocks(s: Stmt) -> [Block] {
+    return match s.kind {
+        StmtKind.IfS(_, th, None) => [th],
+        StmtKind.IfS(_, th, Some(ElseTail.ElseBlock(b))) => [th, b],
+        StmtKind.IfS(_, th, Some(ElseTail.ElseIf(x))) => [th, Block { line: x.line, col: x.col, sp: x.sp, stmts: [x] }],
+        StmtKind.WhileS(_, b) => [b],
+        StmtKind.ForS(_, _, _, b, _) => [b],
+        StmtKind.DeferS(b) => [b],
+        _ => [],
+    }
+}
+
+// The expressions directly in `e`, for those that are no call.
+#test(expr_of("-a"))[[expr_of(" a")]]
+#test(expr_of("a"))[[]]
+fun sub_exprs(e: Expr) -> [Expr] {
+    return match e.kind {
+        ExprKind.Unary(_, x) => [x],
+        ExprKind.Binary(_, l, r) => [l, r],
+        ExprKind.GetField(t, _) => [t],
+        ExprKind.TupleIndex(t, _) => [t],
+        ExprKind.Index(t, i) => [t, i],
+        ExprKind.StructLit(_, fields) => fields.map<Expr>((f) => f.value),
+        ExprKind.TupleLit(es) => es,
+        ExprKind.ListLit(es) => es,
+        ExprKind.MapLit(entries) => entries.flat_map<Expr>((en) => [en.key, en.value]),
+        ExprKind.Try(x) => [x],
+        ExprKind.Cast(x, _) => [x],
+        ExprKind.Await(x) => [x],
+        ExprKind.MatchE(s, arms) => {
+            var out = [s]
+            for a in arms {
+                if let Some(g) = a.guard { out.push(g) }
+                if let ExprOrBlock.EB_Expr(x) = a.body { out.push(x) }
+            }
+            out
+        },
+        ExprKind.Lambda(_, _, ExprOrBlock.EB_Expr(x), _) => [x],
+        _ => [],
+    }
+}
+
+// The blocks directly in `e`: a match's arms', a lambda's.
+fun sub_blocks(e: Expr) -> [Block] {
+    return match e.kind {
+        ExprKind.MatchE(_, arms) => {
+            var out: [Block] = []
+            for a in arms { if let ExprOrBlock.EB_Block(b) = a.body { out.push(b) } }
+            out
+        },
+        ExprKind.Lambda(_, _, ExprOrBlock.EB_Block(b), _) => [b],
+        _ => [],
+    }
+}
+
+// Whether a value of type `t` is only data, which nothing can release: a
+// number, a string, `()`, or a list, map or tuple of such. A struct may stand
+// for something that is open.
+#test(Type.TList(Type.TTuple([Type.TStr, Type.TBool])))[true]
+#test(Type.TStruct("P", []))[false]
+#test(Type.TEnum("Option", [Type.TStr]))[true]
+#test(Type.TEnum("Option", [Type.TStruct("P", [])]))[false]
+fun is_plain_type(t: Type) -> bool {
+    return match t {
+        Type.TStr => true,
+        Type.TSB => true,
+        Type.TTuple(ts) => ts.all((x) => is_plain_type(x)),
+        Type.TList(x) => is_plain_type(x),
+        Type.TMap(k, v) => is_plain_type(k) && is_plain_type(v),
+        Type.TEnum(n, ts) => (n == "Option" || n == "Result") && ts.all((x) => is_plain_type(x)),
+        _ => is_scalar_type(t),
     }
 }
 
@@ -2843,6 +3048,10 @@ pub struct LamAt { base: int32, line: int32, col: int32, sp: SrcSpan, defer_at: 
 pub struct MainAt { line: int32, col: int32, sp: SrcSpan, name: str, id: int32 }
 pub struct Frame { names: [str], binds: [Binding] }
 
+// A `defer` whose block is still open: its block, where it is, and how many
+// frames were around it (MYLA-2553).
+struct OpenDefer { body: Block, line: int32, col: int32, sp: SrcSpan, frames: int32 }
+
 // A `become` in function `func` that calls `target` (`mutates`: a `var self`
 // method), with the types of its arguments (the receiver first), for
 // `check_become_words` (D119).
@@ -2947,6 +3156,7 @@ pub struct Checker {
     // in a deferred block (D135): the loop depth where the innermost one
     // starts, which its `break` and `continue` can't leave; -1 outside one
     defer_at: int32,
+    open_defers: [OpenDefer],       // the `defer`s that run when the block being checked is left, the first first
     frames: [Frame],
     lambda_infer_active: bool,
     lambda_depth: int32,            // lambdas being checked (`?` names "lambda" or "function")
@@ -2981,7 +3191,7 @@ pub struct Checker {
     twins: [str: [str]],            // `key\tname` of a method that several packages have on one type -> the names theirs are registered with: `name`, the others' `apart_name`s (MYLA-2391)
     prelude_from: int32,            // the first node id of the prelude's declarations, which every module sees
     std_impls: [int32: DeclOrigin], // the standard library's impls by node id (the loader's): their methods are its code (MYLA-320); and an entry std module's functions (MYLA-388)
-    mutating_calls: [int32: bool],  // the calls of a `var self` method in an actor's methods, by node id: D95 counts one on a field of `self` as a change of it (MYLA-394)
+    mutating_calls: [int32: str],   // the calls of a `var self` method in an actor's methods, by node id, with the method (`Tin.take`; "" through a bound): D95 counts one on a field of `self` as a change of it (MYLA-394)
     renames: [int32: str],          // a callee's node id -> the name it stands for, put in by `fill_in`: `cancel` inside std.task is `std$task$cancel` (MYLA-388)
     // `#allow` (D161): the warnings the function being checked silences
     // (`primitive`, `primitive:__poll`, `reentrancy`), and the impl block's
@@ -3091,7 +3301,7 @@ fun new_checker(decls: [Decl]) -> Checker {
         grow_calls: [],
         aliases: [], alias_cache: [], const_decls: [], consts: [], const_values: [:], const_done: [], const_folding: [],
         allow_self: false, type_params: [], bounds_cur: [],
-        cur_ret: None, has_cur_ret: false, ret_at: None, loop_depth: 0, defer_at: -1,
+        cur_ret: None, has_cur_ret: false, ret_at: None, loop_depth: 0, defer_at: -1, open_defers: [],
         frames: [], lambda_infer_active: false, lambda_depth: 0, cur_decl: -1, lambda_infer: [], stmt_match: false,
         resolved: [:], objects: false, object_casts: [:], object_misfit: None, call_defaults: [:], default_types: [:], default_wait: false, default_cycles: [:], rewrites: [:], collects: [:], errs: [], warnings: [], primitives: false, called: [:], lazy_bodies: no_lazy_bodies(), twins: [:], prelude_from: 2147483647, read_bodies: [:], read_ids: [:], std_impls: [:], allowed: [], impl_allows: [], method_decl_allows: [], mains: [],
         skipped_decls: [:], skipped_fns: [:], broken_impls: [:], redefined: [:],
@@ -3984,7 +4194,11 @@ impl Checker {
             if si >= 0 { return Ok(Type.TStruct(name, none_args)) }
             return Ok(Type.TEnum(name, none_args))
         }
-        if args.len() > 0 { return Err(self.not_a_type(name, ln, cl, sp, format("type '{}' is not generic (it takes no type arguments)", name))) }
+        if args.len() > 0 {
+            // "not generic" of a type there is; a name of none is unknown
+            let known = name == "int" || name == "float" || self.alias_idx(name) >= 0 || match prim_type(name) { Some(t) => true, None => false }
+            return Err(self.not_a_type(name, ln, cl, sp, if known { format("type '{}' is not generic (it takes no type arguments)", name) } else { "" }))
+        }
         match prim { Some(t) => { return Ok(t) }, None => {} }
         if self.alias_idx(name) >= 0 {
             match self.alias_cache_get(name) {
@@ -5421,7 +5635,7 @@ impl Checker {
             Some(t) => Ok(t),
             None => {
                 // a call of a function without a result: the value `()` (D140)
-                if !is_call_expr(e) { return Err(terr_at(e.line, e.col, e.sp, "expression does not produce a value")) }
+                if !may_be_unit(e) { return Err(terr_at(e.line, e.col, e.sp, "expression does not produce a value")) }
                 self.resolved[e.id] = Type.TTuple([])
                 Ok(Type.TTuple([]))
             },
@@ -7737,8 +7951,8 @@ impl Checker {
                         Some(x) => { t = x },
                         None => {
                             // a call of a function without a result is the value `()` (D140), as in `expect_value`
-                            let call = match node { Some(ex) => is_call_expr(ex), None => false }
-                            if !call { return Err(if_worded(terr_at(e.line, e.col, e.sp, "this match is used as a value, so every arm must produce one"), arms)) }
+                            let unit = match node { Some(ex) => may_be_unit(ex), None => false }
+                            if !unit { return Err(if_worded(terr_at(e.line, e.col, e.sp, "this match is used as a value, so every arm must produce one"), arms)) }
                             match node { Some(ex) => { self.resolved[ex.id] = Type.TTuple([]) }, None => {} }
                         },
                     }
@@ -8550,6 +8764,7 @@ impl Checker {
         self.push_scope()
         for s in b.stmts { self.check_stmt(s)? }
         self.pop_scope()
+        while self.open_defers.len() > 0 && self.open_defers[^1].frames > self.frames.len() { self.open_defers.pop() }
         return Ok(0)
     }
 
@@ -8652,6 +8867,7 @@ impl Checker {
                 let r = self.check_block(body)
                 self.defer_at = saved
                 r?
+                self.open_defers.push(OpenDefer { body: body, line: s.line, col: s.col, sp: s.sp, frames: self.frames.len() })
                 Ok(0)
             },
             StmtKind.ExprStmt(ex) => {
@@ -8906,6 +9122,7 @@ impl Checker {
         if !opt_type_eq(t, self.cur_ret) {
             return Err(self.become_result(ve, t))
         }
+        self.warn_run_early(ve, callee, args, "")
         if kind == "value" {
             // it goes to the value's second entry, which takes any number of words
             self.become_values.push(self.call_fn)
@@ -9012,10 +9229,139 @@ impl Checker {
             let gives_back = match self.functions[self.func_idx(self.fun_name)].decl.receiver { Some(r) => r == "var self", None => false }
             if gives_back { return Err(with_notes(terr_at(ve.line, ve.col, ve.sp, "in a 'var self' method 'become await' can only call another 'var self' method of 'self'"), help("the caller gets the changed 'self' back as this method ends: await the call first, then 'return'"))) }
         }
+        if self.open_defers.len() > 0 {
+            // named arguments as the positional call they stand for (D317)
+            let call = self.rewrites.get(op.id).unwrap_or(op)
+            if let ExprKind.Call(c, args, _) = call.kind { self.warn_run_early(op, c, args, "await ") }
+        }
         // the frames hand themselves over, so the program has frames
         self.passes_frames = true
         self.met_task(ve.line, ve.col, ve.sp)
         return Ok(0)
+    }
+
+    // A `become` at `at` calls `callee` with `args`, and a `defer` it runs
+    // before the call names something it hands on (MYLA-2553, D966): a warning
+    // for each such `defer`. `kind`: "await " for a `become await`.
+    fun warn_run_early(var self, at: Expr, callee: Expr, args: [Expr], kind: str) {
+        if self.open_defers.len() == 0 { return }
+        if contains_str(self.allowed, "early_defer") { return }
+        var handed: [Expr] = []
+        match callee.kind {
+            ExprKind.GetField(recv, _) => { handed = self.handed_on(recv, handed) },
+            _ => {},
+        }
+        for a in args { handed = self.handed_on(a, handed) }
+        // (a lambda doesn't run the `defer`s around it)
+        let base = if self.lambda_depth > 0 { self.lams[^1].base } else { -1 }
+        for d in self.open_defers {
+            if d.frames <= base { continue }
+            let named = self.used_in_block(d.body, [])
+            let hit = handed.find((h) => named.any((n) => self.same_value(h, n, d)))
+            if let Some(h) = hit {
+                let what = place_name(h)
+                let help = format("write 'return {}{}(…)': the block then runs after the call; or let the block with the 'defer' end before the 'become'", kind, place_text(callee))
+                self.warnings.push(CheckErr { line: h.line, col: h.col, sp: h.sp, msg: format("'{}' is handed on by this 'become', but a 'defer' that uses it runs before the call starts", what), decl: self.cur_decl, notes: [note_at("this block runs first", d.line, d.col, d.sp), Note { label: "help", msg: help, line: 0, col: 0, sp: no_span() }] })
+            }
+        }
+    }
+
+    // `acc` with the places whose values the argument `e` hands on: itself, or
+    // those in the literal, variant or lambda it is. Not a plain value (a
+    // number, a string), which nothing can release.
+    fun handed_on(self, e: Expr, acc: [Expr]) -> [Expr] {
+        var out = acc
+        if place_name(e) != "" {
+            if !self.is_plain_node(e) { out.push(e) }
+            return out
+        }
+        match e.kind {
+            ExprKind.StructLit(_, fields) => { for f in fields { out = self.handed_on(f.value, out) } },
+            ExprKind.TupleLit(es) => { for x in es { out = self.handed_on(x, out) } },
+            ExprKind.ListLit(es) => { for x in es { out = self.handed_on(x, out) } },
+            ExprKind.MapLit(entries) => { for en in entries { out = self.handed_on(en.value, out) } },
+            ExprKind.Cast(x, _) => { out = self.handed_on(x, out) },
+            ExprKind.Call(c, args, _) => {
+                let variant = match c.kind {
+                    ExprKind.Name(n) => prelude_variant_enum(n) != None && self.unshadowed(n),
+                    ExprKind.GetField(t, f) => self.is_variant_ref(t, f),
+                    _ => false,
+                }
+                if variant { for a in args { out = self.handed_on(a, out) } }
+            },
+            ExprKind.Lambda(_, _, body, _) => {
+                match body {
+                    ExprOrBlock.EB_Expr(x) => { out = self.used_in(x, out) },
+                    ExprOrBlock.EB_Block(b) => { out = self.used_in_block(b, out) },
+                }
+            },
+            _ => {},
+        }
+        return out
+    }
+
+    // `acc` with the places that `e` reads, but plain values and what only a
+    // builtin (`print`, `xs.len()`) reads.
+    fun used_in(self, e: Expr, acc: [Expr]) -> [Expr] {
+        var out = acc
+        if place_name(e) != "" {
+            if !self.is_plain_node(e) { out.push(e) }
+            return out
+        }
+        match e.kind {
+            ExprKind.Call(c, args, _) => {
+                var parts = args
+                var builtin = false
+                match c.kind {
+                    ExprKind.Name(n) => { builtin = self.builtin_code(n) != 0 && self.unshadowed(n) },
+                    ExprKind.GetField(recv, m) => {
+                        parts.push(recv)
+                        builtin = match self.resolved.get(recv.id) { Some(t) => builtin_method(t, self.builtin_code(m)), None => false }
+                    },
+                    _ => { parts.push(c) },
+                }
+                for p in parts { if !builtin || place_name(p) == "" { out = self.used_in(p, out) } }
+            },
+            _ => {
+                for x in sub_exprs(e) { out = self.used_in(x, out) }
+                for b in sub_blocks(e) { out = self.used_in_block(b, out) }
+            },
+        }
+        return out
+    }
+
+    fun used_in_block(self, b: Block, acc: [Expr]) -> [Expr] {
+        var out = acc
+        for s in b.stmts { out = self.used_in_stmt(s, out) }
+        return out
+    }
+
+    fun used_in_stmt(self, s: Stmt, acc: [Expr]) -> [Expr] {
+        var out = acc
+        match s.kind {
+            // (what is set isn't used)
+            StmtKind.Assign(_, v) => { out = self.used_in(v, out) },
+            _ => {
+                for x in stmt_exprs(s) { out = self.used_in(x, out) }
+                for b in stmt_blocks(s) { out = self.used_in_block(b, out) }
+            },
+        }
+        return out
+    }
+
+    // Whether the place `h`, handed on here, and the place `n`, named in the
+    // block of `d`, are one value or part of one another. A variable declared
+    // since the `defer` is another one.
+    fun same_value(self, h: Expr, n: Expr, d: OpenDefer) -> bool {
+        let a = place_name(h)
+        let b = place_name(n)
+        if a != b && !a.starts_with(b + ".") && !b.starts_with(a + ".") { return false }
+        return match self.lookup(root_name(h)) { Some(v) => v.line < d.line || (v.line == d.line && v.col < d.col), None => false }
+    }
+
+    // Whether the type found for `e` is plain (`is_plain_type`).
+    fun is_plain_node(self, e: Expr) -> bool {
+        return match self.resolved.get(e.id) { Some(t) => is_plain_type(t), None => false }
     }
 
     // The program has an `async let` or a `become await`, here first: its
@@ -9442,7 +9788,22 @@ impl Checker {
             },
             _ => {},
         }
-        return Err(terr_at(e.line, e.col, e.sp, "'await' needs a call that may suspend (an async function, an actor's method) or the name of an 'async let'"))
+        let why = terr_at(e.line, e.col, e.sp, "'await' needs a call that may suspend (an async function, an actor's method) or the name of an 'async let'")
+        // `await f()?`, `await f().name`: the `await` was meant for the call
+        // that what follows it belongs to (MYLA-1369)
+        let (call, after) = postfix_call(op)
+        if let Some(c) = call {
+            if after != "" {
+                self.awaited[c.id] = true
+                self.suspended = -1
+                self.infer_node(c, None)?
+                if self.suspended == c.id {
+                    let what = match c.kind { ExprKind.Call(f, _, _) => place_text(f), _ => "f" }
+                    return Err(with_notes(why, [Note { label: "help", msg: format("'await' takes what follows the call too: write '(await {}(…)){}'", what, after), line: 0, col: 0, sp: no_span() }]))
+                }
+            }
+        }
+        return Err(why)
     }
 
     // The call `e` just inferred (marked by `mark_call`) stands under `await`
@@ -9520,7 +9881,7 @@ impl Checker {
         self.call_trait = ""
         self.call_async = asy
         // (an actor in a field: its handle stays the same, D943)
-        if mutates && self.actor_self != "" && !self.is_actor(key) { self.mutating_calls[e.id] = true }
+        if mutates && self.actor_self != "" && !self.is_actor(key) { self.mutating_calls[e.id] = target }
     }
 
     // The call `e` of the function `what` (`T.open`) without `self` (D172),
@@ -11296,9 +11657,9 @@ fun lone_minus(stmts: [Stmt]) -> [int32] {
 
 // The warnings `#allow` can silence (D161), each by the name its output
 // shows (`warning[primitive]: …`, `diag.warning_name`).
-#test()[["primitive", "reentrancy", "unused_result"]]
+#test()[["primitive", "reentrancy", "unused_result", "early_defer"]]
 fun warning_names() -> [str] {
-    return ["primitive", "reentrancy", "unused_result"]
+    return ["primitive", "reentrancy", "unused_result", "early_defer"]
 }
 
 #test("primitive")[true]
@@ -13049,8 +13410,13 @@ impl Checker {
                     match fd.body {
                         Some(b) => {
                             let (changes, examines) = self.self_effects(self.actor_self)
-                            var r = Reentrancy { epoch: 0, checked: [:], locals: [:], awaits: [], out: [], changes: changes, examines: examines, mutators: self.mutating_calls, plain: self.plain_awaits }
+                            var r = new_reentrancy(changes, examines, self.mutating_calls, self.plain_awaits)
                             r.block(b)
+                            if r.waiting.len() > 0 {
+                                var steady: [str: bool] = [:]
+                                for w in r.waiting { if w.method != "" && self.keeps_field(w.field, w.method) { steady[w.field + " " + w.method] = true } }
+                                r.settle((field, flag) => self.left_alone(fd.name, field, flag), (field, method) => steady.contains(field + " " + method))
+                            }
                             if !contains_str(self.allowed, "reentrancy") {
                                 for w in r.out { self.warnings.push(CheckErr { line: w.line, col: w.col, sp: w.sp, msg: w.msg, decl: id, notes: w.notes }) }
                             }
@@ -13061,6 +13427,73 @@ impl Checker {
             },
             Err(e) => { self.note(e) },
         }
+    }
+
+    // Whether no method of the actor changes its field `field`, on which
+    // `method` is called (MYLA-2552): none sets it, or calls on it a method that
+    // changes it (`keeps_self`).
+    fun keeps_field(var self, field: str, method: str) -> bool {
+        let key = method[:method.rfind(".").unwrap_or(0)]
+        for i in 0..self.method_decls.len() {
+            if self.method_decl_keys[i] != self.actor_self { continue }
+            let Some(fd) = self.with_body(self.method_decl_ids[i], self.method_decls[i]) else { return false }
+            let Some(b) = fd.body else { continue }
+            let t = touched(b)
+            if t.places.any((p) => self_field(p) == field) { return false }
+            for (recv, m) in t.calls {
+                if self_field(recv) != field { continue }
+                let whole = match recv.kind { ExprKind.GetField(_, _) => place_name(recv) == "self." + field, _ => false }
+                if whole { if !self.keeps_self(key, m) { return false } }
+                else if self.may_change(m) { return false }
+            }
+        }
+        return true
+    }
+
+    // Whether the method `name` of the type `key`, and those of `self` that it
+    // calls, leave the value they are called on as it was: a socket's, which
+    // pass its handle on. What can't be told is a change.
+    fun keeps_self(var self, key: str, name: str) -> bool {
+        var names = [name]
+        var k = 0
+        while k < names.len() {
+            let full = key + "." + names[k]
+            k += 1
+            let Some(i) = self.method_decls.position((d) => d.name == full) else { return false }
+            if self.method_decls[i].receiver == Some("self") { continue }
+            let Some(fd) = self.with_body(self.method_decl_ids[i], self.method_decls[i]) else { return false }
+            let Some(b) = fd.body else { return false }
+            let t = touched(b)
+            if t.places.any((p) => root_name(p) == "self") { return false }
+            for (recv, m) in t.calls {
+                match recv.kind {
+                    ExprKind.Name("self") => { names = add_name(names, m) },
+                    _ => { if root_name(recv) == "self" && self.may_change(m) { return false } },
+                }
+            }
+        }
+        return true
+    }
+
+    // Whether a method called `m`, of whatever type, may change what it is
+    // called on.
+    fun may_change(self, m: str) -> bool {
+        return is_mutating_method(m) || self.method_decls.any((d) => d.receiver == Some("var self") && d.name.ends_with("." + m))
+    }
+
+    // Whether the actor's methods other than `name` don't mention its field `field`
+    // and don't change its field `flag` (MYLA-2552).
+    fun left_alone(self, name: str, field: str, flag: str) -> bool {
+        for i in 0..self.method_decls.len() {
+            if self.method_decl_keys[i] != self.actor_self || self.method_decls[i].name == name { continue }
+            if let Some(b) = self.method_decls[i].body {
+                if is_unread_body(b) { return false }
+                var e = Effects { changes: [], examines: [], calls: [], mutators: self.mutating_calls }
+                e.block(b)
+                if has_name(e.examines, field) || has_name(e.changes, flag) { return false }
+            }
+        }
+        return true
     }
 
     // The fields each synchronous method of the actor `key` changes and
@@ -13132,6 +13565,7 @@ impl Checker {
         self.frames = []
         self.loop_depth = 0
         self.defer_at = -1
+        self.open_defers = []
         self.lambda_depth = 0
         self.lambda_infer_active = false
         self.lambda_infer = []
@@ -15483,8 +15917,99 @@ fun index_in(m: [str: int32], name: str) -> int32 {
 
 // -- reentrancy warnings (D95, MYLA-146; types.py: _Reentrancy) ------------
 
-// What a local was read from: fields of `self`, and the epoch of the read.
-struct Taint { fields: [str], epoch: int32 }
+// When something was read: after how many `await`s of the walk, and which of
+// them was the first since then on the way here (its index), -1 for none.
+#derive(Eq)
+struct Seen { epoch: int32, waited: int32 }
+
+// What a local was read from: fields of `self`, and when.
+struct Taint { fields: [str], seen: Seen }
+
+// What one way through a method knows at a point: when each field was last
+// examined by a condition, what each local was read from, the `bool` fields
+// known to be false (nothing waited since), the one this call has set as a
+// flag that turns others away ("": none), and whether the way ended here
+// (`return`, `break`, a call that never returns).
+struct Flow { checked: [str: Seen], locals: [str: Taint], off: [str], held: str, left: bool }
+
+// A way that leaves a block: what it knew there, and whether it stays in the
+// function (`break`, `continue`).
+struct Exit { flow: Flow, in_loop: bool }
+
+// An awaited `var self` call on a field of the state (MYLA-2552), a warning
+// unless nothing can be lost (`Reentrancy.settle`): the method it calls
+// (`Tin.take`), "" where that isn't known or the call is on a part of the
+// field, and the flag that was set ("": none).
+struct Waiting { field: str, method: str, flag: str, warning: CheckErr }
+
+#test()[Flow { checked: [:], locals: [:], off: [], held: "", left: false }]
+fun new_flow() -> Flow {
+    return Flow { checked: [:], locals: [:], off: [], held: "", left: false }
+}
+
+// Where two ways meet: a check that is out of date on one of them is.
+#test(Seen { epoch: 1, waited: -1 }, Seen { epoch: 0, waited: 2 })[Seen { epoch: 0, waited: 2 }]
+#test(Seen { epoch: 1, waited: -1 }, Seen { epoch: 0, waited: -1 })[Seen { epoch: 1, waited: -1 }]
+fun older(a: Seen, b: Seen) -> Seen {
+    if (a.waited < 0) != (b.waited < 0) { return if a.waited < 0 { b } else { a } }
+    return if b.epoch > a.epoch { b } else { a }
+}
+
+// What is known where the ways `a` and `b` meet.
+fun joined(a: Flow, b: Flow) -> Flow {
+    if a.left { return b }
+    if b.left { return a }
+    var out = a
+    for f in b.checked.keys() {
+        let there = b.checked[f]
+        out.checked[f] = match a.checked.get(f) { Some(here) => older(here, there), None => there }
+    }
+    for n in b.locals.keys() {
+        let there = b.locals[n]
+        match a.locals.get(n) {
+            Some(here) => {
+                var fields = here.fields
+                for f in there.fields { fields = add_name(fields, f) }
+                out.locals[n] = Taint { fields: fields, seen: older(here.seen, there.seen) }
+            },
+            None => { out.locals[n] = there },
+        }
+    }
+    out.off = a.off.filter((f) => has_name(b.off, f))
+    if b.held != a.held { out.held = "" }
+    return out
+}
+
+// The `bool` fields of `self` that are false when the condition `c` is `on`:
+// `self.busy || …` when it isn't, `!self.busy && …` when it is.
+#test(expr_of("self.busy || n > 1"), false)[["busy"]]
+#test(expr_of("!self.busy && n > 1"), true)[["busy"]]
+#test(expr_of("self.busy || n > 1"), true)[[]]
+#test(expr_of("self.busy && n > 1"), false)[[]]
+#test(expr_of("!(self.a || self.b)"), true)[["a", "b"]]
+fun fields_off(c: Expr, on: bool) -> [str] {
+    match c.kind {
+        ExprKind.GetField(t, f) => {
+            if on { return [] }
+            return match t.kind { ExprKind.Name("self") => [f], _ => [] }
+        },
+        ExprKind.Unary("!", x) => { return fields_off(x, !on) },
+        ExprKind.Binary(op, l, r) => {
+            if op != if on { "&&" } else { "||" } { return [] }
+            var out = fields_off(l, on)
+            for f in fields_off(r, on) { out = add_name(out, f) }
+            return out
+        },
+        _ => { return [] },
+    }
+}
+
+// Whether `e` is the literal `true`.
+#test(expr_of("true"))[true]
+#test(expr_of("false"))[false]
+fun is_true(e: Expr) -> bool {
+    return match e.kind { ExprKind.BoolLit(b) => b, _ => false }
+}
 
 // What an expression reads: fields of `self`, the locals with a taint (in the
 // order they appear), and its first `await`.
@@ -15549,7 +16074,7 @@ fun self_method(c: Expr) -> str {
 // `push`, `pop`, `remove` or `append` or a `var self` method, the calls of
 // one in `mutators`), those it examines, and the methods of `self` it calls,
 // each in the order first met.
-struct Effects { changes: [str], examines: [str], calls: [str], mutators: [int32: bool] }
+struct Effects { changes: [str], examines: [str], calls: [str], mutators: [int32: str] }
 
 impl Effects {
     fun block(var self, b: Block) {
@@ -15891,28 +16416,35 @@ fun starts(s: str, prefix: str) -> bool {
     return true
 }
 
-// The walk of an actor's async method (types.py: _Reentrancy): `epoch`
-// counts the statements with an `await` so far, `checked` the epoch each
-// field was last examined in by a condition, `locals` what each local was read
-// from, `awaits` the `await` that started each epoch after the first.
+// The walk of an actor's async method (types.py: _Reentrancy): `awaits` those
+// met so far, `flow` what is known where the walk stands, `exits` the ways
+// that left a block it is in (MYLA-2544). A branch starts from what was known
+// at its head, and where branches meet, what went stale on one of them is.
 // `changes` and `examines`: the fields each synchronous method of the actor
 // changes and examines, through the methods it calls (MYLA-171); `mutators`
 // the calls of `var self` methods, by node id (MYLA-394); `plain` the awaited
-// calls that never suspend (D942), so that no epoch starts there.
-struct Reentrancy { epoch: int32, checked: [str: int32], locals: [str: Taint], awaits: [Expr], out: [CheckErr], changes: [str: [str]], examines: [str: [str]], mutators: [int32: bool], plain: [int32: bool] }
+// calls that never suspend (D942), so that nothing goes stale there.
+// `waiting`: the awaited `var self` calls on a field, and `writes` each change
+// of a field with the flag that was set there (MYLA-2552).
+struct Reentrancy { flow: Flow, awaits: [Expr], exits: [Exit], out: [CheckErr], changes: [str: [str]], examines: [str: [str]], mutators: [int32: str], plain: [int32: bool], waiting: [Waiting], writes: [(str, str)] }
+
+#test([:], [:], [:], [:])[Reentrancy { flow: new_flow(), awaits: [], exits: [], out: [], changes: [:], examines: [:], mutators: [:], plain: [:], waiting: [], writes: [] }]
+fun new_reentrancy(changes: [str: [str]], examines: [str: [str]], mutators: [int32: str], plain: [int32: bool]) -> Reentrancy {
+    return Reentrancy { flow: new_flow(), awaits: [], exits: [], out: [], changes: changes, examines: examines, mutators: mutators, plain: plain, waiting: [], writes: [] }
+}
 
 impl Reentrancy {
-    #test(Reentrancy { epoch: 0, checked: [:], locals: [:], awaits: [], out: [], changes: [:], examines: [:], mutators: [:], plain: [:] }, expr_of("-n * 2"))[Reads { fields: [], names: [], awaits: [], examines: [:] }]
+    #test(new_reentrancy([:], [:], [:], [:]), expr_of("-n * 2"))[Reads { fields: [], names: [], awaits: [], examines: [:] }]
     fun scan(self, e: Expr) -> Reads {
         var r = Reads { fields: [], names: [], awaits: [], examines: self.examines }
-        r.expr(e, self.locals)
+        r.expr(e, self.flow.locals)
         return r
     }
 
     fun taint(self, r: Reads) -> [str] {
         var out = r.fields
         for n in r.names {
-            match self.locals.get(n) {
+            match self.flow.locals.get(n) {
                 Some(t) => { for f in t.fields { out = add_name(out, f) } },
                 None => {},
             }
@@ -15920,29 +16452,55 @@ impl Reentrancy {
         return out
     }
 
-    fun suspend(var self, awaits: [Expr]) {
-        if awaits.len() > 0 {
-            self.awaits.push(awaits[0])
-            self.epoch = self.epoch + 1
-        }
+    // Something read here, before anything waits.
+    fun now(self) -> Seen {
+        return Seen { epoch: self.awaits.len(), waited: -1 }
     }
 
-    // `b` walked in order, its `defer`s where they run (D135): when the
-    // block ends, the last first, after what follows them, an `await`
-    // included (MYLA-394's follow-up). (A `return` inside runs them as
-    // early as that, never later than its end.)
+    // What was read when `epoch` `await`s had been met, in the statement the
+    // walk is in: out of date if one has been since.
+    fun since(self, epoch: int32) -> Seen {
+        return Seen { epoch: epoch, waited: if self.awaits.len() > epoch { epoch } else { -1 } }
+    }
+
+    // The `await` `e` lets others in: what was read before may be out of date.
+    fun suspend(var self, e: Expr) {
+        let at = self.awaits.len()
+        self.awaits.push(e)
+        for f in self.flow.checked.keys() { if self.flow.checked[f].waited < 0 { self.flow.checked[f].waited = at } }
+        for n in self.flow.locals.keys() { if self.flow.locals[n].seen.waited < 0 { self.flow.locals[n].seen.waited = at } }
+        self.flow.off = []
+    }
+
+    // The way ends here: for good, or (`in_loop`) at the loop around it.
+    fun leave(var self, in_loop: bool) {
+        self.exits.push(Exit { flow: self.flow, in_loop: in_loop })
+        self.flow.left = true
+    }
+
+    // `b` walked in order up to where it is left, its `defer`s where they run
+    // (D135), the last first: at its end, after what follows them, an `await`
+    // included (MYLA-394's follow-up), and on each way that leaves it after
+    // the `defer`.
     fun block(var self, b: Block) {
-        var deferred: [Block] = []
+        var deferred: [(Block, int32)] = []
         for s in b.stmts {
+            if self.flow.left { break }
             match s.kind {
-                StmtKind.DeferS(d) => { deferred.push(d) },
+                StmtKind.DeferS(d) => { deferred.push((d, self.exits.len())) },
                 _ => { self.stmt(s) },
             }
         }
-        var i = deferred.len() - 1
-        while i >= 0 {
-            self.block(deferred[i])
-            i -= 1
+        while deferred.len() > 0 {
+            let (d, start) = deferred.pop()
+            let end = self.flow
+            for i in start..self.exits.len() {
+                self.flow = self.exits[i].flow
+                self.block(d)
+                self.exits[i].flow = self.flow
+            }
+            self.flow = end
+            if !end.left { self.block(d) }
         }
     }
 
@@ -15970,19 +16528,22 @@ impl Reentrancy {
     // `if` or a `while`, a match's scrutinee and guards and the left side of
     // `&&` and `||` are conditions; a match's block arms are statements, and
     // a lambda runs elsewhere.
-    #test(Reentrancy { epoch: 0, checked: ["balance": 0], locals: [:], awaits: [], out: [], changes: [:], examines: [:], mutators: [:], plain: [:] }, Expr { id: 26, line: 22, col: 20, sp: SrcSpan { sline: 22, scol: 20, eline: 22, ecol: 25 }, kind: ExprKind.BoolLit(false) }, true)[0]
+    #test(new_reentrancy([:], [:], [:], [:]), Expr { id: 26, line: 22, col: 20, sp: SrcSpan { sline: 22, scol: 20, eline: 22, ecol: 25 }, kind: ExprKind.BoolLit(false) }, true)[0]
     fun ordered(var self, e: Expr, cond: bool) -> int32 {
         match e.kind {
             ExprKind.Lambda(ps, rt, body, asy) => {},
             ExprKind.Await(x) => {
                 self.ordered(x, cond)
-                if !self.plain.contains(x.id) { self.suspend([e]) }
+                if !self.plain.contains(x.id) {
+                    self.on_a_copy(x)
+                    self.suspend(e)
+                }
             },
             ExprKind.GetField(t, f) => {
                 match t.kind {
                     ExprKind.Name(n) => {
                         if n == "self" {
-                            if cond { self.checked[f] = self.epoch }
+                            if cond { self.flow.checked[f] = self.now() }
                             return 0
                         }
                     },
@@ -15994,7 +16555,10 @@ impl Reentrancy {
             ExprKind.Unary(op, x) => { self.ordered(x, cond) },
             ExprKind.Binary(op, l, r) => {
                 self.ordered(l, cond || op == "&&" || op == "||")
+                let before = self.flow
                 self.ordered(r, cond)
+                // (`ok || panic(…)`: the other way goes on)
+                if self.flow.left && (op == "&&" || op == "||") { self.flow = before }
             },
             ExprKind.Call(c, args, _) => {
                 let fs = self.call_fields(e)
@@ -16016,8 +16580,9 @@ impl Reentrancy {
                     var seen: [str] = []
                     if m != "" { seen = self.examines.get(m).unwrap_or([]) }
                     else { if fs.len() > 0 { seen = fs } }
-                    for f in seen { self.checked[f] = self.epoch }
+                    for f in seen { self.flow.checked[f] = self.now() }
                 }
+                if is_diverging(e) { self.flow.left = true }
             },
             ExprKind.StructLit(n, fs) => { for fi in fs { self.ordered(fi.value, cond) } },
             ExprKind.TupleLit(es) => { for x in es { self.ordered(x, cond) } },
@@ -16035,13 +16600,20 @@ impl Reentrancy {
             },
             ExprKind.MatchE(sc, arms) => {
                 self.ordered(sc, true)
+                var head = self.flow
+                var end = head
+                end.left = true
                 for arm in arms {
+                    self.flow = head
                     match arm.guard { Some(g) => { self.ordered(g, true) }, None => {} }
+                    head = self.flow
                     match arm.body {
                         ExprOrBlock.EB_Block(b) => { self.block(b) },
                         ExprOrBlock.EB_Expr(x) => { self.ordered(x, cond) },
                     }
+                    end = joined(end, self.flow)
                 }
+                self.flow = end
             },
             ExprKind.Try(x) => { self.ordered(x, cond) },
             ExprKind.Cast(x, ty) => { self.ordered(x, cond) },
@@ -16053,11 +16625,11 @@ impl Reentrancy {
     // The local `n` examined by a condition: the fields it was read from,
     // as of the epoch it was read in.
     fun examine_local(var self, n: str) {
-        match self.locals.get(n) {
+        match self.flow.locals.get(n) {
             Some(t) => {
                 for f in t.fields {
-                    let prev = self.checked.get(f).unwrap_or(-1)
-                    if t.epoch > prev { self.checked[f] = t.epoch } else { self.checked[f] = prev }
+                    let newer = match self.flow.checked.get(f) { Some(c) => t.seen.epoch > c.epoch, None => true }
+                    if newer { self.flow.checked[f] = t.seen }
                 }
             },
             None => {},
@@ -16097,71 +16669,176 @@ impl Reentrancy {
             StmtKind.VarDecl(k, name, ty, init) => {
                 if k == "async" { return }
                 let r = self.scan(init)
-                let before = self.epoch
+                let before = self.awaits.len()
                 self.ordered(init, false)
-                self.locals[name] = Taint { fields: self.taint(r), epoch: before }
+                self.flow.locals[name] = Taint { fields: self.taint(r), seen: self.since(before) }
             },
             StmtKind.Assign(target, v) => {
                 let r = self.scan(v)
-                let before = self.epoch
+                let before = self.awaits.len()
                 // the value first, then the place (MYLA-4)
                 self.ordered(v, false)
                 self.place(target)
                 let root = self_field(target)
                 if root != "" {
+                    let takes = self.flow.held == "" && is_true(v) && has_name(fields_off(target, false), root) && has_name(self.flow.off, root)
                     self.write(root, r.names, target)
+                    if takes { self.flow.held = root }
                 } else {
                     match target.kind {
-                        ExprKind.Name(n) => { self.locals[n] = Taint { fields: self.taint(r), epoch: before } },
+                        ExprKind.Name(n) => { self.flow.locals[n] = Taint { fields: self.taint(r), seen: self.since(before) } },
                         _ => {},
                     }
                 }
             },
             StmtKind.IfS(c, th, el) => {
-                self.ordered(c, true)
+                let calm = self.condition(c)
+                let head = self.flow
+                if calm { self.learn(c, true) }
                 self.block(th)
+                // (`if true`: the parser's own, a compound assignment's)
+                if is_true(c) { return }
+                let end = self.flow
+                self.flow = head
+                if calm { self.learn(c, false) }
                 match el {
                     Some(ElseTail.ElseBlock(b)) => { self.block(b) },
                     Some(ElseTail.ElseIf(x)) => { self.stmt(x) },
                     None => {},
                 }
+                self.flow = joined(end, self.flow)
             },
             StmtKind.WhileS(c, b) => {
-                self.ordered(c, true)
+                let calm = self.condition(c)
+                let head = self.flow
+                let start = self.exits.len()
+                if calm { self.learn(c, true) }
                 self.block(b)
+                let stopped = self.after_loop(head, start, is_true(c))
+                // the condition was tested last, unless a `break` ended it
+                if calm && !stopped {
+                    for f in self.scan(c).fields { self.flow.checked[f] = self.now() }
+                    self.learn(c, false)
+                }
             },
             StmtKind.ForS(v, st, en, body, it) => {
                 self.opt(st)
                 self.opt(en)
                 self.opt(it)
+                let head = self.flow
+                let start = self.exits.len()
                 self.block(body)
+                self.after_loop(head, start, false)
             },
-            StmtKind.ReturnS(v, t) => { self.opt(v) },
+            // `become await f(x)`: the call starts when the method has ended
+            StmtKind.ReturnS(Some(Expr { id: _, line: _, col: _, sp: _, kind: ExprKind.Await(x) }), true) => {
+                self.ordered(x, false)
+                self.leave(false)
+            },
+            StmtKind.ReturnS(v, t) => {
+                self.opt(v)
+                self.leave(false)
+            },
+            StmtKind.BreakS => { self.leave(true) },
+            StmtKind.ContinueS => { self.leave(true) },
             StmtKind.ExprStmt(e) => { self.ordered(e, false) },
             StmtKind.DestructDecl(k, b, ty, init) => { self.ordered(init, false) },
             // (`block` takes a `defer` where it runs; without an `await`, D135)
             StmtKind.DeferS(b) => { self.block(b) },
+        }
+    }
+
+    // The condition `c`; whether nothing waits in it, so that it still says
+    // what the flags it tests are (`learn`).
+    fun condition(var self, c: Expr) -> bool {
+        let before = self.awaits.len()
+        self.ordered(c, true)
+        return self.awaits.len() == before
+    }
+
+    // What `c` being `on` says of the flags, just after it was tested.
+    fun learn(var self, c: Expr, on: bool) {
+        for f in fields_off(c, on) { self.flow.off = add_name(self.flow.off, f) }
+    }
+
+    // After a loop whose body has been walked, from what was known at its
+    // `head`: its last round's end, and each `break` and `continue` (`exits`
+    // `start` on). Whether one of these was met.
+    fun after_loop(var self, head: Flow, start: int32, endless: bool) -> bool {
+        // a round that ends without the flag the first began with
+        if head.held != "" && !self.flow.left && self.flow.held != head.held { self.writes.push((head.held, "")) }
+        var kept = self.exits[:start]
+        var stopped = false
+        for x in self.exits[start:] {
+            if !x.in_loop {
+                kept.push(x)
+                continue
+            }
+            stopped = true
+            if head.held != "" && x.flow.held != head.held { self.writes.push((head.held, "")) }
+            self.flow = joined(self.flow, x.flow)
+        }
+        self.exits = kept
+        if self.flow.left && !endless { self.flow = head }
+        self.flow.off = []
+        return stopped
+    }
+
+    // The awaited call `c`, if it is one of a `var self` method on a field of
+    // the state: it works on a copy, which it writes back at its end
+    // (MYLA-2552).
+    fun on_a_copy(var self, c: Expr) {
+        if !self.mutators.contains(c.id) { return }
+        match c.kind {
+            ExprKind.Call(Expr { id: _, line: _, col: _, sp: _, kind: ExprKind.GetField(recv, m) }, _, _) => {
+                let f = self_field(recv)
+                if f == "" { return }
+                let at = SrcSpan { sline: recv.sp.sline, scol: recv.sp.scol, eline: c.sp.eline, ecol: c.sp.ecol }
+                let msg = format("'{}' waits with a copy of 'self.{}' and writes it back at its end: what another call to this actor changes in it meanwhile is lost", m, f)
+                let help = "let one task make these calls and send it the requests through a channel, or change the field in a method without 'async' and wait outside of it"
+                let w = CheckErr { line: at.sline, col: at.scol, sp: at, msg: msg, decl: -1, notes: [Note { label: "help", msg: help, line: 0, col: 0, sp: no_span() }] }
+                let whole = match recv.kind { ExprKind.GetField(_, _) => place_name(recv) == "self." + f, _ => false }
+                self.waiting.push(Waiting { field: f, method: if whole { self.mutators[c.id] } else { "" }, flag: self.flow.held, warning: w })
+            },
             _ => {},
         }
     }
 
+    // The awaited calls that can lose something. Not one behind a flag that
+    // keeps every other task away from the field: the actor's other methods
+    // leave both to this one (`alone(field, flag)`), and this one changes
+    // neither without the flag. Nor one of a method that never changes what it
+    // is called on, on a field that no method of the actor changes
+    // (`steady(field, method)`): each writes back what was there.
+    fun settle(var self, alone: (str, str) -> bool, steady: (str, str) -> bool) {
+        for g in self.waiting {
+            let held = g.flag != "" && self.writes.all((w) => (w.0 != g.field && w.0 != g.flag) || w.1 == g.flag) && alone(g.field, g.flag)
+            if !held && (g.method == "" || !steady(g.field, g.method)) { self.report(g.warning) }
+        }
+    }
+
     fun write(var self, f: str, names: [str], at: Expr) {
+        // (the flag itself, as it is set: it was off, and this call has it)
+        let takes = self.flow.held == "" && has_name(self.flow.off, f)
+        self.writes.push((f, if takes { f } else { self.flow.held }))
+        self.flow.off = self.flow.off.filter((g) => g != f)
+        if self.flow.held == f { self.flow.held = "" }
         // a change settles the field's check: what comes after depends on it
-        match self.checked.get(f) {
+        match self.flow.checked.get(f) {
             Some(c) => {
-                self.checked.remove(f)
-                if c < self.epoch {
-                    self.warn(format("'self.{}' was checked before an 'await' and is changed after it: another call to this actor may have changed it meanwhile", f), at, self.awaits[c], "check it again after the 'await', or change it before")
+                self.flow.checked.remove(f)
+                if c.waited >= 0 {
+                    self.warn(format("'self.{}' was checked before an 'await' and is changed after it: another call to this actor may have changed it meanwhile", f), at, self.awaits[c.waited], "check it again after the 'await', or change it before")
                     return
                 }
             },
             None => {},
         }
         for n in names {
-            match self.locals.get(n) {
+            match self.flow.locals.get(n) {
                 Some(t) => {
-                    if has_name(t.fields, f) && t.epoch < self.epoch {
-                        self.warn(format("'self.{}' is set from a value read before an 'await': another call to this actor may have changed it meanwhile", f), at, self.awaits[t.epoch], "read it again after the 'await'")
+                    if has_name(t.fields, f) && t.seen.waited >= 0 {
+                        self.warn(format("'self.{}' is set from a value read before an 'await': another call to this actor may have changed it meanwhile", f), at, self.awaits[t.seen.waited], "read it again after the 'await'")
                         return
                     }
                 },
@@ -16171,7 +16848,13 @@ impl Reentrancy {
     }
 
     fun warn(var self, msg: str, at: Expr, aw: Expr, help: str) {
-        self.out.push(CheckErr { line: at.line, col: at.col, sp: at.sp, msg: msg, decl: -1, notes: [note_at("other calls to the actor may run at this 'await'", aw.line, aw.col, aw.sp), Note { label: "help", msg: help, line: 0, col: 0, sp: no_span() }] })
+        self.report(CheckErr { line: at.line, col: at.col, sp: at.sp, msg: msg, decl: -1, notes: [note_at("other calls to the actor may run at this 'await'", aw.line, aw.col, aw.sp), Note { label: "help", msg: help, line: 0, col: 0, sp: no_span() }] })
+    }
+
+    // `w`, once: a deferred block is walked for each way that leaves its block.
+    fun report(var self, w: CheckErr) {
+        if self.out.any((o) => o.line == w.line && o.col == w.col && o.msg == w.msg) { return }
+        self.out.push(w)
     }
 }
 

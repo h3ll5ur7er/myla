@@ -144,7 +144,7 @@ let a: Alignment = .leading
 
 ### 1d. Leading-dot continuation
 
-[[MYLA-589]], unchanged. Listed here because the examples rely on it for the outermost view.
+[[MYLA-589]], unchanged, and built (D315). Listed here because the examples rely on it for the outermost view.
 
 ### What tier 1 costs and gives
 
