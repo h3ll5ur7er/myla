@@ -2,7 +2,8 @@
 // (docs/Architecture/UI/Input-methods.md). Fcitx 5 answers the same
 // protocol, so its engines work through it too.
 //
-// The run's loop starts it by itself for an X11 window (`ibus_method`): the
+// The run's loop starts it by itself for an X11 window and for one on a
+// Wayland compositor that speaks to no input method (`ibus_method`): the
 // window asks `key` about each key press and release while text can be typed
 // (`std.window`'s `InputMethod`), IBus answers whether its engine took it,
 // and what the engine composes and types comes as signals, which the client
@@ -20,7 +21,7 @@ import std.fs as fs
 import std.io as io
 from std.dbus import Value, Message, Bus
 from std.platform import TARGET
-from std.window import Event, Composition, TextInput, RawKey, InputNotice, InputMethod, Waker, composition, modifiers, key_of_keysym, symbol_char
+from std.window import Window, Event, Composition, TextInput, RawKey, InputNotice, InputMethod, Waker, composition, modifiers, key_of_keysym, symbol_char
 
 pub const ON_LINUX: bool = TARGET == "x86_64-linux" || TARGET == "aarch64-linux"
 
@@ -208,6 +209,8 @@ actor Client {
     // whether an interrupted composition is always typed: Fcitx 5 says
     // "clear" for every engine, and its own clients type it
     keeps: bool,
+    // how IBus is told where the caret is
+    place_call: str,
 }
 
 impl Client {
@@ -303,7 +306,7 @@ impl Client {
             self.inside = true
             out.push(self.message("FocusIn", []))
         }
-        out.push(self.message("SetCursorLocation", [Value.Int32(i.x as int32), Value.Int32(i.y as int32), Value.Int32(i.width as int32), Value.Int32(i.height as int32)]))
+        out.push(self.message(self.place_call, [Value.Int32(i.x as int32), Value.Int32(i.y as int32), Value.Int32(i.width as int32), Value.Int32(i.height as int32)]))
         return out
     }
 
@@ -396,17 +399,18 @@ async fun ask(c: Client, k: RawKey) -> bool {
     return false
 }
 
-// Whether lib/ui starts an input method's client for a window that
-// `shown_by` shows (`Window.shown_by`): for X11's alone.
-pub fun ibus_wanted(shown_by: str) -> bool {
-    return ON_LINUX && shown_by == "x11" && env("MYLA_UI_INPUT_METHOD") != "off"
+// Whether lib/ui starts an input method's client for the window `w`: where
+// the system has none for it.
+pub fun ibus_wanted(w: Window) -> bool {
+    return ON_LINUX && w.wants_input_method() && env("MYLA_UI_INPUT_METHOD") != "off"
 }
 
 // The input method's client of a window whose waker is `waker`: what the
 // window is given (`Window.set_input_method`), and the task to run beside
-// it.
-pub fun ibus_method(waker: Waker) -> (InputMethod, async () -> ()) {
-    let c = Client { bus: None, path: "", input: None, focused: false, inside: false, late: 0, pre: composition(""), visible: false, keeps: false }
+// it. `relative`: the caret's places are the window's, not the screen's.
+pub fun ibus_method(waker: Waker, relative: bool = false) -> (InputMethod, async () -> ()) {
+    let c = Client { bus: None, path: "", input: None, focused: false, inside: false, late: 0, pre: composition(""), visible: false, keeps: false,
+                     place_call: if relative { "SetCursorLocationRelative" } else { "SetCursorLocation" } }
     let events: task.Channel<Event> = task.unbounded()
     let again = task.notifier()
     let m = InputMethod {

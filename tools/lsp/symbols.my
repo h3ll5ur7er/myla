@@ -30,7 +30,9 @@ pub enum SymKind {
 pub struct Range { start: Pos, end: Pos }
 
 // One declaration; `parent` is the index of the symbol it is a member of, -1
-// for a top-level one.
+// for a top-level one. `params`: where a function's or a method's parameters
+// are, each one's line and column as the compiler counts them (a named
+// argument refers there, D317).
 pub struct Symbol {
     name: str,
     kind: SymKind,
@@ -38,6 +40,7 @@ pub struct Symbol {
     range: Range,
     selection: Range,
     parent: int32,
+    params: [int32],
 }
 
 pub fun range_eq(a: Range, b: Range) -> bool {
@@ -138,7 +141,7 @@ pub fun outline(source: str) -> Option<[Symbol]> {
 // skipped as the compiler reads a library's (D179), so that one broken
 // body doesn't take every member of its module from hover and completion
 // (MYLA-710's follow-up). None when the declarations don't parse either.
-#test("pub fun f() -> int {\n    let = 1\n}\n\npub fun g() -> int {\n    return 2\n}\n")[Some([Symbol { name: "f", kind: SymKind.Function, detail: "pub fun f() -> int", range: Range { start: Pos { line: 0, character: 4 }, end: Pos { line: 2, character: 1 } }, selection: Range { start: Pos { line: 0, character: 8 }, end: Pos { line: 0, character: 9 } }, parent: -1 }, Symbol { name: "g", kind: SymKind.Function, detail: "pub fun g() -> int", range: Range { start: Pos { line: 4, character: 4 }, end: Pos { line: 6, character: 1 } }, selection: Range { start: Pos { line: 4, character: 8 }, end: Pos { line: 4, character: 9 } }, parent: -1 }])]
+#test("pub fun f() -> int {\n    let = 1\n}\n\npub fun g() -> int {\n    return 2\n}\n")[Some([Symbol { name: "f", kind: SymKind.Function, detail: "pub fun f() -> int", range: Range { start: Pos { line: 0, character: 4 }, end: Pos { line: 2, character: 1 } }, selection: Range { start: Pos { line: 0, character: 8 }, end: Pos { line: 0, character: 9 } }, parent: -1, params: [] }, Symbol { name: "g", kind: SymKind.Function, detail: "pub fun g() -> int", range: Range { start: Pos { line: 4, character: 4 }, end: Pos { line: 6, character: 1 } }, selection: Range { start: Pos { line: 4, character: 8 }, end: Pos { line: 4, character: 9 } }, parent: -1, params: [] }])]
 #test("pub fun f( {\n}\n")[None]
 pub fun module_outline(source: str) -> Option<[Symbol]> {
     match outline(source) {
@@ -220,7 +223,11 @@ impl Builder {
             Some(r) => { kind = SymKind.Method },
             None => {},
         }
-        self.add(fd.line, fd.col, fd.name, kind, signature(fd), fd.name, false, parent, false)
+        let k = self.add(fd.line, fd.col, fd.name, kind, signature(fd), fd.name, false, parent, false)
+        for p in fd.params {
+            self.out[k].params.push(p.line)
+            self.out[k].params.push(p.col)
+        }
     }
 
     // The symbol of the view `name` (-1 for none): the last top-level one.
@@ -256,7 +263,7 @@ impl Builder {
         }
         var shown = name
         if shown == "" { shown = "?" }
-        self.out.push(Symbol { name: shown, kind: kind, detail: detail, range: full, selection: sel, parent: parent })
+        self.out.push(Symbol { name: shown, kind: kind, detail: detail, range: full, selection: sel, parent: parent, params: [] })
         return self.out.len() - 1
     }
 
