@@ -3,8 +3,9 @@
 
 import ..str as str_m // `contains`
 import ..list as list_m // `extend`
-from .values import BUS_NAME, BUS_PATH, BUS_INTERFACE, ERROR_UNKNOWN_METHOD, NO_REPLY_EXPECTED, DbusError, Value, strs, dict_sv, refs, ints
-from .wire import Wire, marshal
+import ..option as option_m // `unwrap_or`
+from .values import MAX_MESSAGE, MAX_ARRAY, MAX_DEPTH, BUS_NAME, BUS_PATH, BUS_INTERFACE, ERROR_UNKNOWN_METHOD, NO_REPLY_EXPECTED, DbusError, Value, strs, dict_sv, refs, ints
+from .wire import Wire, Unwire, marshal, unmarshal
 from .message import MessageKind, Message, method_call, signal, encode, decode
 from .objects import interface, introspection_xml
 from .bus import reply_result
@@ -91,6 +92,77 @@ fun round_trips_every_type() -> Result<(), DbusError> {
     assert(back == m)
     assert(back.signature == "ybnqiuxtdsoghayasaaia{uas}a(so)(y(x))v")
     return Ok(())
+}
+
+// Every width with bytes that all differ, each value but the first after
+// padding, in both byte orders: the bytes are written down, not computed.
+#test
+fun the_bytes_of_every_width() {
+    let vs = [Value.Byte(1u8), Value.Uint16(0x0203u16), Value.Byte(4u8), Value.Uint32(0x05060708u32), Value.Byte(9u8),
+              Value.Uint64(0x1112131415161718u64), Value.Int16(-2i16), Value.Int64(-0x0102030405060708i64), Value.Double(-1.5)]
+    let little = [1u8, 0u8, 3u8, 2u8, 4u8, 0u8, 0u8, 0u8, 8u8, 7u8, 6u8, 5u8, 9u8, 0u8, 0u8, 0u8,
+                  24u8, 23u8, 22u8, 21u8, 20u8, 19u8, 18u8, 17u8, 254u8, 255u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+                  248u8, 248u8, 249u8, 250u8, 251u8, 252u8, 253u8, 254u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 248u8, 191u8]
+    let big = [1u8, 0u8, 2u8, 3u8, 4u8, 0u8, 0u8, 0u8, 5u8, 6u8, 7u8, 8u8, 9u8, 0u8, 0u8, 0u8,
+               17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 255u8, 254u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+               254u8, 253u8, 252u8, 251u8, 250u8, 249u8, 248u8, 248u8, 191u8, 248u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    assert(marshal(vs) == Ok(little), "written")
+    assert(unmarshal("yqyuytnxd", little, false) == Ok(vs), "read, little-endian")
+    assert(unmarshal("yqyuytnxd", big, true) == Ok(vs), "read, big-endian")
+    // a length put in later, all four bytes of it
+    var w = Wire { out: [7u8, 0u8, 0u8, 0u8, 0u8, 7u8] }
+    w.set_u32(1, 0x04030201u32)
+    assert(w.out == [7u8, 1u8, 2u8, 3u8, 4u8, 7u8], "a length")
+}
+
+fun unmarshal_why(sig: str, b: [uint8]) -> str {
+    return match unmarshal(sig, b, false) {
+        Ok(_) => "read"
+        Err(e) => match e {
+            Malformed(why) => why
+            _ => f"{e}"
+        }
+    }
+}
+
+// Values that end before their bytes do: in the padding, in the value, in
+// a text, before its NUL.
+#test
+fun refuses_values_cut_short() {
+    let whole = [("yq", [1u8, 0u8, 2u8, 3u8]), ("yu", [1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8]),
+                 ("t", [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8]), ("s", [2u8, 0u8, 0u8, 0u8, 97u8, 98u8, 0u8]),
+                 ("g", [2u8, 97u8, 121u8, 0u8]), ("v", [1u8, 121u8, 0u8, 9u8]), ("y(y)", [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 5u8]),
+                 ("ay", [2u8, 0u8, 0u8, 0u8, 1u8, 2u8]), ("ax", [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]),
+                 ("a{yy}", [2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 2u8])]
+    for (sig, b) in whole {
+        assert(unmarshal_why(sig, b) == "read", f"'{sig}' whole")
+        for n in 0..b.len() {
+            assert(unmarshal_why(sig, b[:n]) == "cut short", f"'{sig}' cut to {n} bytes: {unmarshal_why(sig, b[:n])}")
+        }
+    }
+    // an array's elements end where its length says, not where the bytes do
+    assert(unmarshal_why("aq", [3u8, 0u8, 0u8, 0u8, 1u8, 0u8, 2u8, 0u8]) == "cut short", "an array ending in an element")
+    assert(unmarshal_why("a{yy}", [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 2u8]) == "cut short", "a dictionary ending in an entry")
+}
+
+// The longest text and array, and one byte more: their lengths alone, as
+// a case doesn't hold 64 MiB.
+#test
+fun lengths_at_their_limits() {
+    for (n, most) in [(MAX_MESSAGE, MAX_MESSAGE), (MAX_ARRAY, MAX_ARRAY)] {
+        for over in [0, 1] {
+            var w = Wire { out: [] }
+            w.u32((n + over) as uint32)
+            var r = Unwire { b: w.out, at: 0, big: false }
+            let got = r.length(4, most)
+            assert(got == (if over == 0 { Ok(n) } else { Err(f"a length of {n + 1} bytes, past the limit of {most}") }), f"{n} + {over}")
+        }
+    }
+    // (an array that began before the message: only its length is looked at)
+    var w = Wire { out: [9u8, 9u8, 9u8, 9u8] }
+    assert(w.array_end(0, 4 - MAX_ARRAY) == Ok(()), "an array of 64 MiB written")
+    assert(w.out == [0u8, 0u8, 0u8, 4u8], "its length")
+    assert(w.array_end(0, 3 - MAX_ARRAY) == Err("an array longer than 64 MiB"), "a byte more")
 }
 
 // `msg` with the 4 bytes at `at` (a length) set to `v`, little-endian.
@@ -192,25 +264,32 @@ fun rejects_broken_bodies() {
     assert(malformed_why(call_with_body("y", [1u8, 2u8])) == "1 bytes past the values")
 }
 
+// `v` in `k` variants.
+fun in_variants(v: Value, k: int) -> Value {
+    var out = v
+    for i in 0..k {
+        out = Value.Variant(out)
+    }
+    return out
+}
+
+// Values in one another up to the limit, read and written; one more is
+// refused on both sides, a container without elements too (MYLA-2674).
 #test
-fun bounds_the_nesting_of_variants() {
-    // 63 variants in one another hold a byte; 64 are one too many
-    var ok: [uint8] = []
-    for i in 0..63 {
-        ok.extend([1u8, 118u8, 0u8])
+fun bounds_the_nesting() {
+    let deep: Result<[uint8], DbusError> = Err(DbusError.Invalid("values nested too deeply"))
+    let byte = in_variants(Value.Byte(7u8), MAX_DEPTH)
+    let b = marshal([byte]).unwrap_or([])
+    assert(b.len() == 3 * MAX_DEPTH + 1 && unmarshal("v", b, false) == Ok([byte]), "a byte at the limit")
+    var bomb = [1u8, 118u8, 0u8]
+    bomb.extend(b)
+    assert(unmarshal_why("v", bomb) == "values nested too deeply", "one more read")
+    assert(marshal([in_variants(byte, 1)]) == deep, "one more written")
+    for v in [Value.Array("s", []), Value.Bytes([]), Value.Dict("s", "s", []), Value.Struct([Value.Byte(1u8)]), Value.Variant(Value.Byte(1u8))] {
+        let at = in_variants(v, MAX_DEPTH - 1)
+        assert(unmarshal("v", marshal([at]).unwrap_or([]), false) == Ok([at]), f"'{v.signature()}' as the last container")
+        assert(marshal([in_variants(v, MAX_DEPTH)]) == deep, f"'{v.signature()}' as one too many")
     }
-    var bomb = ok
-    bomb.extend([1u8, 118u8, 0u8])
-    ok.extend([1u8, 121u8, 0u8, 7u8])
-    bomb.extend([1u8, 121u8, 0u8, 7u8])
-    assert(malformed_why(call_with_body("v", ok)) == "decoded")
-    assert(malformed_why(call_with_body("v", bomb)) == "values nested too deeply")
-    // nor can one be written
-    var v = Value.Byte(1u8)
-    for i in 0..70 {
-        v = Value.Variant(v)
-    }
-    assert(marshal([v]) == Err(DbusError.Invalid("values nested too deeply")))
 }
 
 #test
@@ -234,6 +313,8 @@ fun refuses_to_write_what_the_bus_would_reject() {
     assert(encode(m) == Err(DbusError.Invalid("a body of signature '()'")))
     m.body = [Value.Dict("as", "s", [])]
     assert(encode(m) == Err(DbusError.Invalid("a body of signature 'a{ass}'")))
+    // a value alone, whose signature nothing looked at before
+    assert(marshal([Value.Dict("as", "s", [])]) == Err(DbusError.Invalid("'a{ass}' is no dictionary's signature")))
 }
 
 #test
