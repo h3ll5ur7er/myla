@@ -348,7 +348,7 @@ The module is a folder ([[MYLA-2004]]): [[lib/std/i18n/i18n.my]] only passes on 
 
 **Messages and catalogs**
 
-- A `Message` is a struct of a `domain` (whose catalogs it belongs to: a program's, a library's), a `key` (`files_deleted`, or `search.placeholder` for an attribute) and `args`, a list of `(name, Arg)`; `Arg` is `Int(int64)`, `Float(float)`, `Str(str)` or `Time(int64)` (Unix seconds, shown in UTC until std.time has zones, [[MYLA-1639]]). Both derive `Eq` and `Hash`: a message can be kept in a model, compared and used as a map key, and becomes text only where it is shown (D480).
+- A `Message` is a struct of a `domain` (whose catalogs it belongs to: a program's, a library's), a `key` (`files_deleted`, or `search.placeholder` for an attribute) and `args`, a list of `(name, Arg)`; `Arg` is `Int(int64)`, `Float(float)`, `Str(str)` or `Time(int64)` (Unix seconds of the date and time to show, a `Zoned`'s `local` for a place's). Both derive `Eq` and `Hash`: a message can be kept in a model, compared and used as a map key, and becomes text only where it is shown (D480).
 
 **The catalog syntax**
 

@@ -83,7 +83,7 @@ Types that are plain data are open: an `http.Request`, a `time.DateTime`, an `im
 | `std.term` | [[Language/Standard-library/Term]] | The terminal: colours, size, single keys, line editing |
 | `std.signal` | [[Language/Standard-library/Signal]] | Reacting to Ctrl+C |
 | `std.log` | [[Language/Standard-library/Log]] | Log messages with a time and a level |
-| `std.time` | [[Language/Standard-library/Time]] | Measuring time, dates, durations |
+| `std.time` | [[Language/Standard-library/Time]] | Measuring time, dates, durations, time zones |
 | `std.ioerror` | [[Language/Standard-library/Ioerror]] | `IoError`, why reading or writing failed |
 | `std.system_error` | [[Language/Standard-library/Ioerror#system-codes]] | The system's words for its error numbers |
 | `std.text` | [[Language/Standard-library/Text]] | Read structured text, find the numbers in a line, wrap and align |
