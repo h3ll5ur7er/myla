@@ -124,7 +124,7 @@ class TestFaults(unittest.TestCase):
             path = os.path.join(tmp, "m.my")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(MODULE)
-            args = argparse.Namespace(myla=selfhost_tool("main"), only="", at=None, faults=0, seed=1, list=False, tests=[],
+            args = argparse.Namespace(myla=selfhost_tool("main"), only="", at=None, faults=0, seed=1, list=False, tests=[], suite=[],
                                       command="", native=False, jobs=2, budget=600, verbose=False)
             r = test_faults.measure(args, os.path.relpath(path, _REPO))
             with open(path, encoding="utf-8") as fh:
@@ -139,6 +139,12 @@ class TestFaults(unittest.TestCase):
             ("clamp", "n > LIMIT -> false && (n > LIMIT)"), ("clamp", "LIMIT -> 0"),
             ("half", "% -> /"), ("half", "2 -> 3"), ("half", "/ -> *"), ("half", "Some(n / 2) -> None")})
         self.assertTrue(any(x["fault"] == "+ -> -" and x["function"] == "add" and x["noticed by"] for x in r["ran"]))
+
+    def test_a_library_modules_other_tests(self):
+        self.assertIn("tests/ui/menu_test.my", test_faults.tests_beside("lib/ui/menu.my"))
+        self.assertEqual(test_faults.tests_beside("lib/std/regex/syntax.my"), ["lib/std/regex/cases.my"])
+        self.assertIn("tests/nn/layers_test.my", test_faults.tests_beside("lib/nn/layers.my"))
+        self.assertEqual(test_faults.tests_beside("selfhost/ranges.my"), [])
 
     def test_a_run_ends_at_its_limit(self):
         r = test_faults.run(["sleep", "60"], _REPO, 0.3)

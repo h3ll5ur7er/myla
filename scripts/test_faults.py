@@ -31,9 +31,9 @@ The tests are the module's own `#test` cases, then every `--tests` file (for
 package of `lib/std` its `cases.my`, without being asked), then, for a fault
 nothing before noticed, the burn suites named with `--suite` or a shell
 `--command`, run in the copy of the repository. The copy is a tree of links
-with one real file in it; the checkout isn't touched. A suite builds its
-tools anew for each fault, the compiler by the checkout's `build/stage3`: about
-a minute each, so ask it of few faults.
+with one real file in it; the checkout isn't touched. For a module of
+`selfhost/` a suite builds its tools anew for each fault, a minute or two each:
+ask it of few (`--at`).
 
 A fault that doesn't compile isn't counted. One that makes a test run past its
 limit counts as noticed. The faults are drawn by `--seed`, from each function in turn, so
@@ -482,6 +482,7 @@ class Tests:
         self.args, self.root, self.module = args, root, module
         self.path = scratch(module, root)
         self.files = ([module] if has_cases(os.path.join(REPO, module)) else []) + args.tests
+        self.last = "the suites" if args.suite else "the command"     # what --command is called
         self.native: dict[str, bool] = {}
         self.took: dict[str, float] = {}
 
@@ -508,7 +509,7 @@ class Tests:
             r = run(self.args.command, self.root, 3600)
             if r.outcome != "passed":
                 sys.exit(f"{self.args.command}: fails as it is\n{r.says[-2000:]}")
-            self.took["--command"] = r.seconds
+            self.took[self.last] = r.seconds
 
     def notice(self, source: str, fault: Fault) -> str:
         """Which tests notice `fault`: a file's name (with "(late)" when it
@@ -519,8 +520,8 @@ class Tests:
         if run([self.args.myla, "check", self.path, "--stdlib", os.path.join(self.root, "lib")],
                self.root, 120).outcome != "passed":
             return "broken"
-        for file in [*self.files, *(["--command"] if self.args.command else [])]:
-            command = self.args.command if file == "--command" else self.command(file, self.native[file])
+        for file in [*self.files, *([self.last] if self.args.command else [])]:
+            command = self.args.command if file == self.last else self.command(file, self.native[file])
             r = run(command, self.root, 10 + 6 * self.took[file])
             if r.outcome == "broken":
                 return "broken"
@@ -548,15 +549,20 @@ def tests_beside(module: str) -> list[str]:
     return sorted((os.path.relpath(p, REPO) for p in found), key=lambda p: ("pictures" in p, p))
 
 
-def suites_command(suites: list[str]) -> str:
-    """The command that runs burn suites in the copy: their compiler is made
-    of the copy's sources by the checkout's `build/stage3` in place of the
-    stage it would bootstrap from the seed."""
+def suites_command(suites: list[str], module: str, myla: str) -> str:
+    """The command that runs burn suites in the copy. The tools they build
+    are put into the copy's cache first where the fault can't be in them: for
+    a module of the compiler only what compiles it, `build/stage3` in place
+    of the stage it would bootstrap from the seed; for any other the compiler
+    and `myla` too."""
     stage = os.path.join(REPO, "build", "stage3")
-    seeded = ("import shutil; from tests.burn import _tools as t; "
-              f"[t._cached(s, lambda out: shutil.copy({stage!r}, out)) for s in ('stage0', 'stage1')]")
+    ready = {"stage0": stage, "stage1": stage}
+    if not module.startswith("selfhost/"):
+        ready |= {"stage2": stage, "gen_main": stage, "main": myla}
+    put = ("import shutil; from tests.burn import _tools as t; "
+           f"[t._cached(k, lambda out, v=v: shutil.copy(v, out)) for k, v in {ready!r}.items()]")
     names = " ".join(f"tests.burn.{s}" for s in suites)
-    return f'env -u TMPDIR {sys.executable} -c "{seeded}" && env -u TMPDIR {sys.executable} -m unittest -f {names}'
+    return f'env -u TMPDIR {sys.executable} -c "{put}" && env -u TMPDIR {sys.executable} -m unittest -f {names}'
 
 
 def lexed(path: str, myla: str) -> str:
@@ -589,6 +595,8 @@ def measure(args: argparse.Namespace, module: str) -> dict:
         result["ran"] = [_row(source, x, cases, "") for x in chosen]
         return result
     args = argparse.Namespace(**{**vars(args), "tests": args.tests or tests_beside(module)})
+    if args.suite:
+        args.command = suites_command(args.suite, module, args.myla)
     if not has_cases(path) and not args.tests and not args.command:
         sys.exit(f"{module} has no `#test` cases: name what tests it with --tests or --command")
     ends = time.monotonic() + args.budget
@@ -665,8 +673,6 @@ def main() -> int:
     p.add_argument("--myla", default=os.path.join(REPO, "build", "myla"))
     args = p.parse_args()
     args.myla = os.path.abspath(args.myla)
-    if args.suite:
-        args.command = suites_command(args.suite)
     if not os.path.exists(args.myla):
         sys.exit(f"{args.myla} isn't there: run scripts/bootstrap.sh")
     results = []
