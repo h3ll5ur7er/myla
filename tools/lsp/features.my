@@ -267,7 +267,7 @@ fun attribute_detail(name: str) -> str {
     return match name {
         "test" => "#test(args)[expected]: a case `myla test` runs"
         "main" => "#main: the function a program starts with"
-        "derive" => "#derive(Eq, Hash, Json, Toml): writes a type's impls"
+        "derive" => "#derive(Eq, Hash, Ord, Json, Toml): writes a type's impls"
         "allow" => "#allow(warning): silences a warning in a function or an impl"
         "track_caller" => "#track_caller: a panic says where the function was called"
         "preview" => "#preview(\"Title\", width: 380, height: 520, scale: 2): a view the editor shows"
