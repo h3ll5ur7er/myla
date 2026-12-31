@@ -628,9 +628,32 @@ view asking_delete(delete: Action) {
 | --- | --- |
 | `alert(title, message, is_presented: Binding<bool>) { … }` | a question with buttons, one under the other when they don't fit side by side; without any, an OK |
 | `dialog(is_presented: Binding<bool>) { … }`, `sheet(is_presented: Binding<bool>) { … }` | anything in the middle, or at the top, of the window; nothing else can be used meanwhile |
-| `popover(is_presented: Binding<bool>, placement: Placement = .Below) { … }` | something beside the view; a click elsewhere closes it |
+| `popover(is_presented: Binding<bool>, placement: Placement = .Below, takes_focus: bool = true) { … }` | something beside the view; a click elsewhere closes it |
 
 `alert_button(title, action: Action, role: ButtonRole = .Normal) -> AlertButton`: `Default` is pressed by Enter, `Cancel` by Escape, `Destructive` is red. `Placement` is `Below`, `Above`, `Leading`, `Trailing`, `Center` or `Top`.
+
+A popover takes the keyboard when it opens. With `takes_focus: false` the text field it belongs to keeps it, so you can offer suggestions while someone types:
+
+```myla
+from ui import View, Binding, text_field, item, vstack
+
+view fruit_field(all: [str]) {
+    state name = ""
+    state shut = false
+
+    body {
+        let found = all.filter((x) => name.len() > 0 && x.starts_with(name))
+        text_field("Fruit", Binding { value: name, set: (s) => action { name = s; shut = false } })
+            .popover(is_presented: Binding { value: found.len() > 0 && !shut, set: (open) => action { shut = !open } }, takes_focus: false) {
+                vstack(spacing: 0) {
+                    for x in found { item(x) { name = x; shut = true } }
+                }
+            }
+    }
+}
+```
+
+Up and Down pick one of the buttons or items in it, Enter takes the one picked, Escape closes it. While none is picked, Enter does what it does in the field. A click elsewhere closes it and also does what it does there.
 
 ### Keys and commands
 

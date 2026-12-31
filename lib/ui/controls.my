@@ -694,7 +694,7 @@ impl Matcher {
     priv fun look(var self, v: View, eid: int, e: Env) -> View {
         let pressed = self.marks.pressed == eid
         let hovered = self.marks.hovered == eid
-        let focused = self.marks.focused == eid
+        let focused = self.marks.focused == eid || self.overlay.pick == eid
         let enabled = !e.disabled
         let s = e.styles
         match v.kind {

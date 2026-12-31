@@ -274,7 +274,7 @@ impl Matcher {
             }
             Item(s) => {
                 let keys = if s.chord.len() > 0 { self.shortcut_text(s.chord, e) } else { "" }
-                return v.with_children([item_look(s, keys, self.marks.focused == eid || s.lit, !e.disabled)])
+                return v.with_children([item_look(s, keys, self.marks.focused == eid || self.overlay.pick == eid || s.lit, !e.disabled)])
             }
             _ => { return v }
         }
