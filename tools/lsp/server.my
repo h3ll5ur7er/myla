@@ -35,7 +35,7 @@ from .workspace import Workspace, Entry, new_workspace
 from .semantic import semantic_tokens_by, tokens_of, def_class, token_types, token_modifiers
 from .resolve import Resolution, Outline, Completion, Def, DefKind, Use, resolve, resolve_at, at_position, same_def, render_local, outline_of, reaches_member, package_at
 from .projects import Context, context_of, manifest_problems, project_manifest
-from .index import Index, new_index, unparsed_entry, fingerprint, def_key, crosses_files
+from .index import Index, new_index, unparsed_entry, import_lines, fingerprint, def_key, crosses_files
 from .rename import Edit, name_problem, apply, shifted, text_in, units
 from .imports import import_spot, module_candidates, module_exports
 from .actions import stubs_edit
@@ -882,6 +882,12 @@ impl Server {
                 }
                 if def_key(l.member) == def_key(def) { decls.push(l.method) }
             }
+            // (a parameter's name only where its function is called: the file
+            // that doesn't parse needs that too, so it counts alike)
+            match self.index.left_behind(def) {
+                Some((p, line)) => { return Err(f"{base_name(p)}:{line} has '{def.name}', and the file doesn't parse, so the server can't tell whether that is this one: rename once it parses") },
+                None => {},
+            }
             if is_member(def.kind) {
                 match self.unknown_access(def) {
                     Some(m) => { return Err(m) },
@@ -1175,7 +1181,19 @@ impl Server {
             for dep in r.deps { ps.push(self.print_of(dep)) }
             self.index.files[f] = self.index.entry(text, r, ps)
         } else {
-            self.index.files[f] = unparsed_entry(text)
+            // what its import lines lead to (MYLA-1297)
+            var deps: [str: bool] = [:]
+            var loose = false
+            let opts = self.context(f).opts
+            for line in import_lines(text) {
+                let one = resolve(f, line, opts, self.known)
+                self.known = one.known
+                if !one.ok { loose = true }
+                for dep in one.deps { deps[dep] = true }
+            }
+            var ps: [uint64] = []
+            for dep in deps.keys() { ps.push(self.print_of(dep)) }
+            self.index.files[f] = unparsed_entry(text, deps.keys(), ps, loose)
         }
         return true
     }
