@@ -33,6 +33,7 @@ const AFTER: char = '\u{10FFFF}'
 #test(["nube", "ñu", "nz", "o"], "")[["ñu", "nube", "nz", "o"]]
 #test(["đi", "êm", "dương", "ăn", "an", "ấn", "anh", "ân", "em", "ơn", "ôn", "on", "ưa", "ung"], "vi")[["an", "anh", "ăn", "ân", "ấn", "dương", "đi", "em", "êm", "on", "ôn", "ơn", "ung", "ưa"]]
 #test(["mạ", "má", "mã", "mả", "mà", "ma"], "vi")[["ma", "mà", "mả", "mã", "má", "mạ"]] // the tones
+#test(["ặc", "ắc", "ậm", "ấm"], "vi")[["ắc", "ặc", "ấm", "ậm"]] // a tone below is stored before the letter's own mark
 #test(["йод", "ия", "Ива", "ёж", "еда", "ели"], "")[["еда", "ёж", "ели", "Ива", "ия", "йод"]]
 #test([], "")[[]]
 pub fun sorted(xs: [str], lang: str = "") -> [str] {
