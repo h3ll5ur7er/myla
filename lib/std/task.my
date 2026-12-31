@@ -1656,7 +1656,8 @@ async fun the_steps() {
         let w = await q.recv(true)
         let gone = await settle_after(q, w, false)
     }
-    assert((await q.queued()) < 40, "the entries of those that gave up dropped")
+    let queued = await q.queued()
+    assert(queued >= 1 && queued < 40, f"the entries of those that gave up dropped: {queued}")
     assert(said(await q.send(70, true)) == "sent", "to the patient one")
     assert(said(await settle_after(q, patient, true)) == "got 70", "still first")
     // full: a sender waits, and a receive moves its value in
@@ -1667,10 +1668,20 @@ async fun the_steps() {
     assert(said(await q.recv(true)) == "got 8", "the first")
     assert((await q.len()) == 1, "the waiting sender's value moved in")
     assert(said(await settle_after(q, blocked, true)) == "sent", "the sender done")
+    // senders that give up are dropped as receivers are
+    let first_in_line = await q.send(80, true)
+    for i in 0..100 {
+        let w = await q.send(81, true)
+        let gone = await settle_after(q, w, false)
+    }
+    let senders = await q.queued()
+    assert(senders >= 1 && senders < 40, f"the entries of senders that gave up dropped: {senders}")
+    assert(said(await q.recv(true)) == "got 9", "room")
+    assert(said(await settle_after(q, first_in_line, true)) == "sent", "still first")
     // a sender that gives up takes its value back
     let impatient = await q.send(11, true)
     assert(said(await settle_after(q, impatient, false)) == "gone", "taken back")
-    assert(said(await q.recv(false)) == "got 9", "what was sent")
+    assert(said(await q.recv(false)) == "got 80", "what was sent")
     assert(said(await q.recv(false)) == "empty", "and nothing more")
     // closing ends every wait
     let left = await q.recv(true)
@@ -1972,20 +1983,76 @@ async fun sleep_then(ms: int, v: int) -> int {
     return v
 }
 
+// A task that ends only when it is asked to stop, and then says so.
+async fun held(never: Notifier, gauge: Gauge, v: int) -> int {
+    let woken = await never.wait()
+    await gauge.leave()
+    return if cancelled() { -v } else { v }
+}
+
+// The first to finish wins; the others, which end no other way, were asked
+// to stop and have ended when `first` returns.
 #test
 async fun the_first() {
-    let t0 = __clock_ns()
-    var fs: [async () -> int] = []
-    fs.push(async () => await sleep_then(10000, 1))
-    fs.push(async () => await sleep_then(5, 2))
-    fs.push(async () => await sleep_then(10000, 3))
-    match await first(fs) {
-        Some(p) => assert(p.0 == 1 && p.1 == 2, "the quick one")
-        None => assert(false, "a winner")
+    let never = notifier()
+    for quick in 0..3 {
+        let gauge = Gauge { now: 3, most: 3, ended: 0 }
+        var fs: [async () -> int] = []
+        for i in 0..3 {
+            fs.push(if i == quick { async () => await sleep_then(1, i) } else { async () => await held(never, gauge, i) })
+        }
+        assert((await first(fs)) == Some((quick, quick)), f"function {quick}")
+        assert((await gauge.most_and_ended()).1 == 2, "the others ended")
     }
-    assert(__clock_ns() - t0 < 5000000000i64, "the others cancelled")
     let none: [async () -> int] = []
     assert((await first(none)).is_none(), "no functions")
+}
+
+// A turn for the others: one that waits by looking again and again, never
+// parked, sees what the other task does.
+#test
+async fun yielding_lets_others_run() {
+    let n = notifier()
+    let l = n.listen()
+    async let w = wakes_all(n)
+    while !l.notified() {
+        await yield()
+    }
+    assert(await w == 1)
+}
+
+async fun wakes_all(n: Notifier) -> int {
+    n.notify_all()
+    return 1
+}
+
+// What a task asked to stop can still do with a channel: whatever goes at
+// once. A try says that it didn't, never `cancelled`, and only what would
+// have waited is.
+#test
+async fun channels_of_a_cancelled_task() {
+    let ch: Channel<int> = channel(1)
+    async let r = uses_when_cancelled(ch)
+    cancel(r)
+    let got = await r
+    assert(got == ["channel empty", "timed out", "cancelled", "none", "ok", "channel full", "timed out", "cancelled", "cancelled", "7"], got.join(", "))
+}
+
+async fun uses_when_cancelled(ch: Channel<int>) -> [str] {
+    while !cancelled() {
+        await yield()
+    }
+    var out = [got_said(await ch.try_recv())]
+    out.push(got_said(await ch.recv_timeout(0)))
+    out.push(got_said(await ch.recv_timeout(60000)))
+    out.push(if (await ch.recv()).is_none() { "none" } else { "some" })
+    out.push(sent_said(await ch.send(7)))
+    out.push(sent_said(await ch.try_send(8)))
+    out.push(sent_said(await ch.send_timeout(8, 0)))
+    out.push(sent_said(await ch.send_timeout(8, 60000)))
+    out.push(sent_said(await ch.send(8)))
+    out.push(got_said(await ch.recv_timeout(60000)))
+    return out
 }
 
 #test
@@ -2154,25 +2221,137 @@ async fun group_cancel_all() {
     assert(got == 100 - 15, "five cancelled, the late one not")
 }
 
-// A limit: at most that many run at once, the others start in turn; one
-// cancelled before it started starts cancelled.
+// Opens when `want` tasks have come to it (the notifier's waiters woken):
+// those before it wait for each other.
+actor Gate {
+    came: [int],
+    want: int,
+    open: Notifier,
+}
+
+impl Gate {
+    // Whether it had opened already.
+    fun arrive(var self, who: int) -> bool {
+        self.came.push(who)
+        if self.came.len() == self.want {
+            self.open.notify_all()
+        }
+        return self.came.len() > self.want
+    }
+
+    fun order(self) -> [int] {
+        return self.came
+    }
+}
+
+async fun through(gate: Gate, open: Notifier, who: int) {
+    let l = open.listen()
+    if !(await gate.arrive(who)) {
+        let woken = await l.wait()
+    }
+}
+
+async fun gauged_through(gauge: Gauge, gate: Gate, open: Notifier, who: int) -> int {
+    await gauge.enter()
+    await through(gate, open, who)
+    await gauge.leave()
+    return if cancelled() { -1 } else { 1 }
+}
+
+// A limit: that many run at once, no more and no fewer, the others start in
+// turn; one cancelled before it started starts cancelled. (The gate opens
+// once the body is there too, so until then no task ends.)
 #test
 async fun group_limit() {
     let gauge = Gauge { now: 0, most: 0, ended: 0 }
+    let open = notifier()
+    let gate = Gate { came: [], want: 4, open: open }
     let got = await group_with(group_options().limit(3), async (g: Group<int>) => {
         var last = TaskId { n: 0i64 }
         for i in 0..12 {
-            last = await g.spawn(async () => await gauged(gauge, 3, 1))
+            last = await g.spawn(async () => await gauged_through(gauge, gate, open, i))
         }
         assert(await g.cancel(last), "waiting to start")
+        assert((await g.len()) == 12, "three run, nine wait")
+        await through(gate, open, -1)
         var sum = 0
         while let Some(r) = await g.next() {
             sum += r.1
         }
         return sum
     })
-    let me = await gauge.most_and_ended()
-    assert(got == 10 && me.0 <= 3 && me.1 == 12, "three at a time, the last cancelled")
+    assert(got == 10, f"the last cancelled: {got}")
+    assert((await gauge.most_and_ended()) == (3, 12), "three at a time")
+}
+
+// Without a limit they all run at once; with a limit of one they start as
+// they were spawned.
+#test
+async fun group_starts() {
+    for (limit, want) in [(0, 6), (1, 1)] {
+        let gauge = Gauge { now: 0, most: 0, ended: 0 }
+        let open = notifier()
+        let gate = Gate { came: [], want: want, open: open }
+        let n = await group_with(group_options().limit(limit), async (g: Group<int>) => {
+            for i in 0..6 {
+                let id = await g.spawn(async () => await gauged_through(gauge, gate, open, i))
+            }
+            return 0
+        })
+        assert((await gauge.most_and_ended()) == (want, 6), f"limit {limit}: {want} at once")
+        if limit == 1 {
+            assert((await gate.order()) == [0, 1, 2, 3, 4, 5], "in turn")
+        }
+    }
+}
+
+// A crew's steps, one at a time, as a slot and the handle take them: what
+// `watch` says after a wake, and what a cancel reaches.
+#test
+async fun the_steps_of_a_crew() {
+    let finished = notifier()
+    let grow_n = notifier()
+    let crew: Crew<int> = Crew { last_id: 0i64, pending: Fifo { xs: [], head: 0 }, waiting: [:], running: [:], slots: [], idle: [], idlers: Fifo { xs: [], head: 0 }, capacity: 0, busy: 0, most: 2, keep: true, done: Fifo { xs: [], head: 0 }, closed: false, finished: finished, grow_n: grow_n }
+    let a = await crew.spawn(async () => 1)
+    assert(await grow_n.wait_timeout(0), "a slot asked for")
+    assert(await crew.grow(1, false) == 1 && await crew.grow(1, false) == -1, "one slot, then a wait")
+    let me = notifier()
+    let i = await crew.join(me)
+    assert(taken_said(await crew.take(i, false)) == f"job {a}", "the job")
+    assert(await crew.watch(a) == 0, "a wake that says nothing")
+    assert(await crew.cancel(a) && await me.wait_timeout(0), "a cancel wakes the slot")
+    assert(await crew.watch(a) == 1, "to cancel")
+    assert(await crew.watch(a) == 0, "told once")
+    assert(await crew.cancel(a) && !(await me.wait_timeout(0)), "asked before: no second wake")
+    let l = finished.listen()
+    await crew.finish(a, 5)
+    assert(l.notified() && await crew.watch(a) == 2, "finished")
+    assert(!(await crew.cancel(a)), "nothing to cancel")
+    // the slot is free, so the next job needs no other
+    assert(taken_said(await crew.take(i, false)) == "wait", "nothing to do")
+    let b = await crew.spawn(async () => 2)
+    assert(await me.wait_timeout(0) && !(await grow_n.wait_timeout(0)), "the idle slot woken, no other asked for")
+    assert(await crew.cancel(b) && await crew.count() == 1, "cancelled while it waits to start")
+    assert(taken_said(await crew.take(i, false)) == f"cancelled job {b}", "it starts cancelled")
+    // a third job may have the second slot, a fourth waits for a turn
+    let c = await crew.spawn(async () => 3)
+    let d = await crew.spawn(async () => 4)
+    assert(await crew.grow(4, false) == 1 && await crew.grow(4, false) == -1, "up to the limit")
+    assert(await crew.count() == 3, "one running, two waiting")
+    await crew.close()
+    assert(await crew.spawn_here() > d, "not over while tasks are left")
+    assert(taken_said(await crew.take(i, true)) == f"job {c}", "what waits is run")
+    assert(taken_said(await crew.take(i, true)) == f"job {d}", "in turn")
+    assert(taken_said(await crew.take(i, true)) == "quit", "then the slot leaves")
+}
+
+fun taken_said<T>(t: Take<T>) -> str {
+    return match t {
+        Job(id, _, false) => f"job {id}"
+        Job(id, _, true) => f"cancelled job {id}"
+        Wait => "wait"
+        Quit => "quit"
+    }
 }
 
 // Results dropped: `next` gives none, `wait` waits for the tasks.
@@ -2185,6 +2364,8 @@ async fun group_discard_and_wait() {
         }
         await g.wait()
         let ended = (await gauge.most_and_ended()).1
+        // (`wait` drops the results of a group that keeps them, too)
+        let id = await g.spawn(async () => 1)
         let none = (await g.next()).is_none()
         return ended == 10 && none
     })
@@ -2227,6 +2408,18 @@ impl Keeper {
     fun kept(self) -> Group<int> {
         return self.g.expect("kept")
     }
+}
+
+// The group's notifiers go with it: a handle's is closed.
+#test()[panic("use of a closed notifier")]
+async fun group_leaves_no_notifier() {
+    let k = Keeper { g: None }
+    let r = await group(async (g: Group<int>) => {
+        await k.keep(g)
+        return 0
+    })
+    let g = await k.kept()
+    g.finished.notify_all()
 }
 
 #test()[panic("spawn on a task group that has ended")]
