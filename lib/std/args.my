@@ -415,6 +415,7 @@ impl ArgsError {
 }
 
 impl Format for ArgsError {
+    #test(ArgsError.UnknownCommand("bild"), "")["unknown command 'bild'"]
     fun format(self, spec: str) -> str {
         return self.message()
     }
@@ -556,6 +557,8 @@ fun long_index(s: Spec, name: str) -> int {
 #test("a b")[false]
 #test("a\tb")[false]
 #test("a\u{7f}")[false]
+#test("!~")[true] // the first and the last sign
+#test("a\u{1f}")[false]
 fun printed(name: str) -> bool {
     var i = 0
     while i < name.len() {
@@ -826,6 +829,17 @@ fun usage_of_error(argv: [str]) -> str {
     }
 }
 
+// How the program ends (what it prints: tests/burn/test_args.py).
+#test(["build", "x.my"])["build"]
+#test(["build", "-h"])[exit(0)]
+#test(["build"])[exit(2)]
+fun parsed_or_ended(argv: [str]) -> str {
+    return match parse_or_exit(tool(), argv).command() {
+        Some((name, _)) => name
+        None => "none"
+    }
+}
+
 // A spec that can't be parsed is a mistake in the program: a panic where
 // it is built, naming the argument (MYLA-426). The cases of `bad_spec`.
 #test(0)[panic("args: 'out' is declared twice")]
@@ -851,6 +865,10 @@ fun usage_of_error(argv: [str]) -> str {
 #test(20)[panic("args: the option 'tab\there' must not hold a space or a control character")]
 #test(21)[panic("args: the short name of '--x' must be an ASCII letter, digit or sign other than '-' and '=', not '='")]
 #test(22)[panic("args: the short name of '--x' must be an ASCII letter, digit or sign other than '-' and '=', not ' '")]
+#test(24)[panic("args: 'more' is declared twice")]
+#test(25)[panic("args: the short name of '--x' must be an ASCII letter, digit or sign other than '-' and '=', not '\u{7f}'")]
+#test(26)["2 0"] // the first and the last sign
+#test(27)[panic("args: '-w' is declared twice (--w and --x)")] // not the first option's
 #test(23)["3 2"]
 fun bad_spec(k: int) -> str {
     let s = spec("p")
@@ -879,6 +897,10 @@ fun bad_spec(k: int) -> str {
         20 => s.option("tab\there")
         21 => s.flag("x", '=')
         22 => s.flag("x", ' ')
+        24 => s.option("more").many("more")
+        25 => s.flag("x", '\u{7f}')
+        26 => s.flag("x", '!').flag("y", '~')
+        27 => s.flag("v", 'v').flag("w", 'w').flag("x", 'w')
         _ => s.flag("x", 'x').option("y", 'Y').positional("a").positional("b c", "", false).many("c d").flag("help", 'h')
     }
     return f"{built.opts.len()} {built.pos.len()}"
@@ -959,6 +981,13 @@ fun usage_lines() {
 #test("out")["a.out"]
 fun undeclared(name: str) -> str {
     return ok(demo(), ["i"]).get_or(name, "")
+}
+
+#test("nope")[panic("args: 'nope' is not an argument of the spec")]
+#test("verbose")[panic("args: 'verbose' is a flag, not a value")]
+#test("level")[0]
+fun undeclared_all(name: str) -> int {
+    return ok(demo(), ["i"]).all(name).len()
 }
 
 #test("nope")[panic("args: 'nope' is not an argument of the spec")]
