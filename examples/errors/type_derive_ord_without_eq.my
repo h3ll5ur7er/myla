@@ -1,0 +1,6 @@
+//~ type error: cannot derive Ord for 'P': it isn't Eq
+//~ span: struct P { x: int }
+// A derived order (D985, MYLA-1082) is asked for beside `Eq`, as a hash is.
+#derive(Ord)
+struct P { x: int }
+fun main() {}

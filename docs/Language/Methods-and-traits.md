@@ -754,6 +754,7 @@ fun main() {
 | --- | --- |
 | `#derive(Eq)` | `==` and `!=`: all fields equal |
 | `#derive(Eq, Hash)` | also a map key |
+| `#derive(Eq, Ord)` | also `<`, `<=`, `>`, `>=` and `cmp`, so a list of them can be sorted |
 | `#derive(Json)` | `json.encode` and `json.decode` ([[Language/Standard-library/Json#typed-values]]) |
 | `#derive(Toml)` | `toml.encode` and `toml.decode` ([[Language/Standard-library/Toml#your-own-types]]) |
 
@@ -777,8 +778,44 @@ fun main() {
 ```
 
 - Every field must have the trait itself. A generic type has it when its type arguments do.
-- `Hash` needs `Eq`. `Ord` and `Format` can't be derived: write them.
+- `Hash` and `Ord` need `Eq`. `Format` can't be derived: write it.
 - A type can't both derive a trait and implement it.
+
+### The derived order
+
+`#derive(Eq, Ord)` compares a struct's fields in the order they are declared; the first that differs decides. An enum's variants are ordered as they are declared, and two values of the same variant by their payload:
+
+```myla
+#derive(Eq, Ord)
+struct Version {
+    major: int,
+    minor: int,
+}
+
+#derive(Eq, Ord)
+enum Priority {
+    Low,
+    Normal,
+    Urgent(int),
+}
+
+fun main() {
+    let versions = [Version { major: 1, minor: 10 }, Version { major: 0, minor: 9 }, Version { major: 1, minor: 2 }]
+    for v in versions.sorted() { print(f"{v.major}.{v.minor}") }
+    print(Priority.Normal < Priority.Urgent(1))
+    print(Priority.Urgent(2) < Priority.Urgent(1))
+}
+// output:
+// 0.9
+// 1.2
+// 1.10
+// true
+// false
+```
+
+- So the most important field goes first, and the least variant.
+- Every field needs `<`: numbers, `char`, `str` and types with `Ord` have it. `bool`, `Option`, tuples, lists and maps don't (`cannot derive Ord for struct 'P': field 'on' has type 'bool', which isn't Ord`). Write `impl Ord` for such a type.
+- For another order, the greatest first or by one field, write `impl Ord`, or sort with [[Language/Standard-library/List|xs.sort_by]].
 
 ## Hash
 

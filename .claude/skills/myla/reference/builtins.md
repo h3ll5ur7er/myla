@@ -94,10 +94,11 @@ Calling an operator trait's method by name on a type parameter fails: `a.eq(b)` 
 
 ## `#derive` (`validate_derive_attr`, `synthesize_derives`)
 
-Only `Eq`, `Hash`, `Json` and `Toml` can be derived, and only on a struct or enum (`cannot derive 'Ord': only 'Eq', 'Hash', 'Json' and 'Toml' are derivable`).
+Only `Eq`, `Hash`, `Ord`, `Json` and `Toml` can be derived, and only on a struct or enum (`cannot derive 'Format': only 'Eq', 'Hash', 'Ord', 'Json' and 'Toml' are derivable`).
 
 - `Eq`: every field or payload must be Eq. A float is Eq, a map isn't. On a generic type it gives `impl<T: Eq> Eq for Box<T>`. Deriving `Eq` and also writing `impl Eq` is an error.
 - `Hash`: the type must also be `Eq` (`cannot derive Hash for 'P': it isn't Eq; derive both, '#derive(Eq, Hash)', …`). Float fields are fine (D198).
+- `Ord` (D985): the type must also be `Eq` (`#derive(Eq, Ord)`). Fields in declaration order, an enum by its variants' order and then the payload; every field must have `<` (not `bool`, `Option`, a tuple, a list). On a generic type `impl<T: Ord> Ord for Box<T>`.
 - `Json` / `Toml`: needs `import std.data.json as json` / `import std.data.toml as toml` in the file (`… std.data.json isn't imported`). Fields may be integers, floats, `bool`, `str`, `char`, lists, maps with `str` keys and derived types. `Option` fields are allowed (for TOML only as a struct field). No tuples.
 - Attributes: `#derive(...)`, `#test(...)[...]`, a bare `#test`, `#main`, `#allow(primitive|reentrancy|unused_result|early_defer)`. Anything else is `unknown attribute '#x'`. `#main`/`#test` don't go on a generic function. On a method only `#test` and `#allow` are allowed.
 

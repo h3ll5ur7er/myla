@@ -6604,7 +6604,7 @@ impl Checker {
                 }
                 if !type_eq(rt, lt) && !has_error(rt) { wanted = format("{}<{}>", trnm, type_name(rt)) }
             }
-            return Err(terr_at(e.line, e.col, e.sp, format("operator '{}' is not defined for '{}': it needs 'impl {} for {}'{}", op, type_name(lt), wanted, type_name(lt), if_str(trnm == "Eq", " (or '#derive(Eq)')", ""))))
+            return Err(terr_at(e.line, e.col, e.sp, format("operator '{}' is not defined for '{}': it needs 'impl {} for {}'{}", op, type_name(lt), wanted, type_name(lt), if trnm == "Eq" { " (or '#derive(Eq)')" } else if trnm == "Ord" && is_struct_or_enum(lt) { " (or '#derive(Eq, Ord)')" } else { "" })))
         }
         // the left side's type for the right one's, `opt == None` (MYLA-379)
         let rt = match known_rt {
@@ -7089,7 +7089,8 @@ impl Checker {
                     Some(ct) => { return self.not_trait_why(ct.0, ct.1) },
                     None => {},
                 }
-                // only `Eq` and `Hash` of these traits are derivable (MYLA-507: `#derive(Ord)`)
+                // only `Eq`, `Hash` and `Ord` of these traits are derivable, the last beside `Eq`
+                if is_struct_or_enum(et) && trnm == "Ord" { return format("'{}' isn't Ord (it needs 'impl Ord for {}' or '#derive(Eq, Ord)')", type_name(et), type_name(et)) }
                 if is_struct_or_enum(et) && (trnm == "Eq" || trnm == "Hash") { return format("'{}' isn't {} (it needs 'impl {} for {}' or '#derive({})')", type_name(et), trnm, trnm, type_name(et), trnm) }
                 if is_struct_or_enum(et) { return format("'{}' isn't {} (it needs 'impl {} for {}')", type_name(et), trnm, trnm, type_name(et)) }
                 if is_type_param(et) { return format("'{}' isn't {} (it needs the bound '{}: {}')", type_name(et), trnm, type_name(et), trnm) }
@@ -10529,6 +10530,24 @@ fun all_hash_types(ts: [Type], hash_names: [str]) -> bool {
     return true
 }
 
+// Whether `t` is `Ord` for a derived impl's field, the structs and enums
+// among `ord_names` being so (D985): what `<` takes, so no `bool`, tuple or list.
+#test(Type.TFloat(64), [])[true]
+#test(Type.TBool, [])[false]
+#test(Type.TList(Type.TStr), [])[false]
+#test(Type.TEnum("E", [Type.TStr]), ["E"])[true]
+#test(Type.TEnum("E", [Type.TBool]), ["E"])[false]
+#test(Type.TStruct("P", []), ["E"])[false]
+fun is_ord_type(t: Type, ord_names: [str]) -> bool {
+    return match t {
+        Type.TStruct(n, a) => contains_str(ord_names, n) && a.all((x) => is_ord_type(x, ord_names)),
+        Type.TEnum(n, a) => contains_str(ord_names, n) && a.all((x) => is_ord_type(x, ord_names)),
+        Type.TParam(n) => true,
+        Type.TError => true,          // has had its error (MYLA-110)
+        _ => primitive_default_trait(t, "Ord"),
+    }
+}
+
 // Whether `t` is or holds a generic struct or enum, whose impl's bounds a
 // derived impl's field may not meet (MYLA-507).
 #test(Type.TTuple([Type.TStr, Type.TList(Type.TEnum("Option", [Type.TStr]))]))[true]
@@ -10677,6 +10696,75 @@ fun derived_eq_src(name: str, tps: [str], parts: [(str, int32)]) -> str {
     }
     sb.append("    }\n}\n")
     return sb.build()
+}
+
+// The source of a derived `impl Ord` (D985, MYLA-1082) of the struct or enum
+// `name` with the type parameters `tps`, each bounded by `Ord`: `parts` are
+// a struct's fields, or an enum's variants (`derived_parts`), and `types`
+// each one's field type or payload. The fields (payloads) in turn, the first
+// that differs deciding; an enum's variants by their place first.
+#test("P", [], [("x", -1), ("q", -1)], [[Type.TStr], [Type.TStruct("Q", [])]])["impl Ord for P {\n    fun cmp(self, other: P) -> int {\n        if self.x < other.x { return -1 }\n        if other.x < self.x { return 1 }\n        let c1 = self.q.cmp(other.q)\n        if c1 != 0 { return c1 }\n        return 0\n    }\n}\n"]
+#test("m$U", ["T"], [], [])["impl<T: Ord> Ord for m$U<T> {\n    fun cmp(self, other: m$U<T>) -> int {\n        return 0\n    }\n}\n"]
+#test("E", [], [("A", 0), ("B", 0)], [[], []])["impl Ord for E {\n    fun cmp(self, other: E) -> int {\n        let mine = match self {\n            A => 0\n            B => 1\n        }\n        let theirs = match other {\n            A => 0\n            B => 1\n        }\n        if mine != theirs { return if mine < theirs { -1 } else { 1 } }\n        return 0\n    }\n}\n"]
+#test("One", ["T"], [("A", 1)], [[Type.TParam("T")]])["impl<T: Ord> Ord for One<T> {\n    fun cmp(self, other: One<T>) -> int {\n        match self {\n            A(field0) => match other {\n                A(other0) => {\n                    if field0 < other0 { return -1 }\n                    if other0 < field0 { return 1 }\n                }\n            }\n        }\n        return 0\n    }\n}\n"]
+#test("E", [], [("A", 1), ("B", 0)], [[Type.TChar], []])["impl Ord for E {\n    fun cmp(self, other: E) -> int {\n        let mine = match self {\n            A(_) => 0\n            B => 1\n        }\n        let theirs = match other {\n            A(_) => 0\n            B => 1\n        }\n        if mine != theirs { return if mine < theirs { -1 } else { 1 } }\n        match self {\n            A(field0) => match other {\n                A(other0) => {\n                    if field0 < other0 { return -1 }\n                    if other0 < field0 { return 1 }\n                }\n                _ => {}\n            }\n            _ => {}\n        }\n        return 0\n    }\n}\n"]
+fun derived_ord_src(name: str, tps: [str], parts: [(str, int32)], types: [[Type]]) -> str {
+    let full = with_params(name, tps)
+    var sb = StringBuilder()
+    sb.append(f"impl{bounded_params(tps, "Ord")} Ord for {full} {{\n    fun cmp(self, other: {full}) -> int {{\n")
+    let is_enum = parts.len() > 0 && parts[0].1 >= 0
+    if !is_enum {
+        for i in 0..parts.len() { sb.append(derived_cmp_src("        ", i, f"self.{parts[i].0}", f"other.{parts[i].0}", types[i][0])) }
+    } else {
+        if parts.len() > 1 {
+            for (local, value) in [("mine", "self"), ("theirs", "other")] {
+                sb.append(f"        let {local} = match {value} {{\n")
+                for i in 0..parts.len() { sb.append(f"            {variant_pattern(parts[i], "")} => {i}\n") }
+                sb.append("        }\n")
+            }
+            sb.append("        if mine != theirs { return if mine < theirs { -1 } else { 1 } }\n")
+        }
+        // another variant's arm, unless there is none (an unreachable one is an error)
+        var arms = 0
+        var body = StringBuilder()
+        for i in 0..parts.len() {
+            if parts[i].1 == 0 { continue }
+            arms += 1
+            body.append(f"            {variant_pattern(parts[i], "field")} => match other {{\n                {variant_pattern(parts[i], "other")} => {{\n")
+            for k in 0..parts[i].1 { body.append(derived_cmp_src("                    ", k, f"field{k}", f"other{k}", types[i][k])) }
+            body.append("                }\n")
+            if parts.len() > 1 { body.append("                _ => {}\n") }
+            body.append("            }\n")
+        }
+        if arms > 0 {
+            sb.append("        match self {\n")
+            sb.append(body.build())
+            if arms < parts.len() { sb.append("            _ => {}\n") }
+            sb.append("        }\n")
+        }
+    }
+    sb.append("        return 0\n    }\n}\n")
+    return sb.build()
+}
+
+// The lines of a derived `cmp` that compare `a` with `b`, the `k`-th pair,
+// of type `t`: a struct or enum by its `cmp`, once (twice with `<` at each
+// level would double the work of a tree with its depth).
+fun derived_cmp_src(indent: str, k: int32, a: str, b: str, t: Type) -> str {
+    if is_struct_or_enum(t) { return f"{indent}let c{k} = {a}.cmp({b})\n{indent}if c{k} != 0 {{ return c{k} }}\n" }
+    return f"{indent}if {a} < {b} {{ return -1 }}\n{indent}if {b} < {a} {{ return 1 }}\n"
+}
+
+// The pattern of the variant `p` (its name and its payload's length), the
+// payloads bound to `field0`, `field1`, …, or `_` where `field` is "".
+#test(("B", 2), "other")["B(other0, other1)"]
+#test(("B", 2), "")["B(_, _)"]
+#test(("A", 0), "other")["A"]
+fun variant_pattern(p: (str, int32), field: str) -> str {
+    if p.1 == 0 { return p.0 }
+    var names: [str] = []
+    for k in 0..p.1 { names.push(if field == "" { "_" } else { f"{field}{k}" }) }
+    return f"{p.0}({names.join(", ")})"
 }
 
 // `name` with its type parameters, as a type: `Pair<A, B>`, `P`.
@@ -11001,6 +11089,7 @@ impl Checker {
                         if is_se {
                             self.broken_impls["Eq\t" + decl_kind_name(decl)] = true
                             self.broken_impls["Hash\t" + decl_kind_name(decl)] = true
+                            self.broken_impls["Ord\t" + decl_kind_name(decl)] = true
                             self.mark_json_broken(decl_kind_name(decl))
                         }
                     },
@@ -11010,11 +11099,13 @@ impl Checker {
         if targets.len() == 0 { return Ok(0) }
         var eq_targets: [Decl] = []
         var hash_targets: [Decl] = []
+        var ord_targets: [Decl] = []
         var json_targets: [Decl] = []
         var toml_targets: [Decl] = []
         for d in targets {
             if derives(decl_attrs(d), "Eq") { eq_targets.push(d) }
             if derives(decl_attrs(d), "Hash") { hash_targets.push(d) }
+            if derives(decl_attrs(d), "Ord") { ord_targets.push(d) }
             if derives(decl_attrs(d), "Json") { json_targets.push(d) }
             if derives(decl_attrs(d), "Toml") { toml_targets.push(d) }
         }
@@ -11074,6 +11165,7 @@ impl Checker {
             self.note_derived(-1, decl, "Eq", "Eq")
         }
         if hash_targets.len() > 0 { self.derive_hashes(hash_targets, eq_names)? }
+        if ord_targets.len() > 0 { self.derive_orders(ord_targets, eq_names)? }
         if json_targets.len() > 0 { self.derive_serial(json_serial(), json_targets)? }
         if toml_targets.len() > 0 { self.derive_serial(toml_serial(), toml_targets)? }
         return Ok(0)
@@ -11176,6 +11268,74 @@ impl Checker {
         return Ok(0)
     }
 
+    // `#derive(Ord)` (D985, MYLA-1082) of each of `targets`: an `impl Ord`
+    // written for it as source (`derived_ord_src`). The type must be `Eq`
+    // (`eq_names`, derived or written), as a `Hash` one, and its fields `Ord`.
+    fun derive_orders(var self, targets: [Decl], eq_names: [str]) -> Result<int32, CheckErr> {
+        var ord_names: [str] = []
+        for d in targets { ord_names.push(decl_kind_name(d)) }
+        var lost = false
+        var explicit: [str: bool] = [:]
+        for d in self.impl_decls {
+            if let Some(nm) = impl_target_name(d, "Ord") {
+                if !contains_str(ord_names, nm) { ord_names.push(nm) }
+                if !self.names_a_type(nm) { lost = true }
+                explicit[nm] = true
+            }
+        }
+        for decl in targets {
+            self.cur_decl = decl.id
+            let name = decl_kind_name(decl)
+            if explicit.contains(name) {
+                self.record_beside_impl(decl, name, "Ord", "Ord", "Ord")?
+                continue
+            }
+            var failed = self.broken_impls.contains("Eq\t" + name)   // with its own error
+            if !failed && !contains_str(eq_names, name) {
+                self.record(terr_at(decl.line, decl.col, decl.sp, f"cannot derive Ord for '{name}': it isn't Eq; derive both, '#derive(Eq, Ord)', or write 'impl Eq for {name}'"))?
+                failed = true
+            }
+            let types = self.derived_types(name)
+            if !failed {
+                if let Some(e) = self.not_ord(decl, name, types, ord_names) {
+                    if !lost { self.record(e)? }
+                    failed = true
+                }
+            }
+            if failed {
+                self.broken_impls["Ord\t" + name] = true
+                continue
+            }
+            self.add_derived_impl(derived_ord_src(name, self.type_params_of(name), self.derived_parts(name), types), "Ord", decl)
+        }
+        return Ok(0)
+    }
+
+    // The types beside `derived_parts`: a struct's fields' each, or each
+    // variant's payload.
+    #test(checker_on("enum E { A, B(int, str) }"), "E")[[[], [Type.TInt(32, true), Type.TStr]]]
+    #test(checker_on("struct P { x: int, y: str }"), "P")[[[Type.TInt(32, true)], [Type.TStr]]]
+    fun derived_types(self, name: str) -> [[Type]] {
+        let si = self.struct_idx(name)
+        if si >= 0 { return self.structs[si].fields.map((f) => [f.ty]) }
+        let ei = self.enum_idx(name)
+        return if ei >= 0 { self.enums[ei].variants.map((v) => v.payload) } else { [] }
+    }
+
+    // The error of `#derive(Ord)` on `name` for its first field or payload
+    // (`types`) that isn't `Ord`.
+    fun not_ord(self, decl: Decl, name: str, types: [[Type]], ord_names: [str]) -> Option<CheckErr> {
+        let parts = self.derived_parts(name)
+        for i in 0..types.len() {
+            for k in 0..types[i].len() {
+                if is_ord_type(types[i][k], ord_names) { continue }
+                let what = if parts[i].1 < 0 { f"struct '{name}': field '{parts[i].0}'" } else { f"enum '{name}': payload #{k} of variant '{parts[i].0}'" }
+                return Some(terr_at(decl.line, decl.col, decl.sp, f"cannot derive Ord for {what} has type '{type_name(types[i][k])}', which isn't Ord"))
+            }
+        }
+        return None
+    }
+
     // The type parameters of the struct or enum `name`.
     #test(checker_on("enum E<T> { A(T) }"), "E")[["T"]]
     #test(checker_on("struct P { x: int }"), "P")[[]]
@@ -11249,8 +11409,8 @@ impl Checker {
         var failed: [str: bool] = [:]     // the derives that failed, `origin\tderive`
         for dv in self.derived {
             if failed.len() > 0 {
-                // the other impl of a failed `Json` derive, or a `Hash` whose type's `Eq` failed
-                if failed.contains(f"{dv.origin}\t{dv.derive}") || (dv.derive == "Hash" && failed.contains(f"{dv.origin}\tEq")) {
+                // the other impl of a failed `Json` derive, or a `Hash` or `Ord` whose type's `Eq` failed
+                if failed.contains(f"{dv.origin}\t{dv.derive}") || ((dv.derive == "Hash" || dv.derive == "Ord") && failed.contains(f"{dv.origin}\tEq")) {
                     self.skip_derived(dv)
                     continue
                 }
@@ -11685,7 +11845,7 @@ impl Checker {
         if attr.args.len() == 0 { return Err(terr_at(attr.line, attr.col, attr.sp, "'#derive' needs at least one trait, e.g. #derive(Eq)")) }
         for a in attr.args {
             match a.kind {
-                ExprKind.Name(id) => { if id != "Eq" && id != "Hash" && id != "Json" && id != "Toml" { return Err(terr_at(a.line, a.col, a.sp, format("cannot derive '{}': only 'Eq', 'Hash', 'Json' and 'Toml' are derivable", id))) } },
+                ExprKind.Name(id) => { if id != "Eq" && id != "Hash" && id != "Ord" && id != "Json" && id != "Toml" { return Err(terr_at(a.line, a.col, a.sp, format("cannot derive '{}': only 'Eq', 'Hash', 'Ord', 'Json' and 'Toml' are derivable", id))) } },
                 _ => { return Err(terr_at(a.line, a.col, a.sp, "'#derive' arguments must be trait names")) },
             }
         }
@@ -13877,6 +14037,15 @@ fun derived_error_at(src: str) -> (int32, int32, str, bool) {
 #test("struct H { s: int }\ntrait Hash { fun hash(self, h: H) -> H }\nimpl Hash for float64 { fun hash(self, h: H) -> H { return h } }\nstruct Q { m: [(int, float): int] }")[[]]
 #test("fun f<T>(x: T) -> [T: int] { return [x: 1] }")[["map key type must be Eq and Hash, found 'T': it needs the bound 'T: Eq + Hash'"]]
 #test("#derive(Eq, Hash)\nstruct P { x: float }")[[]]
+// `#derive(Ord)` (D985, MYLA-1082): what isn't `Ord`, and what needs a
+// bound the derive doesn't give
+#test("#derive(Ord)\nstruct P { x: int }")[["cannot derive Ord for 'P': it isn't Eq; derive both, '#derive(Eq, Ord)', or write 'impl Eq for P'"]]
+#test("#derive(Eq, Ord)\nstruct P { x: int, on: bool }")[["cannot derive Ord for struct 'P': field 'on' has type 'bool', which isn't Ord"]]
+#test("#derive(Eq, Ord)\nenum E { A, B(int, [int]) }")[["cannot derive Ord for enum 'E': payload #1 of variant 'B' has type '[int32]', which isn't Ord"]]
+#test("#derive(Eq, Ord)\nstruct P { x: int }\nimpl Ord for P { fun cmp(self, other: P) -> int { return 0 } }")[["type 'P' both derives Ord and has an explicit 'impl Ord for P'"]]
+#test("#derive(Eq, Ord)\nstruct W<T> { v: T }\nstruct N { x: int }\nfun f(a: W<N>) -> bool { return a < a }")[["operator '<' is not defined for 'W<N>': 'N' isn't Ord (it needs 'impl Ord for N' or '#derive(Eq, Ord)')"]]
+#test("#derive(Eq, Ord)\nstruct P { m: [str: int] }\nfun f(a: P) -> bool { return a < a }")[["cannot derive Eq for struct 'P': field 'm' has type '[str: int32]', which is not Eq"]] // and nothing of Ord
+#test("#derive(Eq)\nstruct P { x: int }\nfun f(a: P) -> bool { return a < a }")[["operator '<' is not defined for 'P': it needs 'impl Ord for P' (or '#derive(Eq, Ord)')"]]
 #test("#derive(Hash)\nstruct P { x: int }")[["cannot derive Hash for 'P': it isn't Eq; derive both, '#derive(Eq, Hash)', or write 'impl Eq for P'"]]
 // a string's characters in a `for`, strings ordered and `Ord`, a char's
 // distance and moves (MYLA-318)

@@ -1,0 +1,10 @@
+//~ type error: cannot derive Ord for struct 'Q': field 'w' has type 'W<T>', which is Ord only where 'T: Hash'
+//~ help: write the impl instead: 'impl<T: Ord + Hash> Ord for Q<T>'
+// A field that is ordered only under a bound the derive doesn't give
+// (D985, MYLA-1082), as `#derive(Eq)`'s (MYLA-507).
+struct W<T> { v: T }
+impl<T: Eq> Eq for W<T> { fun eq(self, other: W<T>) -> bool { return self.v == other.v } }
+impl<T: Hash> Ord for W<T> { fun cmp(self, other: W<T>) -> int { return 0 } }
+#derive(Eq, Ord)
+struct Q<T> { w: W<T> }
+fun main() {}

@@ -567,7 +567,7 @@ SUPERSEDED: dict[str, str] = {
     "variant_needs_arguments": ("err 4 14 4:13-4:16 type: variant 'E.A' takes 1 argument(s); call it like 'E.A(...)'\n"
                                 "help - - -: as a value it is the function that builds it where a function type is "
                                 "expected: an argument, an annotated 'let', a field"),
-    "unit_test_144": "err 1 9 1:9-1:12 type: cannot derive 'Ord': only 'Eq', 'Hash', 'Json' and 'Toml' are derivable",
+    "unit_test_144": "err 2 1 2:1-2:20 type: cannot derive Ord for 'P': it isn't Eq; derive both, '#derive(Eq, Ord)', or write 'impl Eq for P'",
     "unit_test_156": "ok",
     # MYLA-379: a generic type derives `Eq` (its impl bounded by `T: Eq`)
     "derive_on_generic": "ok",

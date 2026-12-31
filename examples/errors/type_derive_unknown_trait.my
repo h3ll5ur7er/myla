@@ -1,6 +1,6 @@
-//~ type error: cannot derive 'Ord'
-// Only `Eq`, `Hash` (D163), `Json` (D172) and `Toml` (MYLA-407) are
-// derivable; `Ord` is not yet.
-#derive(Ord)
+//~ type error: cannot derive 'Format'
+// Only `Eq`, `Hash` (D163), `Ord` (D985), `Json` (D172) and `Toml`
+// (MYLA-407) are derivable.
+#derive(Format)
 struct P { x: int }
 fun main() {}
