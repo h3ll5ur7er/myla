@@ -10,7 +10,8 @@ import std.test as test
 import ui
 from ui import Model, Context, Job, View, Typeface, text, vstack, text_editor
 from ui.fonts import carried
-from ui.textarea import cell_layout
+from ui.textarea import cell_layout, hyphen_of
+from ui.test import test_face
 
 const WORDS: str = "Tiếng Việt: những miền đất, Ơn Ứng ưỡn ỷ; Ελλάδα ΐ; ёлка й; Škoda ñ"
 const APART: str = "Tie\u{302}\u{301}ng Vie\u{323}\u{302}t: như\u{303}ng mie\u{302}\u{300}n đa\u{302}\u{301}t, O\u{31B}n U\u{31B}\u{301}ng u\u{31B}o\u{31B}\u{303}n y\u{309}; Ελλα\u{301}δα ι\u{308}\u{301}; е\u{308}лка и\u{306}; S\u{30C}koda n\u{303}"
@@ -117,4 +118,11 @@ fun rows_on_grid(text: str, cols: int) -> str {
 #test("abcd ef\u{AD}", 4)["abcd  5, ef~ 2"]
 fun a_row_that_ends_at_a_soft_hyphen(text: str, cols: int) -> str {
     return rows_on_grid(text, cols)
+}
+
+#test
+fun the_hyphen_is_the_font_s_own() {
+    assert(hyphen_of(carried().regular.expect("a face")) == '\u{2010}')
+    // the test font has no U+2010
+    assert(hyphen_of(test_face().expect("the test font")) == '-')
 }
