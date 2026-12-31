@@ -15126,6 +15126,16 @@ fun stands_for(src: str, e: str) -> str {
     return match to.kind { ExprKind.Lambda(_, _, _, _) => "a lambda", ExprKind.Call(_, _, _) => "a call", _ => "?" }
 }
 
+// The function types of `src` whose values need a second entry, for a `become`
+// that calls one, itself or through a value made of another (MYLA-2495).
+#test("fun f(g: (int, str) -> int, n: int) -> int { let k = g(_, \"\")\nbecome k(n) }")[["(int32) -> int32", "(int32, str) -> int32"]]
+#test("fun f(g: (int, str) -> int, n: int) -> int { let k = g(_, \"\")\nreturn k(n) }")[[]]
+#test("fun f(g: (int) -> bool, h: (bool) -> int, n: int) -> int { let k = g >> h\nbecome k(n) }")[["(int32) -> int32", "(bool) -> int32"]]
+#test("fun g(a: int, b: str) -> int { return a }\nfun f(n: int) -> int { let k = g(_, \"\")\nbecome k(n) }")[["(int32) -> int32"]]
+fun entered(src: str) -> [str] {
+    return checker_on(src).second_entries().map<str>((t) => type_name(t))
+}
+
 // The method that runs the operator `e` at the end of `src` (`op_sites`).
 #test("struct V { x: int }\nimpl Mul<int, str> for V { fun mul(self, k: int) -> str { return \"\" } }\nimpl Mul for V { fun mul(self, k: V) -> V { return self } }\nimpl Neg for V { fun neg(self) -> V { return self } }\nfun f<T: Mul>(v: V, t: T) { }", "v * 1")[Some("mul$int32")]
 #test("struct V { x: int }\nimpl Mul<int, str> for V { fun mul(self, k: int) -> str { return \"\" } }\nimpl Mul for V { fun mul(self, k: V) -> V { return self } }\nimpl Neg for V { fun neg(self) -> V { return self } }\nfun f<T: Mul>(v: V, t: T) { }", "v * v")[None]
