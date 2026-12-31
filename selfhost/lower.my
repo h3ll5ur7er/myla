@@ -31,7 +31,8 @@ from std.num import f64_literal_bits, float_from_bits
 from .ast import Expr, ExprKind, Stmt, StmtKind, Block, FunData, ElseTail, ExprOrBlock, MatchArm, Pattern, PatternKind, FieldInit, MapEntry, BindElem, bind_elems, Param, call_targs, is_unread_body, unread_fun
 from .checker import CheckErr, REG_ARG_WORDS, type_name, Type, is_unit, is_slice_expr, from_end_of, slice_parts, is_hole_part, Subst, FuncSig, opt_subst_type, subst_type, builtin_method, int_op_overflows, int_min
 from .checker import tracks_caller
-from .builtins import is_mutating_method, is_wrapping_code, is_io_call_code, is_raw_memory_code, is_platform_code, is_notify_code, is_rt_function_code, B_STAT, B_EXIT, B_TASKS_WAITING, G_NET, G_RAW_MEMORY
+from .builtins import is_mutating_method, is_wrapping_code, is_io_call_code, is_raw_memory_code, is_platform_code, is_notify_code, is_rt_function_code, is_effect_code, is_value_code, G_NET, G_RAW_MEMORY
+from .builtins import B_APPEND, B_APPEND_BYTE, B_APPEND_CHAR, B_ASSERT, B_BUILD, B_CANCEL_AFTER, B_CHARS, B_CONTAINS, B_EXIT, B_FORMAT, B_HEAP_TRIM, B_IO_ERRNO, B_KEYS, B_LEN, B_PANIC, B_PLAIN_SIZE, B_POP, B_PRINT, B_PUSH, B_REMOVE, B_RUN_ERRNO, B_RUN_EXIT_CODE, B_RUN_SIGNAL, B_RUN_STDERR, B_SLEEP, B_STAT, B_STRINGBUILDER, B_TASKS_WAITING, B_TASK_CANCELLED, B_TEST_DIR, B_TEST_FILE, B_TEST_PROGRAM, B_TEST_TOOL, B_UNREACHABLE
 from .checker import arith_trait
 from .checker import is_diverging_builtin
 from .codegen import codegen_on, type_job_name, recv_by_address, may_write_expr, list_has_str, contains_int, is_actor_t, is_sb_t, is_async_t, CodeGen, LamJob, PartialJob, Cap, DropEntry, tfunc_params, tfunc_ret, is_hole_expr, mangle_fn, is_aggregate, tuple_elems, is_struct_or_enum_t, is_tfunc, is_overloadable_op, arith_method_cg, enum_name_of, is_tstr, is_cmp, place_root, is_aggregate_opt, arms_may_write, is_cell_t, list_elem, is_list_t, is_map_t, is_str_t, map_key, map_val, format_segments, args_have_hole, success_variant, failure_variant
@@ -4588,60 +4589,9 @@ impl Lower {
                 // name: the checker typed the callee as a value (MYLA-102,
                 // MYLA-152)
                 if cg.called_as_value(callee) { return self.indirect_call(cg, e, callee, args, tail) }
-                if nm == "print" && args.len() == 1 { return self.print(cg, args[0]) }
-                if nm == "len" && args.len() == 1 && is_cell_t(cg.type_of(args[0].id)) {
-                    let s = self.expr(cg, args[0])
-                    let d = self.temp(Type.TInt(32, true))
-                    self.add_load(d, s, 0)
-                    return d
-                }
-                if nm == "push" && args.len() == 2 && is_list_t(self.place_type(cg, args[0])) { return self.push_elem(cg, args[0], args[1]) }
-                if nm == "pop" && args.len() == 1 && is_list_t(self.place_type(cg, args[0])) { return self.pop_elem(cg, e, args[0]) }
-                if nm == "contains" && args.len() == 2 { return self.map_contains(cg, args[0], args[1]) }
-                if nm == "remove" && args.len() == 2 { return self.map_remove(cg, args[0], args[1]) }
-                if nm == "keys" && args.len() == 1 {
-                    let m = self.expr(cg, args[0])
-                    return self.owned_value(cg, self.map_keys(cg, cg.type_of(args[0].id), m), cg.type_of(e.id))
-                }
-                if nm == "chars" && args.len() == 1 {
-                    let s = self.expr(cg, args[0])
-                    let d = self.temp(cg.type_of(e.id))
-                    self.rt_call(cg, d, "__str_chars", [s])
-                    return self.owned_value(cg, d, cg.type_of(e.id))
-                }
-                if nm == "format" && args.len() >= 1 { return self.format_call(cg, args) }
-                if nm == "StringBuilder" && args.len() == 0 { return self.sb_new(cg) }
-                if nm == "StringBuilder" && args.len() == 1 { return self.sb_with_capacity(cg, args[0]) }
-                if (nm == "append" && (args.len() == 2 || args.len() == 4)) || ((nm == "append_byte" || nm == "append_char") && args.len() == 2) { return self.sb_append(cg, e, nm, args) }
-                if nm == "assert" || nm == "panic" || nm == "unreachable" { return self.intrinsic(cg, e, nm, args) }
-                if nm == "build" && args.len() == 1 {
-                    let c = self.expr(cg, args[0])
-                    let d = self.temp(Type.TStr)
-                    self.add(Inst.SbBuild(d, c))
-                    return self.owned_value(cg, d, Type.TStr)
-                }
                 let bc = cg.builtin_code(nm)
-                if is_wrapping_code(bc) { return self.wrapping(cg, e, nm, args) }
-                if is_io_call_code(bc) { return self.io_call(cg, e, nm, args) }
-                // `__cancel_after(a, ms)` (D124): the child's first frame on
-                // the timers as a deadline
-                if nm == "__cancel_after" && args.len() == 2 {
-                    match args[0].kind {
-                        ExprKind.Name(an) => {
-                            let ts = self.lookup(an)
-                            if ts >= 0 && self.task_of(ts) >= 0 {
-                                let fr = self.temp(Type.TPtr)
-                                self.add(Inst.Load(fr, ts))
-                                let ms = self.expr(cg, args[1])
-                                let m = self.temp(Type.TInt(64, true))
-                                self.add(Inst.Cast(m, Type.TInt(32, true), Type.TInt(64, true), ms))
-                                let d = self.temp(Type.TInt(64, true))
-                                self.add(Inst.Rt(d, "__cancel_after", [fr, m]))
-                                return d
-                            }
-                        },
-                        _ => {},
-                    }
+                if bc != 0 {
+                    if let Some(v) = self.builtin_call(cg, e, nm, bc, args) { return v }
                 }
                 // `task.cancel(a)` (D96): the child's first frame flagged
                 if nm == "std$task$cancel" && args.len() == 1 {
@@ -4714,6 +4664,69 @@ impl Lower {
             _ => {},
         }
         return self.indirect_call(cg, e, callee, args, tail)
+    }
+
+    // The call `e` of the builtin `nm`, whose code `bc` (the one table, D346)
+    // isn't 0, as `call` gives it; None where the builtin of that name
+    // doesn't take these arguments, or is lowered where it is awaited.
+    #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("StringBuilder()"), "StringBuilder", B_STRINGBUILDER, [])[Some(1)]
+    #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("__sleep(1)"), "__sleep", B_SLEEP, [expr_of("1")])[None]
+    fun builtin_call(var self, cg: CodeGen, e: Expr, nm: str, bc: int32, args: [Expr]) -> Option<int32> {
+        if bc == B_PRINT && args.len() == 1 { return Some(self.print(cg, args[0])) }
+        if bc == B_LEN && args.len() == 1 && is_cell_t(cg.type_of(args[0].id)) {
+            let s = self.expr(cg, args[0])
+            let d = self.temp(Type.TInt(32, true))
+            self.add_load(d, s, 0)
+            return Some(d)
+        }
+        if bc == B_PUSH && args.len() == 2 && is_list_t(self.place_type(cg, args[0])) { return Some(self.push_elem(cg, args[0], args[1])) }
+        if bc == B_POP && args.len() == 1 && is_list_t(self.place_type(cg, args[0])) { return Some(self.pop_elem(cg, e, args[0])) }
+        if bc == B_CONTAINS && args.len() == 2 { return Some(self.map_contains(cg, args[0], args[1])) }
+        if bc == B_REMOVE && args.len() == 2 { return Some(self.map_remove(cg, args[0], args[1])) }
+        if bc == B_KEYS && args.len() == 1 {
+            let m = self.expr(cg, args[0])
+            return Some(self.owned_value(cg, self.map_keys(cg, cg.type_of(args[0].id), m), cg.type_of(e.id)))
+        }
+        if bc == B_CHARS && args.len() == 1 {
+            let s = self.expr(cg, args[0])
+            let d = self.temp(cg.type_of(e.id))
+            self.rt_call(cg, d, "__str_chars", [s])
+            return Some(self.owned_value(cg, d, cg.type_of(e.id)))
+        }
+        if bc == B_FORMAT && args.len() >= 1 { return Some(self.format_call(cg, args)) }
+        if bc == B_STRINGBUILDER && args.len() == 0 { return Some(self.sb_new(cg)) }
+        if bc == B_STRINGBUILDER && args.len() == 1 { return Some(self.sb_with_capacity(cg, args[0])) }
+        if (bc == B_APPEND && (args.len() == 2 || args.len() == 4)) || ((bc == B_APPEND_BYTE || bc == B_APPEND_CHAR) && args.len() == 2) { return Some(self.sb_append(cg, e, bc, args)) }
+        if bc == B_ASSERT || bc == B_PANIC || bc == B_UNREACHABLE { return Some(self.intrinsic(cg, e, bc, args)) }
+        if bc == B_BUILD && args.len() == 1 {
+            let c = self.expr(cg, args[0])
+            let d = self.temp(Type.TStr)
+            self.add(Inst.SbBuild(d, c))
+            return Some(self.owned_value(cg, d, Type.TStr))
+        }
+        if is_wrapping_code(bc) { return Some(self.wrapping(cg, e, nm, args)) }
+        if is_io_call_code(bc) { return Some(self.io_call(cg, e, nm, bc, args)) }
+        // `__cancel_after(a, ms)` (D124): the child's first frame on
+        // the timers as a deadline
+        if bc == B_CANCEL_AFTER && args.len() == 2 {
+            match args[0].kind {
+                ExprKind.Name(an) => {
+                    let ts = self.lookup(an)
+                    if ts >= 0 && self.task_of(ts) >= 0 {
+                        let fr = self.temp(Type.TPtr)
+                        self.add(Inst.Load(fr, ts))
+                        let ms = self.expr(cg, args[1])
+                        let m = self.temp(Type.TInt(64, true))
+                        self.add(Inst.Cast(m, Type.TInt(32, true), Type.TInt(64, true), ms))
+                        let d = self.temp(Type.TInt(64, true))
+                        self.add(Inst.Rt(d, "__cancel_after", [fr, m]))
+                        return Some(d)
+                    }
+                },
+                _ => {},
+            }
+        }
+        return None
     }
 
     // `a.eq(b)` of a `#derive(Eq)` type: the code generator's routine, with
@@ -5997,7 +6010,7 @@ impl Lower {
     // `append_byte(sb, b)` and `append_char(sb, c)` (std.rt's, MYLA-390): the
     // builder made unique first, then the arguments; arguments that may
     // change or copy the builder computed before it, in order (H4).
-    fun sb_append(var self, cg: CodeGen, e: Expr, nm: str, args0: [Expr]) -> int32 {
+    fun sb_append(var self, cg: CodeGen, e: Expr, bc: int32, args0: [Expr]) -> int32 {
         var args = args0
         if args_before_place(args0[0], args0[1:], place_root(args0[0])) {
             args = [self.held_receiver(cg, args0[0], e.id)]
@@ -6011,10 +6024,10 @@ impl Lower {
         let cell = self.temp(Type.TSB)
         self.add(Inst.Cow(cell, Type.TSB, h))
         let v = self.expr(cg, args[1])
-        if nm == "append_char" {
+        if bc == B_APPEND_CHAR {
             if !cg.has_func("std$rt$sb_append_char") { return self.unsupported("append_char without std.rt") }
             self.add(Inst.Call(-1, "std$rt$sb_append_char", [h, v]))
-        } else if nm == "append_byte" {
+        } else if bc == B_APPEND_BYTE {
             // std.rt's where the program has it (MYLA-162)
             if cg.has_func("std$rt$sb_append_byte") && !cg.owning.contains("std$rt$sb_append_byte") { self.add(Inst.Call(-1, "std$rt$sb_append_byte", [h, v])) }
             else { self.add(Inst.SbAppendByte(h, v)) }
@@ -6313,17 +6326,17 @@ impl Lower {
     // `panic(msg)`, `unreachable()` and `assert(c)`, `assert(c, msg)`: the
     // runtime error at the call's position; the code after the first two is
     // unreachable.
-    #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("a.b[0]"), "unreachable", [])[-1]
-    fun intrinsic(var self, cg: CodeGen, e: Expr, nm: str, args: [Expr]) -> int32 {
+    #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("a.b[0]"), B_UNREACHABLE, [])[-1]
+    fun intrinsic(var self, cg: CodeGen, e: Expr, bc: int32, args: [Expr]) -> int32 {
         let at = Pos { line: e.line, col: e.col, file: 0 }
-        if nm == "panic" {
+        if bc == B_PANIC {
             let m = self.expr(cg, args[0])
             let t = self.panic_term(m, at)
             self.leave(t)
             return -1
         }
         let fail = self.temp(Type.TStr)
-        if nm == "unreachable" {
+        if bc == B_UNREACHABLE {
             self.add(Inst.Str(fail, "reached unreachable code"))
             let t = self.panic_term(fail, at)
             self.leave(t)
@@ -6374,11 +6387,10 @@ impl Lower {
     // The I/O intrinsics (`__write`, `__read_file`, …): runtime helpers taking
     // their arguments in the calling registers, or the runtime's variables; a
     // result that is a cell is a new reference.
-    #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("a.b[0]"), "let", [])[0]
-    fun io_call(var self, cg: CodeGen, e: Expr, nm: str, args: [Expr]) -> int32 {
+    #test(lower_on(), codegen_on("enum E { A, B(int) }"), expr_of("a.b[0]"), "let", 0, [])[0]
+    fun io_call(var self, cg: CodeGen, e: Expr, nm: str, bc: int32, args: [Expr]) -> int32 {
         let t = cg.type_of(e.id)
-        let bc = cg.builtin_code(nm)
-        if nm == "__io_errno" || nm == "__run_stderr" {
+        if bc == B_IO_ERRNO || bc == B_RUN_STDERR {
             let d = self.temp(t)
             self.add(Inst.Global(d, nm + "_val", 8))
             return self.owned_value(cg, d, t)
@@ -6387,30 +6399,30 @@ impl Lower {
         // `myla test --native` sets MYLA_TEST_DIR, MYLA_TEST_PROGRAM,
         // MYLA_TEST_TOOL (itself, MYLA-727) and MYLA_TEST_FILE (MYLA-1277)
         // for the case it runs
-        if nm == "__test_dir" || nm == "__test_program" || nm == "__test_tool" || nm == "__test_file" {
-            let var_name = if nm == "__test_dir" { "MYLA_TEST_DIR" } else if nm == "__test_program" { "MYLA_TEST_PROGRAM" } else if nm == "__test_tool" { "MYLA_TEST_TOOL" } else { "MYLA_TEST_FILE" }
+        if bc == B_TEST_DIR || bc == B_TEST_PROGRAM || bc == B_TEST_TOOL || bc == B_TEST_FILE {
+            let var_name = if bc == B_TEST_DIR { "MYLA_TEST_DIR" } else if bc == B_TEST_PROGRAM { "MYLA_TEST_PROGRAM" } else if bc == B_TEST_TOOL { "MYLA_TEST_TOOL" } else { "MYLA_TEST_FILE" }
             let sv = self.temp(Type.TStr)
             self.add(Inst.Str(sv, var_name))
             let d = self.temp(t)
             self.rt_call(cg, d, "__getenv", [sv])
             return self.owned_value(cg, d, t)
         }
-        if nm == "__run_exit_code" || nm == "__run_signal" || nm == "__run_errno" {
+        if bc == B_RUN_EXIT_CODE || bc == B_RUN_SIGNAL || bc == B_RUN_ERRNO {
             var sym = nm + "_val"
-            if nm == "__run_exit_code" { sym = "__run_exit_val" }
+            if bc == B_RUN_EXIT_CODE { sym = "__run_exit_val" }
             let d = self.temp(t)
             self.add(Inst.Global(d, sym, 4))
             return d
         }
         // the size of a list's element that holds no heap cell, known here
         // (MYLA-2270); the list is evaluated all the same
-        if nm == "__plain_size" {
+        if bc == B_PLAIN_SIZE {
             let xs = self.expr(cg, args[0])
             let et = list_elem(cg.type_of(args[0].id))
             return self.konst(t, if cg.owns_heap(et) { 0 } else { cg.elem_size(et) as int64 })
         }
         // the kept big cells given back, every worker's with tasks (MYLA-2271)
-        if nm == "__heap_trim" {
+        if bc == B_HEAP_TRIM {
             self.rt_call(cg, -1, if cg.frames { "__kept_dropped_tasks" } else { "__kept_dropped" }, [])
             return -1
         }
@@ -6494,22 +6506,7 @@ impl Lower {
             if nm == "__str_of" || nm == "__list_of" { return self.owned_value(cg, d, t) }
             return d
         }
-        // helpers without a result, then those with one
-        let effects = ["__exit", "__write", "__write_bytes", "__write_file", "__mkdir", "__unlink", "__rmdir", "__rename", "__sleep_ns", "__kill", "__close"]
-        let results = ["__clock_ns", "__disarm", "__spawn", "__run_with", "__spawn_with", "__reap", "__args", "__read_file", "__read", "__poll", "__getcwd", "__getenv", "__sqrt", "__f64_bits", "__f64_from_bits", "__list_dir", "__stat", "__run", "__task_cancelled", "__tasks_waiting", "__str_to_bytes", "__bytes_to_str", "__read_bytes"]
-        var has_result = false
-        var known = false
-        for r in effects { if r == nm { known = true } }
-        for r in results {
-            if r == nm {
-                known = true
-                has_result = true
-            }
-        }
-        if is_platform_code(bc) {
-            known = true
-            has_result = true
-        }
+        let has_result = is_value_code(bc)
         // a notifier's (MYLA-387); without tasks, `__notify` wakes nobody and
         // an awaited `__park` (a statement, not `await_let`'s) can't be woken
         if is_notify_code(bc) && (nm != "__park" || !cg.frames) {
@@ -6528,14 +6525,14 @@ impl Lower {
             self.rt_call(cg, d, nm, vs)
             return d
         }
-        if !known { return self.unsupported(format("the builtin {}", nm)) }
+        if !has_result && !is_effect_code(bc) { return self.unsupported(format("the builtin {}", nm)) }
         // without tasks nothing is ever asked to stop (MYLA-263: no routine)
-        if nm == "__task_cancelled" && !cg.frames { return self.konst(Type.TBool, 0) }
+        if bc == B_TASK_CANCELLED && !cg.frames { return self.konst(Type.TBool, 0) }
         // a program without tasks has no other task to wait (MYLA-548)
-        if nm == "__tasks_waiting" && !cg.frames { return self.konst(Type.TInt(32, true), -1) }
+        if bc == B_TASKS_WAITING && !cg.frames { return self.konst(Type.TInt(32, true), -1) }
         var vals: [int32] = []
         for a in args { vals.push(self.expr(cg, a)) }
-        if nm == "__exit" {
+        if bc == B_EXIT {
             self.add(Inst.Exit(vals[0]))
             return -1
         }
