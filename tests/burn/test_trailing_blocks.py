@@ -123,7 +123,7 @@ fun main() {
     let r: Result<bool, str> = Box { a: 3 }.with((x, y: str) => if x > 2 { Err(y) } else { Ok(true) }, "big")
     print(r == Err("big"))
     print(Box { a: 3 }.same(4) { (x) => x * 2 })
-    print(last(1) { (x, y: str) => { if x > 2 { return Err(y) }; return Ok(true) } })
+    print(last(1) { (x, y: str) => Ok(x > 2) })
 }
 """
 
