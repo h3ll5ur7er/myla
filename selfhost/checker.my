@@ -15047,46 +15047,79 @@ fun said_beside(lib: str, src: str) -> str {
 #test("impl int { fun twice(self, k: int) -> str { return \"\" } }", "impl int { fun twice(self, k: int) -> int { return 2 } }\nfun f(n: int) -> (int) -> int { return n.twice(_) }")["ok"]
 #test("impl int { fun twice(self) -> str { return \"\" } }", "fun f(n: int) -> str { return n.twice() }")["ok"] // the only one
 fun said_apart(lib: str, src: str) -> str {
+    return findings(checked_apart(lib, src))
+}
+
+fun checked_apart(lib: str, src: str) -> Checker {
     var decls = parsed_decls(lib, 0)
     decls.extend(parsed_decls(src, FIRST_ID))
     var bodies = two_packages()
     bodies.links = [ModuleLinks { targets: [], passed: [] }, ModuleLinks { targets: [], passed: [] }]
-    return findings(checked(decls, bodies))
+    return checked(decls, bodies)
+}
+
+// The parameters of the method `name` of `key` that the code of `src` reaches
+// beside `lib`, neither importing the other: which of two it is.
+#test("impl int { fun twice(self, k: str) { } }", "impl int { fun twice(self) { } }\nfun f() { }", "int32", "twice")[Some([Type.TInt(32, true)])]
+#test("impl int { fun twice(self, k: str) { } }", "fun f() { }", "int32", "twice")[Some([Type.TInt(32, true), Type.TStr])]
+#test("impl int { fun twice(self, k: str) { } }", "fun f() { }", "int32", "thrice")[None]
+fun reached_apart(lib: str, src: str, key: str, name: str) -> Option<[Type]> {
+    let decls = parsed_decls(src, FIRST_ID)
+    let c = standing(checked_apart(lib, src), decls[decls.len() - 1])
+    return match c.reached_method(key, name) { Some(sig) => Some(sig.params), None => None }
 }
 
 // The declaration each error of `src` is reported in, counted from 0: its file
 // is the error's.
-#test("struct Z { }\ntypealias A = nope")[[1]]
-#test("fun g() { }\nstruct P { x: nope }")[[1]]
-#test("fun g() { }\nenum E { X(nope) }")[[1]]
-#test("fun g() { }\nfun f(x: nope) { }")[[1]]
-#test("fun g() { }\nstruct A { a: A }")[[1]]
-#test("fun g() { }\nenum E { X }\nstruct A { a: (int, A) }")[[2]]
-#test("fun g() { }\ntrait T { fun m(self, a: nope) }")[[1]]
-#test("fun g() { }\nimpl Nope for int { }")[[1]]
-#test("fun g() { }\nfun f<T: Nope>() { }")[[1]]
-#test("fun g() { }\n#derive(Eq)\nstruct P { x: () -> int }")[[1]]
-#test("fun g() { }\nconst A: int = 1 / 0")[[1]]
-#test("fun g() -> int { return B }\nconst A: int = 1\nconst B: int = 1 / 0")[[2]]
-#test("fun g() { }\nfun f() { g(1) }")[[1]]
-#test("struct P { }\nimpl P { fun a(self) { nope() } }")[[1]]
-#test("fun g() { }\n#nope\nfun f() { }")[[1]]
-#test("fun f() { }\nstruct Z { }\nfun f() { }")[[2]]
+#test("struct Z { }\ntypealias A = nope\nfun last() { }")[[1]]
+#test("fun g() { }\nstruct P { x: nope }\nfun last() { }")[[1]]
+#test("fun g() { }\nenum E { X(nope) }\nfun last() { }")[[1]]
+#test("fun g() { }\nfun f(x: nope) { }\nfun last() { }")[[1]]
+#test("fun g() { }\nstruct A { a: A }\nfun last() { }")[[1]]
+#test("fun g() { }\nenum E { X }\nstruct A { a: (int, A) }\nfun last() { }")[[2]]
+#test("fun g() { }\ntrait T { fun m(self, a: nope) }\nfun last() { }")[[1]]
+#test("fun g() { }\nimpl Nope for int { }\nfun last() { }")[[1]]
+#test("fun g() { }\nfun f<T: Nope>() { }\nfun last() { }")[[1]]
+#test("fun g() { }\n#derive(Eq)\nstruct P { x: () -> int }\nfun last() { }")[[1]]
+#test("fun g() { }\nconst A: int = 1 / 0\nfun last() { }")[[1]]
+#test("fun g() -> int { return B }\nconst A: int = 1\nconst B: int = 1 / 0\nfun last() { }")[[2]]
+#test("fun g() { }\nfun f() { g(1) }\nfun last() { }")[[1]]
+#test("struct P { }\nimpl P { fun a(self) { nope() } }\nfun last() { }")[[1]]
+#test("fun g() { }\n#nope\nfun f() { }\nfun last() { }")[[1]]
+#test("fun f() { }\nstruct Z { }\nfun f() { }\nfun last() { }")[[2]]
 fun blamed(src: str) -> [int32] {
     let decls = parsed_decls(src, FIRST_ID)
     return checked(decls, no_lazy_bodies()).errs.map<int32>((e) => decls.position((d) => d.id == e.decl).unwrap_or(-1))
 }
 
-// The type the back ends find for the literal `e` once it is read where a
-// `want` is expected.
+// The type the back ends find for the literal `e` once its context gives it
+// `want`, as the other operand does: read again, not by `infer`.
 #test("2.5", Some(Type.TFloat(32)))[Some(Type.TFloat(32))]
 #test("2.5", None)[Some(Type.TFloat(64))]
 #test("5", Some(Type.TInt(8, false)))[Some(Type.TInt(8, false))]
+#test("'a'", Some(Type.TInt(8, false)))[Some(Type.TInt(8, false))]
 fun recorded(e: str, want: Option<Type>) -> Option<Type> {
     var c = checker_on("")
     let x = expr_of(e)
-    let _ = c.infer(x, want)
+    let _ = if e.contains(".") { c.infer_float_lit(x, want) } else { c.infer_int_lit(x, want) }
     return c.resolved.get(x.id)
+}
+
+// What `fill_in` puts in the place of `e` at the end of `src`: "a lambda", "a
+// call", "" for nothing.
+#test("fun g(a: int, b: int) { }\nfun f() { }", "g(b: 1, a: 2)")["a call"]
+#test("fun g(a: int, b: int) { }\nfun f() { }", "g(1, 2)")[""]
+#test("fun g(k: () -> int) { }\nfun f() { }", "g { 1 }")["a lambda"]
+#test("fun g(k: [int]) { }\nfun f() { }", "g { 1 }")["a call"]
+#test("enum E { V(int) }\nfun g(k: (int) -> E) { }\nfun f() { }", "g(E.V)")["a lambda"]
+fun stands_for(src: str, e: str) -> str {
+    var c = at_end(src)
+    let x = expr_of(e)
+    let _ = c.infer(x, None)
+    var at = x
+    if let ExprKind.Call(_, args, _) = x.kind { if !c.rewrites.contains(x.id) && args.len() > 0 { at = args[args.len() - 1] } }
+    let Some(to) = c.rewrites.get(at.id) else { return "" }
+    return match to.kind { ExprKind.Lambda(_, _, _, _) => "a lambda", ExprKind.Call(_, _, _) => "a call", _ => "?" }
 }
 
 // The method that runs the operator `e` at the end of `src` (`op_sites`).
@@ -15615,6 +15648,21 @@ fun before_phase(src: str, phase: int32) -> Checker {
 fun folded(src: str) -> Option<CV> {
     let c = checker_on(src)
     return c.const_values.get(c.const_decls[0].name)
+}
+
+// A program sees the methods of a module it doesn't import where every program
+// has that module: std.str's, and the prelude's.
+#test
+fun an_implicit_module_is_seen_everywhere() {
+    var c = checked_apart("fun g() { }", "fun f() { }")
+    assert(!c.sees(1, 0), "not imported")
+    c.std_impls[0] = DeclOrigin { module: "std.x", path: "x.my", implicit: false, lazy: true }
+    assert(!c.sees(1, 0), "a module of std is imported, too")
+    c.std_impls[0] = DeclOrigin { module: "std.x", path: "x.my", implicit: true, lazy: true }
+    assert(c.sees(1, 0), "but for an implicit one")
+    c.std_impls = [:]
+    c.prelude_from = 0
+    assert(c.sees(1, 0), "the prelude")
 }
 
 #test
