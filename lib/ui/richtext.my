@@ -21,8 +21,8 @@ from std.linalg.matrix32 import Mat3, mat3, translation2d, scaling2d
 import std.unicode as unicode
 import std.list as list_m
 from .geometry import Rect, Size, Proposal, rect, size, num
-from .theme import Color, Font
-from .view import View, Kind, Env, Role, Action, no_action, view_of, zstack, on_tint
+from .theme import Color, Font, light
+from .view import View, Kind, Env, Role, Action, no_action, view_of, zstack, on_tint, env
 from std.window import Event, Key
 from .layout import Engine, Node, Op, Outline, Handler, bitmap_scale
 from .element import Matcher
@@ -36,11 +36,11 @@ from .local import slot_write
 from std.data.json import Json, ToJson, FromJson
 from .markdown import PageTree
 from .events import Interaction, hit, find, EditCommand
-from .fonts import is_monospaced
+from .fonts import Typeface, is_monospaced, typeface
 
 // Glyphs laid out by std.font, drawn with their layout's top left corner at
 // `(x, y)` points (internal; `Op.Glyphs`). `layout` is at the device's
-// scale `scale`, in the family's face number `face` (`Typeface.styled`);
+// scale `scale`, in the face number `face` (`Typeface.number_of`);
 // `bold` draws them again that many device pixels to the right (a
 // bold without its face), `slant` shears them (an italic: x moved by
 // `slant` times the height above the baseline). `text` is what the bitmap
@@ -101,14 +101,14 @@ impl Painter {
             self.canvas.text_bitmap(g.text, (g.x * k).round() as int, (g.y * k).round() as int, g.color, ((g.layout.px as float) / 10.0).round().max(1.0) as int)
             return
         }
-        let ci = if g.face < self.cache.len() { g.face } else { 0 }
         if g.slant != 0.0 {
-            let f = self.face_at(g.face).unwrap_or(regular)
+            let own = self.face_at(g.face).unwrap_or(regular)
             let clip = self.canvas.clip_bounds()
-            let s = f.scale(g.layout.px)
             let sh = shear(g.slant as float32)
             let strikes = if g.bold > 0.0 { [0.0f32, g.bold as float32] } else { [0.0f32] }
             for p in g.layout.glyphs {
+                let f = own.face(p.face)
+                let s = f.scale(g.layout.px)
                 let Some(o) = f.outline(p.glyph) else {
                     continue
                 }
@@ -122,19 +122,37 @@ impl Painter {
             }
             return
         }
-        if self.cache.len() == 0 {
+        self.paint_text(g.layout, g.face, x, y, g.bold as float32, paint)
+    }
+
+    // The layout `l` in the face number `number`, its corner at the pixel
+    // `(x, y)`, and again `strike` pixels to the right when that isn't 0. The
+    // fonts behind a family are regular ones: their characters in a bold
+    // text are drawn twice too.
+    priv fun paint_text(var self, l: font.TextLayout, number: int, x: float32, y: float32, strike: float32, paint: Paint) {
+        let at = self.cache_of(number)
+        if at < 0 {
             return
         }
-        self.load_face(ci)
-        let ms = self.cache[ci].masks(g.layout, x, y)
-        self.canvas.fill_masks(ms, paint)
-        if g.bold > 0.0 {
-            let more = self.cache[ci].masks(g.layout, x + (g.bold as float32), y)
-            self.canvas.fill_masks(more, paint)
+        self.canvas.fill_masks(self.cache[at].masks(l, x, y), paint)
+        if strike > 0.0f32 {
+            self.canvas.fill_masks(self.cache[at].masks(l, x + strike, y), paint)
+        } else if number % 2 == 1 && l.glyphs.any((p) => p.face > 0) {
+            var others = l
+            others.glyphs = l.glyphs.filter((p) => p.face > 0)
+            self.canvas.fill_masks(self.cache[at].masks(others, x + (strike_of(l.px as float) as float32), y), paint)
         }
     }
 }
 
+
+// How many pixels to the right text of `px` pixels is drawn again to look
+// bold.
+#test(44.0)[2.0]
+#test(11.0)[0.6]
+pub fun strike_of(px: float) -> float {
+    return (px / 22.0).max(0.6)
+}
 
 // ---- spans -------------------------------------------------------------
 
@@ -410,18 +428,42 @@ pub fun run_layout_of(face: Option<font.Font>, text: str, px: float, k: float, m
     }
 }
 
+// Whether the span `sp` is bold: it says so, or the text around it, or its
+// style in the theme.
+fun is_strong(sp: Span, e: Env) -> bool {
+    return sp.bold || e.is_bold(sp.size.unwrap_or(e.font))
+}
+
+// The family the span `sp` is drawn with: code's, or text's.
+fun family_of(sp: Span, e: Env) -> Typeface {
+    return if sp.code || sp.mono { e.code } else { e.faces }
+}
+
+#test
+fun a_span_s_weight_and_family() {
+    var t = light()
+    t.family.code = "Code"
+    var e = env(t, 1.0, None)
+    var code = typeface(None)
+    code.asked = "code"
+    e = e.with_families([typeface(None), code])
+    assert(is_strong(span("a").bold(), e) && !is_strong(span("a"), e) && is_strong(span("a").font(.Headline), e))
+    e.font = Font.Headline
+    assert(is_strong(span("a"), e) && !is_strong(span("a").font(.Body), e))
+    e.bold = Some(false)
+    assert(!is_strong(span("a"), e) && is_strong(span("a").bold(), e))
+    assert(family_of(span("a"), e).asked == "" && family_of(span("a").code(), e).asked == "code" && family_of(span("a").monospaced(), e).asked == "code")
+}
+
 // What identifies a paragraph's layout: its spans, the width, the theme's
 // sizes, the scale and the font.
 fun para_key(spans: [Span], e: Env, w: Option<float>) -> str {
     var sb = StringBuilder()
     for sp in spans {
         sb.append(sp.text)
-        sb.append(f"\u{1}{span_px(sp, e)}{if sp.mono { "m" } else { "" }}{if sp.bold { "b" } else { "" }}{if sp.italic { "i" } else { "" }}{if ligatures_on(e, sp.code) { "l" } else { "" }}\u{2}")
+        sb.append(f"\u{1}{span_px(sp, e)}{if sp.mono { "m" } else { "" }}{if is_strong(sp, e) { "b" } else { "" }}{if sp.italic { "i" } else { "" }}{if ligatures_on(e, sp.code) { "l" } else { "" }}\u{2}")
     }
-    let family = match e.face {
-        Some(f) => f.family
-        None => "bitmap"
-    }
+    let family = f"{e.faces.stamp()},{e.code.stamp()}"
     let width = match w {
         Some(x) => x
         None => -1.0
@@ -565,17 +607,22 @@ impl Engine {
     // A span's text (or a piece of it) laid out, kept: in the family's
     // face for its style, with its ligatures for code (`ligatures_on`).
     priv fun run_layout(var self, text: str, px: float, sp: Span, e: Env) -> font.TextLayout {
-        let style = e.faces.styled(sp.bold, sp.italic)
-        var face = if style.index == 0 { e.face } else { self.scroll.text.face_of(e.faces, style.index) }
+        let tf = family_of(sp, e)
+        let style = tf.styled(is_strong(sp, e), sp.italic)
+        var face = self.scroll.text.face_of(tf, style.index)
         let liga = ligatures_on(e, sp.code)
         if liga {
             if let Some(f) = face {
-                face = Some(self.scroll.text.code_face(f, e.faces.ligatures))
+                face = Some(self.scroll.text.code_face(f, tf.ligatures))
             }
         }
-        let key = (text, (px * e.scale) as float32, sp.mono, style.index, liga)
+        let key = (text, (px * e.scale) as float32, sp.mono, tf.number_of(style.index), liga)
         if let Some(l) = self.scroll.text.runs.get(key) {
             return l
+        }
+        self.scroll.text.note_families(e)
+        if let Some(f) = face {
+            self.scroll.text.note(tf, f, text)
         }
         let l = run_layout_of(face, text, px, e.scale, sp.mono)
         if self.scroll.text.runs.len() >= RUNS_MOST {
@@ -764,10 +811,11 @@ impl Engine {
                     }
                     for (shown, lay, at) in drawn {
                         var g = glyph_run(shown, lay, at, base - asc, k, col)
-                        let style = e.faces.styled(sp.bold, sp.italic)
-                        g.face = style.index
+                        let tf = family_of(sp, e)
+                        let style = tf.styled(is_strong(sp, e), sp.italic)
+                        g.face = tf.number_of(style.index)
                         if style.strike {
-                            g.bold = (px * k / 22.0).max(0.6)
+                            g.bold = strike_of(px * k)
                         }
                         if style.slant {
                             g.slant = 0.2

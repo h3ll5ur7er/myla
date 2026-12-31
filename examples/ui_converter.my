@@ -175,7 +175,7 @@ async fun passes_the_accessibility_audit() {
 #main
 async fun main() {
     let args = process.args()
-    let o = options().title("Convert").size(420, 200).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
+    let o = options().title("Convert").size(420, 200)
     if args.len() > 1 && args[1] == "show" {
         match await run_with(converter(), (), o, []) {
             Ok(c) => print(f"ended with {c.left} {units(c.quantity).0}")

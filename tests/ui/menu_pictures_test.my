@@ -69,7 +69,7 @@ impl Model<Msg, ()> for Doc {
 
 fun app_of(name: str, k: float, low: bool) -> TestApp<Doc, Msg, ()> {
     let th = if name == "dark" { dark() } else { light() }
-    return ui.test(Doc { size: "Medium", low: low }, ()).size(360, 260).scale(k).theme(th)
+    return ui.test(Doc { size: "Medium", low: low }, ()).typeface(ui.carried()).size(360, 260).scale(k).theme(th)
 }
 
 // The picture painted again whole equals the one the damage gave.

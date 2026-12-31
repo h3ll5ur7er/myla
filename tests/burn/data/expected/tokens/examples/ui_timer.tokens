@@ -1671,11 +1671,6 @@ INT 241 43 "320" int=320 end=241:46
 COMMA 241 46 "," end=241:47
 INT 241 48 "240" int=240 end=241:51
 RPAREN 241 51 ")" end=241:52
-DOT 241 52 "." end=241:53
-IDENT 241 53 "font_file" end=241:62
-LPAREN 241 62 "(" end=241:63
-STRING 241 63 "tests/burn/data/images/fonts/MylaTestSans.ttf" end=241:110
-RPAREN 241 110 ")" end=241:111
 NEWLINE 242 1 "\\n" end=242:1
 IF 242 5 "if" end=242:7
 IDENT 242 8 "args" end=242:12

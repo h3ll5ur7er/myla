@@ -25,7 +25,7 @@ fun pinned(name: str) -> str {
 async fun window(a: App, dark: bool) -> TestApp<App, Msg, ()> {
     var x = a
     x.sidebar.dark = dark
-    return ui.test(x, ()).size(1280, 800).scale(2.0)
+    return ui.test(x, ()).typeface(ui.carried()).size(1280, 800).scale(2.0)
 }
 
 #test

@@ -30,7 +30,9 @@ pub struct Outline {
 }
 
 // Text to draw: its size in points, its box, its colour, the width it
-// wraps at and the lines it may take (0: any).
+// wraps at and the lines it may take (0: any), the number of the face it is
+// drawn with (`Typeface.number_of`), and whether that is struck twice for a
+// bold it isn't.
 #derive(Eq)
 pub struct TextRun {
     priv text: str,
@@ -39,6 +41,8 @@ pub struct TextRun {
     priv color: image.Color,
     priv wrap: float,
     priv lines: int,
+    priv face: int,
+    priv strike: bool,
 }
 
 // A drawing operation, in points (the display list). Plain data: two
@@ -147,7 +151,7 @@ pub struct Engine {
     priv memo: [uint64: Answer],
     keep: bool,
     priv frame: int,
-    priv texts: [(str, float, Option<float>, int, float): Size],
+    priv texts: [(str, float, Option<float>, int, float, int): Size],
     priv nodes: [Node],
     priv focused: int,
     priv fields: [int: FieldState],
@@ -228,6 +232,12 @@ fun env_fp(e: Env) -> uint64 {
         // the locale (MYLA-1635); none, the reference's, keeps the number
         // it had before there were locales
         h = h.add_str(e.lang.tags.join(","))
+    }
+    if let Some(on) = e.bold {
+        h = h.add_bool(on)
+    }
+    for tf in e.families {
+        h = h.add_i32(tf.stamp()).add_str(tf.asked)
     }
     if let Some(f) = e.face {
         h = face_fp(h, f)
@@ -366,6 +376,12 @@ pub fun breaks_words(s: str) -> bool {
 }
 
 impl Engine {
+    // What was measured forgotten: the fonts are others.
+    fun forget_sizes(var self) {
+        self.memo = [:]
+        self.texts = [:]
+    }
+
     // ---- measuring ------------------------------------------------------
 
     // The size of the text `s` in the environment `e`, wrapped at `w`
@@ -373,13 +389,16 @@ impl Engine {
     priv fun text_size(var self, s: str, e: Env, w: Option<float>) -> Size {
         let px = e.theme.size_of(e.font) as float
         let k = e.scale
-        let key = (s, px, w, e.line_limit, k)
+        let style = e.drawn()
+        let key = (s, px, w, e.line_limit, k, e.faces.number_of(style.index))
         if let Some(known) = self.texts.get(key) {
             return known
         }
         var out = size(0.0, 0.0)
-        match e.face {
+        self.scroll.text.note_families(e)
+        match self.scroll.text.face_of(e.faces, style.index) {
             Some(f) => {
+                self.scroll.text.note(e.faces, f, s)
                 var opts = font.layout_options().with_line_height((e.theme.text.line_height as float32) / 100.0f32)
                 if let Some(width) = w {
                     // in prose (a text of several words) a word wider than
@@ -895,7 +914,8 @@ impl Engine {
                 label = s
                 if !env.hidden {
                     let px = th.size_of(env.font) as float
-                    pre.push(Op.Text(TextRun { text: s, px: px, rect: cur, color: th.color(on_tint(fg_role, env)), wrap: cur.width, lines: env.line_limit }))
+                    pre.push(Op.Text(TextRun { text: s, px: px, rect: cur, color: th.color(on_tint(fg_role, env)), wrap: cur.width, lines: env.line_limit,
+                                                   face: env.faces.number_of(env.drawn().index), strike: env.drawn().strike }))
                 }
             }
             Image(img, fit) => {

@@ -25,7 +25,7 @@ fun painted(a: ui.TestApp<Board, BMsg, ()>) -> int {
 #test
 async fun a_drag_repaints_what_its_picture_leaves_and_enters() {
     for k in [1.0, 2.0] {
-        var app = board_app().scale(k)
+        var app = board_app().typeface(ui.carried()).scale(k)
         let first = app.picture()
         let a = app.find(by.id("t1")).rect.center()
         await app.drag_points(a.x, a.y, a.x + 40.0, a.y + 20.0)
@@ -57,20 +57,20 @@ async fun a_drag_repaints_what_its_picture_leaves_and_enters() {
 
 #test
 async fun pictures_of_a_card_in_flight() {
-    var app = board_app().scale(2.0)
+    var app = board_app().typeface(ui.carried()).scale(2.0)
     await app.drag_over(by.id("t1"), by.id("doing"))
     app.expect_picture("pictures/dnd-accepting-2x.png")
-    var refused = board_app().scale(2.0).theme(dark())
+    var refused = board_app().typeface(ui.carried()).scale(2.0).theme(dark())
     await refused.drag_over(by.id("t1"), by.id("done"))
     refused.expect_picture("pictures/dnd-refusing-dark-2x.png")
 }
 
 #test
 async fun pictures_of_a_list_with_its_gap() {
-    var app = lists_app(8).scale(2.0)
+    var app = lists_app(8).typeface(ui.carried()).scale(2.0)
     await app.drag_over_index(by.text("a1"), by.id("left-list"), 4)
     app.expect_picture("pictures/dnd-list-gap-2x.png")
-    var other = lists_app(8).scale(2.0).theme(dark())
+    var other = lists_app(8).typeface(ui.carried()).scale(2.0).theme(dark())
     await other.drag_over_index(by.text("a2"), by.id("right"), 1)
     other.expect_picture("pictures/dnd-list-across-dark-2x.png")
 }

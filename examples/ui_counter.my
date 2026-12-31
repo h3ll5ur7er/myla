@@ -86,7 +86,7 @@ async fun passes_the_accessibility_audit() {
 #main
 async fun main() {
     let args = process.args()
-    let o = options().title("Counter").size(240, 180).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
+    let o = options().title("Counter").size(240, 180)
     if args.len() > 1 && args[1] == "show" {
         match await run_with(Counter { count: 0 }, (), o, []) {
             Ok(c) => print(f"ended at {c.count}")

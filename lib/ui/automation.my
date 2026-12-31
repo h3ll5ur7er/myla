@@ -44,7 +44,6 @@ from .by import Query, matches, query_of
 from .events import Semantic, semantics_of, tree_text
 from .host import commands_of, tree_line, nodes_json, frame_line
 from .preview import Command, scaled, pixels
-from .paint import painter_for
 from .theme import Color
 from .audit import audit_of, finding_json
 
@@ -619,7 +618,7 @@ fun after(ms: int) -> int64 {
 // test driver's actions, done on them.
 fun driver<S: Model<M, D>, M, D>(rt: Runtime<S, M, D>, w: Window) -> TestApp<S, M, D> {
     let k = rt.env.scale
-    return TestApp { rt: rt, theme: rt.env.theme, faces: rt.env.faces,
+    return TestApp { rt: rt, theme: rt.env.theme, faces: rt.env.families[0], named: [], folders: [],
                      width: ((rt.width as float) / k) as int, height: ((rt.height as float) / k) as int, scale: k,
                      clock_ms: 0i64, win: w, bar: system_bar(), served: true }
 }
@@ -806,10 +805,7 @@ async fun take_old<S: Model<M, D>, M, D>(start: Served<S, M, D>, cs: [Command]) 
                 }
             }
             Retheme(t) => {
-                st.rt.env.theme = t
-                st.rt.painter = painter_for(st.rt.width, st.rt.height, st.rt.env.scale, st.rt.env.faces, t.color(Color.Window))
-                st.rt.full = true
-                st.rt.look_dirty = true
+                st.rt.set_theme(t)
             }
             Relocale(tag) => {
                 // another locale, as a preview's panel picks one (MYLA-1643)

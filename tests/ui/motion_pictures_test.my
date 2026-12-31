@@ -80,7 +80,7 @@ impl Model<Msg, ()> for Card {
 }
 
 fun app(k: float) -> TestApp<Card, Msg, ()> {
-    return ui.test(card(), ()).size(330, 300).scale(k)
+    return ui.test(card(), ()).typeface(ui.carried()).size(330, 300).scale(k)
 }
 
 #test

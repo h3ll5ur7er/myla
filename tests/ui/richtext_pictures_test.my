@@ -50,7 +50,7 @@ impl Model<str, ()> for Spans {
 }
 
 fun page(th: Theme, k: float) -> TestApp<Doc, str, ()> {
-    return ui.test(Doc { source: PAGE }, ()).size(360, 560).scale(k).theme(th)
+    return ui.test(Doc { source: PAGE }, ()).typeface(ui.carried()).size(360, 610).scale(k).theme(th)
 }
 
 #test
@@ -79,7 +79,7 @@ fun a_sample_page_dark_1x() {
 
 #test
 fun spans_on_one_baseline_2x() {
-    var a = ui.test(Spans { n: 0 }, ()).size(300, 120).scale(2.0)
+    var a = ui.test(Spans { n: 0 }, ()).typeface(ui.carried()).size(300, 130).scale(2.0)
     a.expect_picture("pictures/rich-spans-2x.png")
 }
 
@@ -93,7 +93,7 @@ async fun scrolling_up_into_rows_not_measured_paints_the_strip_that_comes_in() {
         sb.append(f"ếểệễềờởỡợớếểệễềờởỡợớếểệễềờởỡợớếểệễềờởỡợớ {i}\n\n")
     }
     for k in [1.0, 2.0] {
-        var a = ui.test(Doc { source: sb.build() }, ()).size(320, 240).scale(k)
+        var a = ui.test(Doc { source: sb.build() }, ()).typeface(ui.carried()).size(320, 240).scale(k)
         await a.scroll(by.role(Role.ScrollView), 0.0, 60.0)
         let first = a.picture()
         for step in 0..8 {

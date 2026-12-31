@@ -1388,11 +1388,6 @@ INT 178 45 "420" int=420 end=178:48
 COMMA 178 48 "," end=178:49
 INT 178 50 "200" int=200 end=178:53
 RPAREN 178 53 ")" end=178:54
-DOT 178 54 "." end=178:55
-IDENT 178 55 "font_file" end=178:64
-LPAREN 178 64 "(" end=178:65
-STRING 178 65 "tests/burn/data/images/fonts/MylaTestSans.ttf" end=178:112
-RPAREN 178 112 ")" end=178:113
 NEWLINE 179 1 "\\n" end=179:1
 IF 179 5 "if" end=179:7
 IDENT 179 8 "args" end=179:12

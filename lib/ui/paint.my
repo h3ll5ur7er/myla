@@ -15,6 +15,7 @@ from .view import View, Env
 from .fonts import Typeface, typeface
 from .layout import Node, Op, Outline, TextRun, layout_of, bitmap_scale, breaks_words
 from .controls import lines_path, lines_stroke, lines_bounds
+from .richtext import strike_of
 
 // The glyph cache's limit, in bytes of masks.
 const GLYPHS: int = 4000000
@@ -27,16 +28,15 @@ pub struct Painter {
     canvas: Canvas,
     priv scale: float,
     priv face: Option<font.Font>,
-    priv faces: Typeface,
-    // a glyph cache for each of the family's four faces, by its number
-    // (`Typeface.styled`), the regular face's for one it lacks or that is
-    // still packed (`load_face`); none without a face
+    // the families drawn with, by their number (`FontBook`)
+    priv families: [Typeface],
+    // a glyph cache for each face drawn with so far, and its place in
+    // `cache` by the face's number (`Typeface.number_of`)
     priv cache: [GlyphCache],
+    priv places: [int: int],
     // the packed faces decoded, by number: the layout's (`share`)
     priv decoded: [int: font.Font],
-    // the numbers `load_face` made a cache for
-    priv loaded: [int],
-    priv layouts: [(str, float32, float32, int): TextLayout],
+    priv layouts: [(str, float32, float32, int, int): TextLayout],
     priv shadows: [ShadowKey: draw.Mask],
 }
 
@@ -48,19 +48,13 @@ typealias ShadowKey = (float, float, float, float, float, bool, float, float, fl
 
 // A painter of `width` by `height` pixels at `scale`, cleared to `bg`.
 pub fun painter(width: int, height: int, scale: float, face: Option<font.Font>, bg: image.Color) -> Painter {
-    return painter_for(width, height, scale, typeface(face), bg)
+    return painter_of(width, height, scale, [typeface(face)], bg)
 }
 
-// A painter drawing with the faces `tf`: a glyph cache for each.
-pub fun painter_for(width: int, height: int, scale: float, tf: Typeface, bg: image.Color) -> Painter {
-    var cache: [GlyphCache] = []
-    if let Some(f) = tf.regular {
-        // (None for one still packed: `load_face` puts its cache here)
-        for face in [tf.regular, tf.bold, tf.italic, tf.bold_italic] {
-            cache.push(font.glyph_cache(face.unwrap_or(f)).with_limit(GLYPHS))
-        }
-    }
-    return Painter { canvas: draw.blank(width, height, bg), scale: scale, face: tf.regular, faces: tf, cache: cache, decoded: [:], loaded: [], layouts: [:], shadows: [:] }
+// A painter drawing with a window's families.
+pub fun painter_of(width: int, height: int, scale: float, families: [Typeface], bg: image.Color) -> Painter {
+    return Painter { canvas: draw.blank(width, height, bg), scale: scale, face: families[0].regular, families: families, cache: [], places: [:],
+                     decoded: [:], layouts: [:], shadows: [:] }
 }
 
 impl Painter {
@@ -70,32 +64,36 @@ impl Painter {
         self.decoded = decoded
     }
 
-    // The glyph cache of the face number `index` made for it, if the face is
-    // one the typeface holds packed.
-    priv fun load_face(var self, index: int) {
-        if !self.faces.is_packed(index) || self.loaded.contains(index) {
-            return
+    // The place in `cache` of the glyph cache of the face number `number`,
+    // made when it is first drawn with; -1 without a face.
+    priv fun cache_of(var self, number: int) -> int {
+        if let Some(at) = self.places.get(number) {
+            return at
         }
-        self.loaded.push(index)
-        if let Some(f) = self.face_at(index) {
-            self.cache[index] = font.glyph_cache(f).with_limit(GLYPHS)
+        let Some(f) = self.face_at(number) else {
+            return -1
         }
+        self.cache.push(font.glyph_cache(f).with_limit(GLYPHS))
+        self.places[number] = self.cache.len() - 1
+        return self.cache.len() - 1
     }
 
-    // The face number `index`, decoded once.
-    priv fun face_at(var self, index: int) -> Option<font.Font> {
-        if index == 0 {
+    // The face number `number`, a packed one decoded once; None for one no
+    // family has.
+    priv fun face_at(var self, number: int) -> Option<font.Font> {
+        if number / 4 >= self.families.len() {
             return self.face
         }
-        if self.faces.is_packed(index) && !self.decoded.contains(index) {
-            if let Some(f) = self.faces.face(index) {
-                self.decoded[index] = f
-            }
-        }
-        if let Some(f) = self.decoded.get(index) {
+        if let Some(f) = self.decoded.get(number) {
             return Some(f)
         }
-        return self.faces.face(index)
+        let f = self.families[number / 4].face(number % 4)
+        if let Some(made) = f {
+            if self.families[number / 4].is_packed(number % 4) {
+                self.decoded[number] = made
+            }
+        }
+        return f
     }
 }
 
@@ -456,7 +454,7 @@ impl Painter {
         let k = self.scale
         let px = (run.px * k) as float32
         let wrap = (run.wrap * k + 0.5) as float32
-        let key = (run.text, px, wrap, run.lines)
+        let key = (run.text, px, wrap, run.lines, run.face)
         if let Some(l) = self.layouts.get(key) {
             return l
         }
@@ -520,13 +518,11 @@ impl Painter {
             }
             Stroke(o, w, c) => { self.canvas.stroke(path_of(o, k), draw.stroke_style((w * k) as float32), Paint.Solid(c)) }
             Text(run) => {
-                match self.face {
+                match self.face_at(run.face) {
                     Some(f) => {
                         let l = self.text_layout(f, run)
-                        if self.cache.len() > 0 {
-                            let ms = self.cache[0].masks(l, (run.rect.x * k) as float32, (run.rect.y * k) as float32)
-                            self.canvas.fill_masks(ms, Paint.Solid(run.color))
-                        }
+                        self.paint_text(l, run.face, (run.rect.x * k) as float32, (run.rect.y * k) as float32,
+                                        if run.strike { strike_of(run.px * k) as float32 } else { 0.0f32 }, Paint.Solid(run.color))
                     }
                     None => {
                         self.canvas.text_bitmap(run.text, (run.rect.x * k).round() as int, (run.rect.y * k).round() as int, run.color, bitmap_scale(run.px, k))
@@ -651,7 +647,7 @@ pub fun picture(v: View, width: int, height: int, e: Env) -> Image8 {
     let nodes = layout_of(v, width, height, e)
     let k = e.scale
     let bg = e.theme.color(Color.Window)
-    var p = painter_for(((width as float) * k).round() as int, ((height as float) * k).round() as int, k, e.faces, bg)
+    var p = painter_of(((width as float) * k).round() as int, ((height as float) * k).round() as int, k, e.families, bg)
     p.paint_all(nodes, bg)
     return p.canvas.image
 }

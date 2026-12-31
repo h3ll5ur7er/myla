@@ -51,7 +51,7 @@ impl Model<str, ()> for Notes {
 }
 
 fun notes(n: int, k: float) -> ui.TestApp<Notes, str, ()> {
-    return ui.test(Notes { n: n, selected: "" }, ()).size(240, 220).scale(k)
+    return ui.test(Notes { n: n, selected: "" }, ()).typeface(ui.carried()).size(240, 220).scale(k)
 }
 
 // The blits and the pixels painted at the next frame.

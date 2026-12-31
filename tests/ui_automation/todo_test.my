@@ -134,7 +134,7 @@ async fun a_session_recorded_by_query_replays_at_another_size() {
         // secondary press on Add, a wheel's notch over the count
         "move 150 182", "button left down 150 182", "button left up 150 182", "button left down 150 182",
         "button left up 150 182", "move 337 228", "button left down 337 228", "button left up 337 228",
-        "move 351 74", "button right down 351 74", "button right up 351 74", "move 33 229", "scroll 0 1",
+        "move 351 74", "button right down 351 74", "button right up 351 74", "move 33 238", "scroll 0 1",
         // Clear done
         "move 328 228", "button left down 328 228", "button left up 328 228",
     ]
@@ -155,7 +155,7 @@ async fun a_session_recorded_by_query_replays_at_another_size() {
         again.kill()
     }
     await again.resize(520, 260)
-    expect_eq((await again.find(by.label("Add"))).rect.x, 443.0)
+    expect_eq((await again.find(by.label("Add"))).rect.x, 442.0)
     expect_eq(await again.replay(recorded), 18)
     expect_eq(labels(await again.find_all(by.role(Role.Toggle))), "Write the UI guide")
     expect_eq(await again.close(), 0)

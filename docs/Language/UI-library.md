@@ -74,6 +74,7 @@ async fun main() {
 | `system_frame(yes: bool = true)` | leaves the window's frame in the system's colours instead of the theme's |
 | `title_bar(t: TitleBar)` | who draws the [title bar](#your-own-title-bar): `.System`, `.Drawn` or `.Own` |
 | `font_family(name: str)`, `font_file(path: str)`, `typeface(tf: Typeface)`, `face(f: Font, bold: Option<Font> = None)` | the [font](#fonts) |
+| `named_font(name: str, tf: Typeface)`, `font_folders(folders: [str])` | a font your [theme](#themes) names; where [missing characters and named fonts](#characters-the-font-lacks) are looked for |
 | `motion(m: MotionSetting)` | whether animations run: `.Full`, else each change is at its end at once |
 | `locale(tag: str)`, `messages(domain, make)` | the [language](#translation) |
 | `bridge(f, listening: bool = false)` | an accessibility service of your own |
@@ -347,6 +348,7 @@ view status(ok: bool) {
 | --- | --- |
 | `foreground(c: Color)` | the colour of text and shapes inside |
 | `font(f: Font)` | the size and weight of text inside |
+| `bold(yes: bool = true)` | bold text inside, or with `false` none |
 | `line_limit(n: int)` | at most `n` lines; more is cut with `…` |
 | `background(c: Color)`, `border(c: Color, width: int = 1)` | a colour behind, a line around |
 | `corner_radius(r: int)` | round corners |
@@ -356,7 +358,7 @@ view status(ok: bool) {
 
 **`Color`** names a role, so that it fits light and dark [themes](#themes): `Text`, `SecondaryText`, `Accent`, `OnAccent` (text on the accent colour), `Window`, `Surface` (cards), `Control`, `Border`, `Separator`, `Danger`, `Success`, `Shadow`, `Clear` (nothing). `Rgb(r, g, b)` and `Rgba(r, g, b, a)` are fixed colours, 0 to 255 each.
 
-**`Font`** names a role too: `LargeTitle`, `Title`, `Headline`, `Body`, `Callout`, `Caption`, or `Size(points)`.
+**`Font`** names a role too: `LargeTitle`, `Title`, `Headline`, `Body`, `Callout`, `Caption`, or `Size(points)`. A `Headline` is as large as the `Body` and bold; the others are regular, unless you write `.bold()` or your [theme](#themes) says otherwise.
 
 ### Text with several styles
 
@@ -915,14 +917,16 @@ fun main() {
 | --- | --- |
 | `colors: Colors` | a text such as `#b0261c` for each role: `window`, `surface`, `control`, `text`, `secondary_text`, `accent`, `on_accent`, `border`, `separator`, `danger`, `success`, `shadow` |
 | `text: TextStyles` | sizes in points: `large_title`, `title`, `headline`, `body`, `callout`, `caption`; and `line_height`, a percentage |
+| `weight: Weights` | how heavy each of these six is: 400 is regular, and from 600 on it is bold |
+| `family: Families` | the font families `text` and `code` by name, see [Fonts](#fonts); `""` for the window's own |
 | `spacing: Spacing` | `xs`, `s`, `m`, `l`, `xl` |
 | `radius: Radii` | round corners: `control`, `card` |
 | `control: ControlSizes` | `padding_h`, `padding_v`, `min_height`, `field_width` |
 
 | Function or method | Gives |
 | --- | --- |
-| `theme_to_toml(t: Theme) -> str`, `theme_from_toml(text: str) -> Result<Theme, str>` | as TOML, and back; every key must be there |
-| `t.color(c: Color)`, `t.size_of(f: Font) -> int` | what a role is in this theme: a colour of [[Language/Standard-library/Image]], a size |
+| `theme_to_toml(t: Theme) -> str`, `theme_from_toml(text: str) -> Result<Theme, str>` | as TOML, and back; every key must be there, but the tables `[weight]` and `[family]` may be left out |
+| `t.color(c: Color)`, `t.size_of(f: Font) -> int`, `t.weight_of(f: Font) -> int` | what a role is in this theme: a colour of [[Language/Standard-library/Image]], a size, a weight |
 | `hex(s: str)` | the colour of a text such as `#b0261c`; magenta for a mistake |
 
 The window's frame gets the theme's colours where the system allows it (`frame_colors_of(t)` says which). To draw the title bar as well, see [Your own title bar](#your-own-title-bar).
@@ -933,7 +937,9 @@ The window's frame gets the theme's colours where the system allows it (`frame_c
 
 A size that must hold text should come from the font: `e.text_height(f: Font = .Body, lines: int = 1) -> int` and `e.text_width(s: str, f: Font = .Body) -> int` measure it in points.
 
-(Its other fields are for the library: `face`, `faces`, `button_style`, `styles`, `axis`, `hidden`, `now`, `edit`.)
+`e.is_bold(f: Font) -> bool` says whether text of a style is bold there.
+
+(Its other fields are for the library: `face`, `faces`, `code`, `bold`, `button_style`, `styles`, `axis`, `hidden`, `now`, `edit`.)
 
 ## Fonts
 
@@ -947,11 +953,40 @@ let file = ui.options().font_file("fonts/Mine.ttf")
 
 A name or file that isn't found leaves the font as it was.
 
+A [theme](#themes) can name one family for text and another for code: Markdown's code, `span(…).code()` and `.monospaced()`, and a monospaced editor. `"Myla Mono"` is always there. Other names are fonts that your program brings, or installed ones:
+
+```myla
+import ui
+from ui import light
+
+fun main() {
+    var t = light()
+    t.family.text = "Prose"
+    t.family.code = "Myla Mono"
+    let prose = ui.carried()      // in a real program: the font you bring
+    let o = ui.options().theme(t).named_font("Prose", prose)
+    print(o.theme.family.text)
+}
+// output:
+// Prose
+```
+
+### Characters the font lacks
+
+Myla Mono has no Japanese, Chinese, Korean or Hebrew letters. When a window shows such a character for the first time, the library looks for an installed font that has it, and draws the character with that font from then on. A program that never needs one doesn't look. For Chinese characters the window's [language](#translation) decides whether the Chinese, the Japanese or the Korean form is preferred.
+
+- **On a page** there are no installed fonts. Bring one: `ui.options().typeface(ui.carried().with_fallback([noto]))`, where `noto` is a font of [[Language/Standard-library/Font]]. The same works everywhere, and yours is asked first.
+- **In a test**, and in a window that isn't shown, nothing is looked for, so that it gives the same result on every computer. `font_folders(["tests/fonts"])` names folders to look in.
+- `ui.options().font_folders([])` switches the search off.
+- Only TrueType fonts can be used (`.ttf`, `.ttc`). A character that no font has shows as a box.
+- Hebrew and Arabic are drawn from left to right, so they can't be read as they should.
+
 | Item | Is |
 | --- | --- |
 | `Typeface` | a family: `regular`, `bold`, `italic`, `bold_italic` (each may be missing and is then imitated), `monospaced`, `ligatures` |
 | `typeface(regular, bold = None, italic = None, bold_italic = None, ligatures: [str] = ["calt"]) -> Typeface` | a family from fonts of [[Language/Standard-library/Font]] |
 | `carried() -> Typeface`, `carried_regular()` | the font that comes with the library; keep it, making it takes a moment. `myla_mono()` in `ui.mylamono` is the same |
+| `tf.with_fallback(faces: [Font]) -> Typeface` | the family with other fonts behind it, for the characters it lacks |
 | `file_typeface(path: str) -> Option<Typeface>` | the family in a file (in `ui.app`) |
 | `is_monospaced(f) -> bool` | whether all characters have the same width |
 | `tf.styled(bold: bool, italic: bool) -> Drawn` | the font of a family for a style, and what has to be imitated: `index` (0 regular, 1 bold, 2 italic, 3 bold italic), `strike`, `slant` |
@@ -1250,7 +1285,8 @@ An action on an element goes to its middle, as a user's pointer would. If the po
 | Method | Does |
 | --- | --- |
 | `size(w: int, h: int)`, `scale(k: float)`, `theme(th: Theme)` | the driver with another window; 320 by 240 points unless you change it |
-| `face(f: Font, bold: Option<Font> = None)`, `font_file(path: str)`, `typeface(tf: Typeface)` | the driver with another [font](#fonts); a missing file fails the test |
+| `face(f: Font, bold: Option<Font> = None)`, `font_file(path: str)`, `typeface(tf: Typeface)` | the driver with another [font](#fonts); a missing file fails the test. `typeface(ui.carried())` tests what your users see |
+| `named_font(name: str, tf: Typeface)`, `font_folders(folders: [str])` | fonts for a theme's names and for [missing characters](#characters-the-font-lacks) |
 | `locale(tag: str)`, `messages(domain, make)`, `lang_tag() -> str` | its language |
 | `picture() -> Image8` | the window as a picture |
 | `expect_picture(path: str)` | compares it with a PNG; `path` starts at the folder of the test's file (`pictures/settings.png`), wherever you run the test from. When they differ, the test fails and writes `….new.png` and `….diff.png`. Run it with `MYLA_PIN_PICTURES=1` to accept the new picture, and with `myla test --native`, which is much faster |

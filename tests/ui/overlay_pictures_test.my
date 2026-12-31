@@ -78,7 +78,7 @@ impl Model<Msg, ()> for Form {
 }
 
 fun form(th: Theme, k: float, open: bool, asking: bool) -> TestApp<Form, Msg, ()> {
-    return ui.test(Form { open: open, asking: asking, erase: false, name: "Ada", wifi: true }, ()).size(320, 240).scale(k).theme(th)
+    return ui.test(Form { open: open, asking: asking, erase: false, name: "Ada", wifi: true }, ()).typeface(ui.carried()).size(320, 270).scale(k).theme(th)
 }
 
 fun theme_named(name: str) -> Theme {
@@ -169,7 +169,7 @@ async fun opening_and_closing_a_popover_repaint_what_it_covers() {
         let d = damage_box(a)
         // the popover's box and its shadow, and the button's focus ring: not
         // the whole window
-        t.expect(d.w * d.h < (320.0 * 240.0 * k * k / 3.0) as int)
+        t.expect(d.w * d.h < (320.0 * 270.0 * k * k / 3.0) as int)
         t.expect(d.x <= ((p.x - 1.0) * k) as int && d.y + d.h >= ((p.y + p.height) * k) as int)
         t.expect(same_as_whole(a))
         await a.key(.Escape)
@@ -186,7 +186,7 @@ async fun a_dialog_repaints_the_window_it_dims() {
     let n = a.count(by.role(Role.Dialog))
     let d = damage_box(a)
     t.expect_eq(d.w, 320)
-    t.expect_eq(d.h, 240)
+    t.expect_eq(d.h, 270)
     t.expect(same_as_whole(a))
     await a.key(.Escape)
     t.expect(same_as_whole(a))
