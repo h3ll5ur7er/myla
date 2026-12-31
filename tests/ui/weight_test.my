@@ -124,11 +124,11 @@ fun a_part_s_theme_has_its_own_family() {
         text("above")
         inner
     }
-    var a = ui.test(Page { view: () => part(below().theme(t)) }, ()).typeface(carried()).named_font("prose", two_faces()).size(120, 60)
-    let both = a.picture()
-    assert(both.data != shown(carried(), () => part(below())).data)
-    var top = ui.test(Page { view: () => part(below().hidden().theme(t)) }, ()).typeface(carried()).named_font("prose", two_faces()).size(120, 60)
-    var own = ui.test(Page { view: () => part(below().hidden()) }, ()).typeface(carried()).size(120, 60)
+    let of = (view: () -> View) => {
+        var a = ui.test(Page { view: view }, ()).typeface(carried()).named_font("prose", two_faces()).size(120, 60)
+        return a.picture()
+    }
+    assert(of(() => part(below().theme(t))).data != of(() => part(below())).data)
     // the line above is drawn as ever
-    assert(top.picture().data == own.picture().data)
+    assert(of(() => part(below().hidden().theme(t))).data == of(() => part(below().hidden())).data)
 }
