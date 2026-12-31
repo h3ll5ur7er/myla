@@ -21,7 +21,8 @@ from .layout import Engine, Handler, Op
 from .element import Matcher
 from .textfield import editor_view
 from .events import EditPort
-from .menu import text_menu
+from .menu import text_menu, MenuItemState
+from .overlay import PanelState
 from .lang import Labelled, Label, percent_text
 from .view import labelled, labelled_all
 from .titlebar import TitleBarState, WindowButtonState, WindowButton, MOVES_TAG, window_button_tag
@@ -120,12 +121,16 @@ pub struct Styles {
     // a title bar and its buttons (ui/titlebar.my): None for the usual look
     priv title_bar: Option<(TitleBarState) -> View>,
     priv window_button: Option<(WindowButtonState) -> View>,
+    // menus and panels (ui/menu.my, ui/overlay.my): None for the usual look
+    priv menu_item: Option<(MenuItemState) -> View>,
+    priv palette_row: Option<(MenuItemState) -> View>,
+    priv panel: Option<(PanelState) -> View>,
 }
 
 pub fun default_styles() -> Styles {
     return Styles { toggle: switch_toggle, field: rounded_field, slider: standard_slider, stepper: standard_stepper,
                     picker: segmented_picker, progress: bar_progress, link: underlined_link,
-                    title_bar: None, window_button: None }
+                    title_bar: None, window_button: None, menu_item: None, palette_row: None, panel: None }
 }
 
 // ---- the controls' kinds ---------------------------------------------------
@@ -694,7 +699,7 @@ impl Matcher {
     priv fun look(var self, v: View, eid: int, e: Env) -> View {
         let pressed = self.marks.pressed == eid
         let hovered = self.marks.hovered == eid
-        let focused = self.marks.focused == eid
+        let focused = self.marks.focused == eid || self.overlay.pick == eid
         let enabled = !e.disabled
         let s = e.styles
         match v.kind {

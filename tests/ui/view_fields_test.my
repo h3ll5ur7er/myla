@@ -350,8 +350,7 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
             text_field("Add a label", Binding { value: label, set: (d: str) => action { label = d; refused = "" } })
                 .id("label-field")
                 .frame(width: 160)
-            // SEAM (MYLA-1361): a popover takes the focus and the keys from
-            // the field, so the completions are listed under it
+            // the completions, in the flow under the field
             if offered.len() > 0 {
                 hstack(spacing: 4) {
                     for c in offered {

@@ -417,7 +417,7 @@ impl Interaction {
         }
         for l in self.overlay.layers {
             if l.kind != LayerKind.Tooltip {
-                out.push((WindowPart.Content, if l.modal { l.rect } else { rect(0.0, 0.0, self.frame.width, self.frame.height) }))
+                out.push((WindowPart.Content, if l.modal || l.kind == LayerKind.Quiet { l.rect } else { rect(0.0, 0.0, self.frame.width, self.frame.height) }))
             }
         }
         return out

@@ -130,6 +130,13 @@ async fun priority_type_and_labels_change_their_lines() {
     await t.press(by.id("offer-editor"))
     await t.settle()
     assert(changed(v2, read(root, file)) == ["6: labels: [board, editor]"])
+    // the field kept the focus: typed on, and one taken with the keys
+    await t.type_into(by.id("label-field"), "u")
+    await t.key(.Down)
+    await t.key(.Enter)
+    await t.settle()
+    assert(changed(v2, read(root, file)) == ["6: labels: [board, editor, ui]"])
+    assert(t.find(by.id("label-field")).focused && !t.exists(by.id("completions")))
     // the type left out: its line goes
     await t.press(by.id("type-menu"))
     await t.press(by.within(by.role(Role.Menu), by.label("none")))
