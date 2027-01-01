@@ -33,12 +33,12 @@ impl Model<Msg, ()> for Doc {
             text_editor(cx.bind(self.text, Msg.Edit), placeholder: "Notes")
                 .line_numbers()
                 .id("ed")
-                .frame(height: 110)
+                .frame(height: 146)
             text_editor(cx.bind(self.code, Msg.Code))
                 .monospaced()
                 .wraps(false)
                 .id("code")
-                .frame(height: 64)
+                .frame(height: 74)
         }
         .padding(10)
         .fill(alignment: .TopLeading)
@@ -52,14 +52,14 @@ fun sample() -> Doc {
 }
 
 fun app(th: Theme, k: float) -> TestApp<Doc, Msg, ()> {
-    return ui.test(sample(), ()).size(300, 210).scale(k).theme(th)
+    return ui.test(sample(), ()).typeface(ui.carried()).size(340, 260).scale(k).theme(th)
 }
 
 fun ctrl() -> Modifiers {
     return modifiers(false, true, false, false)
 }
 
-// The caret after "Short", the code editor's caret on its second line.
+// The caret in the second row of the first line, the code editor's caret on its second line.
 async fun caret_in_the_middle(a: TestApp<Doc, Msg, ()>) -> TestApp<Doc, Msg, ()> {
     var b = a
     await b.press(by.id("code"))
@@ -120,7 +120,7 @@ async fun scrolling_moves_pixels_and_paints_what_a_full_repaint_paints() {
         for i in 0..80 {
             lines.push(f"line {i} of the notes")
         }
-        var a = ui.test(Doc { text: lines.join("\n"), code: "" }, ()).size(300, 210).scale(k)
+        var a = ui.test(Doc { text: lines.join("\n"), code: "" }, ()).typeface(ui.carried()).size(340, 260).scale(k)
         let first = a.picture()
         // the pointer over it shows its bar: that frame first
         await a.hover(by.id("ed"))

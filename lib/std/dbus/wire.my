@@ -76,7 +76,7 @@ impl Wire {
     // `v` marshalled, `depth` containers deep: an error for what the
     // protocol can't carry.
     fun value(var self, v: Value, depth: int) -> Result<(), str> {
-        if depth > MAX_DEPTH {
+        if depth >= MAX_DEPTH && is_container(v) {
             return Err("values nested too deeply")
         }
         match v {
@@ -191,6 +191,22 @@ impl Wire {
         }
         self.set_u32(at, n as uint32)
         return Ok(())
+    }
+}
+
+// Whether `v` holds other values, if only as its type says (an empty array):
+// one level of the nesting that `MAX_DEPTH` limits.
+#test(Value.Str("a"))[false]
+#test(Value.Fd(3u32))[false]
+#test(Value.Bytes([]))[true]
+#test(Value.Array("s", []))[true]
+#test(Value.Dict("s", "v", []))[true]
+#test(Value.Struct([Value.Byte(1u8)]))[true]
+#test(Value.Variant(Value.Byte(1u8)))[true]
+fun is_container(v: Value) -> bool {
+    return match v {
+        Bytes(_) | Array(_, _) | Dict(_, _, _) | Struct(_) | Variant(_) => true
+        _ => false
     }
 }
 

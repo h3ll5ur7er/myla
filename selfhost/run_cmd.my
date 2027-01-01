@@ -5,7 +5,9 @@
 // The program is built as `myla build --checked` builds it (integer overflow
 // traps, as under the interpreter, D175) into a cache, and run with the
 // arguments (its `args()[0]` the file as written, as the interpreter gives
-// it), this process's standard streams, and its exit status passed on.
+// it), this process's standard streams, and its exit status passed on. A
+// runtime error shows its source line, which the build put in the program
+// (codegen.my's `quote_sources`, MYLA-1201).
 //
 // The cache: a directory per program under a root (`user_cache_root`, or a
 // project's `build/run/`), named after the file and a hash of what the build
@@ -23,11 +25,11 @@
 // interpreted, after a line on stderr that says so; so is it when the cache
 // can't be written.
 
-from std.fs import exists, is_dir, list_dir, make_dir_all, write_to_file, read_to_string, remove_dir_all, remove_file, rename, metadata, read_link, canonical, current_dir, temp_root
+from std.fs import exists, is_dir, list_dir, make_dir_all, write_to_file, read_to_string, remove_dir_all, remove_file, rename, metadata, read_link, canonical, current_dir, temp_root, cache_dir
 from std.io import eprintln, write
 from std.process import args, env, exit, command, Stdio, ExitStatus
 from std.time import now_ns
-from std.platform import heap_huge_pages
+from std.platform import heap_huge_pages, become_program
 import std.hash as hash
 import std.signal as signal
 from .loader import LoadOptions
@@ -44,7 +46,7 @@ const MANIFEST_HEAD: str = "myla run cache 1"
 // `myla run <file> [args]` (and a project's `myla run`, whose cache is the
 // project's `build/run`): the program built into the cache under `root`
 // unless it holds it already, then run; its exit status, or the process
-// ends as the program did.
+// becomes the program (`run_program`).
 pub fun cmd_run(file: str, opts: LoadOptions, prog_args: [str], root: str) -> int32 {
     return match cached_build(file, opts, root, "") {
         Built.Program(program) => run_program(program, file, prog_args),
@@ -107,7 +109,7 @@ pub fun cached_build(file: str, opts: LoadOptions, root: str, variant: str) -> B
     heap_huge_pages()
     // compiled before the cache is touched: a program with an error leaves
     // nothing there
-    let c = match compile_program(file, opts, false, true, target) {
+    let c = match compile_program(file, opts, false, true, true, target) {
         Ok(c) => c,
         Err(e) => {
             eprintln(e)
@@ -146,20 +148,13 @@ pub fun cached_build(file: str, opts: LoadOptions, root: str, variant: str) -> B
     return Built.Program(program)
 }
 
-// The cache root of a single file's programs: `%LOCALAPPDATA%\myla\run` on
-// Windows, else `$XDG_CACHE_HOME/myla/run` or `$HOME/.cache/myla/run`; the
-// temporary directory's `myla-cache/run` without them.
+// The cache root of a single file's programs: `myla/run` in the user's cache
+// directory, or `myla-cache/run` in the temporary one where there is none.
 pub fun user_cache_root() -> str {
-    if WINDOWS {
-        let local = env_or("LOCALAPPDATA")
-        if local != "" { return join(join(local, "myla"), "run") }
-    } else {
-        let xdg = env_or("XDG_CACHE_HOME")
-        if xdg != "" && xdg[0] == '/' { return join(join(xdg, "myla"), "run") }
-        let home = env_or("HOME")
-        if home != "" { return join(join(join(home, ".cache"), "myla"), "run") }
+    return match cache_dir() {
+        Some(dir) => join(join(dir, "myla"), "run"),
+        None => join(join(temp_root(), "myla-cache"), "run"),
     }
-    return join(join(temp_root(), "myla-cache"), "run")
 }
 
 // The environment variable `name`, "" when it isn't set.
@@ -444,17 +439,23 @@ fun run_program_then(program: str, file: str, prog_args: [str], scratch: str) ->
 }
 
 // The built program run with the arguments, `file` its `args()[0]`, on this
-// process's standard streams; the process ends as it did.
+// process's standard streams. This process becomes the program where the
+// system can (Linux): whoever started `myla run` then has the program itself,
+// so a signal sent to it, by a terminal, `kill` or `timeout`, reaches the
+// program once, and its end is the program's (MYLA-1200). Elsewhere, or when
+// that failed, the program is a child, waited for (`run_status`).
 fun run_program(program: str, file: str, prog_args: [str]) -> int32 {
-    exit(run_status(program, file, prog_args))
-    return 0
+    var argv = [file]
+    argv.extend(prog_args)
+    let failed = become_program(program, argv)
+    return run_status(program, file, prog_args)
 }
 
-// The built program run (`run_program`): its exit status. The interrupt and
-// the terminate signal are caught meanwhile, so that this process waits
-// for the program, which gets a terminal's Ctrl-C itself and may catch it;
-// one that a signal ended ends this process with that signal again
-// (`end_by_signal`), as the interpreter would have ended.
+// The built program run as a child: its exit status. The interrupt and the
+// terminate signal are caught meanwhile, so that this process waits for the
+// program, which gets a console's Ctrl-C or close event itself and may catch
+// it; one that a signal ended gives the status a shell gives it, 128 and the
+// signal's number.
 fun run_status(program: str, file: str, prog_args: [str]) -> int32 {
     var c = command(program).stdin_from(Stdio.Inherit).stdout_from(Stdio.Inherit).stderr_from(Stdio.Inherit)
     c.argv[0] = file
@@ -474,28 +475,10 @@ fun run_status(program: str, file: str, prog_args: [str]) -> int32 {
     }
     return match status {
         Ok(ExitStatus.Exited(code)) => code,
-        Ok(ExitStatus.Signaled(sig)) => end_by_signal(sig),
+        Ok(ExitStatus.Signaled(sig)) => 128 + sig,
         Err(e) => {
             eprintln("myla: cannot wait for the program")
             1
         },
     }
-}
-
-// This process ended by the signal `sig`, as the program was; where that
-// can't be done, the status a shell gives a program it ended, 128 + `sig`.
-#allow(primitive)
-fun end_by_signal(sig: int32) -> int32 {
-    match read_link("/proc/self") {
-        Ok(pid) => {
-            var n = 0
-            for ch in pid {
-                if ch < '0' || ch > '9' { return 128 + sig }
-                n = n * 10 + (ch - '0')
-            }
-            if n > 0 { __kill(n, sig) }
-        },
-        Err(e) => {},
-    }
-    return 128 + sig
 }

@@ -190,7 +190,7 @@ impl Matcher {
         var counted = spec
         counted.count = found.len()
         var out = v
-        out.kind = Kind.Layer(LayerSpec.Palette(counted), [kids[0], panel(content)])
+        out.kind = Kind.Layer(LayerSpec.Palette(counted), [kids[0], panel(content, .Palette)])
         return out
     }
 }
@@ -209,6 +209,7 @@ fun row_marked(given: View, chord: str, lit: bool) -> View {
         var t = it
         t.chord = chord
         t.lit = lit
+        t.row = true
         v.kind = Kind.Layer(LayerSpec.Item(t), look)
     }
     return v

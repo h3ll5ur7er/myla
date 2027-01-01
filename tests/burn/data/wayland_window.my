@@ -6,10 +6,13 @@
 // number of the picture; F1 shows one of which only a square changed. The
 // top 30 pixels move the window, its corner at the bottom right resizes it.
 import std.window as window
-from std.window import Window, Event, WindowRequest, WindowEdge, Key, Button, Cursor, TextInput
+from std.window import Window, Event, WindowRequest, WindowEdge, Key, Button, Cursor, CursorImage, TextInput
 import std.image as image
 from std.image import Rect, Image8, Layout
 import std.process as process
+import std.bytes as bytes
+import std.encoding as encoding
+import std.time as time
 
 fun paint(img: Image8, r: Rect, n: int) -> Image8 {
     var out = img
@@ -24,6 +27,12 @@ fun paint(img: Image8, r: Rect, n: int) -> Image8 {
     return out
 }
 
+// The thread kept for `ms` milliseconds.
+async fun hog(ms: int) {
+    let end = time.now_ms() + (ms as int64)
+    while time.now_ms() < end {}
+}
+
 fun said(r: Result<str, window.WindowError>) -> str {
     return match r {
         Ok(t) => if t.len() > 60 { f"{t.len()} bytes" } else { f"'{t}'" }
@@ -35,6 +44,8 @@ fun said(r: Result<str, window.WindowError>) -> str {
 async fun main() {
     let args = process.args()
     let framed = args.len() < 2 || args[1] != "bare"
+    // whether the keys try the pointer and the clipboard's formats instead
+    let more = args.len() > 1 && args[1] == "more"
     var w = match window.open("Fenster", 200, 120, framed: framed) {
         Ok(w) => w
         Err(e) => {
@@ -69,6 +80,41 @@ async fun main() {
                     w.request(WindowRequest.Resize(WindowEdge.BottomRight))
                 } else if y < 30.0 {
                     w.request(WindowRequest.Move)
+                }
+            }
+            Key(Key.F(k), _, true) if more => {
+                match k {
+                    1 => w.set_cursor(Cursor.Hidden)
+                    2 | 3 => {
+                        // half of it clear, in two colours
+                        var img = image.new<uint8>(6, 4, Layout.Rgba, 0u8)
+                        for i in 0..12 {
+                            img.data[i * 4] = (k * 50) as uint8
+                            img.data[i * 4 + 3] = 255u8
+                        }
+                        w.set_cursor(Cursor.Picture(CursorImage { image: img, x: 4, y: 2 }))
+                    }
+                    4 => w.set_cursor(Cursor.Hand)
+                    5 => {
+                        let r = await w.set_clipboard_data([("image/png", [1u8, 0u8, 255u8]), ("text/plain", bytes.from_str("ö"))])
+                    }
+                    6 => {
+                        let names = (await w.clipboard_formats()).expect("no formats")
+                        print(f"formats {names.join(" ")}")
+                        for f in ["image/png", "text/html"] {
+                            match await w.clipboard_data(f) {
+                                Ok(Some(b)) => print(f"{f} {encoding.hex_encode(b)}")
+                                Ok(None) => print(f"{f} none")
+                                Err(e) => print(f"{f} {e}")
+                            }
+                        }
+                    }
+                    7 => {
+                        async let h = hog(2600)
+                        print(f"clipboard {said(await w.clipboard())}")
+                        await h
+                    }
+                    _ => {}
                 }
             }
             Key(Key.F(k), _, true) => {

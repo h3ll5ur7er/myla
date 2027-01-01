@@ -16,12 +16,14 @@ from .geometry import Rect, Point, Proposal, Alignment, rect, size, Size, aligne
 from .theme import Color
 from .view import action_of_parts, View, Kind, Mod, Env, Action, Role, ButtonState, AccessState, ValueRange, state_bit, no_action, view_of, toggle_of, field_of, slider_of, text, rectangle, rounded, capsule, circle, hstack, vstack, zstack, spacer, empty, with_env
 from .binding import Binding
+from .local import local
 from .motion import Animation, FRAME_NS
 from .layout import Engine, Handler, Op
 from .element import Matcher
 from .textfield import editor_view
 from .events import EditPort
-from .menu import text_menu
+from .menu import text_menu, MenuItemState
+from .overlay import PanelState
 from .lang import Labelled, Label, percent_text
 from .view import labelled, labelled_all
 from .titlebar import TitleBarState, WindowButtonState, WindowButton, MOVES_TAG, window_button_tag
@@ -107,6 +109,17 @@ pub struct LinkState {
     enabled: bool,
 }
 
+// A disclosure's state, for the look of what is pressed: its label, whether
+// its content shows, and the element's marks.
+pub struct DisclosureState {
+    label: View,
+    open: bool,
+    pressed: bool,
+    hovered: bool,
+    focused: bool,
+    enabled: bool,
+}
+
 // The styles in effect for a subtree, a function a control (internal: set
 // them with `.toggle_style(f)` and the like).
 pub struct Styles {
@@ -117,24 +130,29 @@ pub struct Styles {
     priv picker: (PickerState) -> View,
     priv progress: (ProgressState) -> View,
     priv link: (LinkState) -> View,
+    priv disclosure: (DisclosureState) -> View,
     // a title bar and its buttons (ui/titlebar.my): None for the usual look
     priv title_bar: Option<(TitleBarState) -> View>,
     priv window_button: Option<(WindowButtonState) -> View>,
+    // menus and panels (ui/menu.my, ui/overlay.my): None for the usual look
+    priv menu_item: Option<(MenuItemState) -> View>,
+    priv palette_row: Option<(MenuItemState) -> View>,
+    priv panel: Option<(PanelState) -> View>,
 }
 
 pub fun default_styles() -> Styles {
     return Styles { toggle: switch_toggle, field: rounded_field, slider: standard_slider, stepper: standard_stepper,
-                    picker: segmented_picker, progress: bar_progress, link: underlined_link,
-                    title_bar: None, window_button: None }
+                    picker: segmented_picker, progress: bar_progress, link: underlined_link, disclosure: standard_disclosure,
+                    title_bar: None, window_button: None, menu_item: None, palette_row: None, panel: None }
 }
 
 // ---- the controls' kinds ---------------------------------------------------
 
 // A shape drawn with lines (a check mark, a minus, a plus, a cross, a
-// square, two squares over each other) in the foreground colour, scaled to
+// square, two squares over each other, a corner that points right or down) in the foreground colour, scaled to
 // its box.
 #derive(Eq, Hash)
-pub enum MarkShape { Check, Minus, Plus, Cross, Square, Squares }
+pub enum MarkShape { Check, Minus, Plus, Cross, Square, Squares, Right, Down }
 
 // A stepper's settings.
 pub struct StepperSpec {
@@ -166,6 +184,8 @@ pub enum Ctl {
     Picker(PickerSpec)
     Progress(Option<float>, str)
     Link(str, Action)
+    // a disclosure's label, whether it is open, what a press does
+    Disclosure(View, bool, Action)
     Clicks(Action)
     Pointer(Cursor)
     // `.focused(b)`: the binding's value, its writes of true and false
@@ -199,6 +219,9 @@ pub const CLICKS_TAG: str = "on_double_click"
 // The tag of `.focused`'s wrapper, which the semantic tree passes over.
 pub const FOCUS_TAG: str = "focus_binding"
 
+// The tag of what opens and closes a disclosure.
+pub const DISCLOSURE_TAG: str = "disclosure_button"
+
 pub fun control_tag(c: Ctl) -> str {
     return match c {
         Editor(_, _, _) => "editor"
@@ -209,6 +232,7 @@ pub fun control_tag(c: Ctl) -> str {
         Picker(_) => "picker"
         Progress(_, _) => "progress"
         Link(_, _) => "link"
+        Disclosure(_, _, _) => DISCLOSURE_TAG
         Clicks(_) => CLICKS_TAG
         Pointer(_) => CURSOR_TAG
         Focus(_, _, _) => FOCUS_TAG
@@ -225,6 +249,7 @@ pub fun control_text(c: Ctl) -> str {
         Picker(p) => p.label
         Progress(_, l) => l
         Link(l, _) => l
+        Disclosure(l, _, _) => l.text_content()
         _ => ""
     }
 }
@@ -319,8 +344,36 @@ pub fun link<L: Labelled>(title: L, action: Action) -> View {
     return labelled(title, (s: str) => view_of(Kind.Control(Ctl.Link(s, action), [])))
 }
 
-// A check mark, a minus, a plus, a cross or a square, drawn with lines in
-// the foreground colour across its box.
+// A title that shows and hides the views under it. Whether they show is the
+// view's own state: `open` at first, and again after the view has been gone.
+pub fun disclosure<L: Labelled>(title: L, open: bool = false, children: [View] = []) -> View {
+    return local("disclosure", open) { (b) =>
+        disclosed(labelled(title, (s: str) => disclosure_button(text(s), b)), b.value, children)
+    }
+}
+
+// A disclosure with a label of its own whose state is the binding's: the
+// program can open and close it.
+pub fun disclosure_view(label: View, open: Binding<bool>, children: [View] = []) -> View {
+    return disclosed(disclosure_button(label, open), open.value, children)
+}
+
+fun disclosure_button(label: View, open: Binding<bool>) -> View {
+    return view_of(Kind.Control(Ctl.Disclosure(label, open.value, open.set(!open.value)), []))
+}
+
+// `head`, and the views under it while they show.
+fun disclosed(head: View, open: bool, children: [View]) -> View {
+    return vstack(spacing: 4, alignment: .Leading) {
+        head
+        if open {
+            vstack(alignment: .Leading, children: children)
+        }
+    }
+}
+
+// A check mark, a minus, a plus, a cross, a square or a corner, drawn with
+// lines in the foreground colour across its box.
 pub fun mark(shape: MarkShape) -> View {
     return view_of(Kind.Control(Ctl.Mark(shape), []))
 }
@@ -433,6 +486,14 @@ impl View {
         return styled(self, (s: Styles) => {
             var o = s
             o.link = f
+            return o
+        })
+    }
+
+    fun disclosure_style(self, f: (DisclosureState) -> View) -> View {
+        return styled(self, (s: Styles) => {
+            var o = s
+            o.disclosure = f
             return o
         })
     }
@@ -656,6 +717,19 @@ pub fun underlined_link(s: LinkState) -> View {
     return faded(focus_ring(s.label.foreground(col).overlay(alignment: .Bottom) { line }, s.focused, 2), s.enabled)
 }
 
+// The default look of a disclosure: a mark that points down while the
+// content shows, else right, and the label.
+pub fun standard_disclosure(s: DisclosureState) -> View {
+    let row = hstack(spacing: 4) {
+        mark(if s.open { MarkShape.Down } else { MarkShape.Right })
+            .foreground(if s.hovered || s.pressed { Color.Text } else { Color.SecondaryText })
+            .frame(width: 14, height: 14)
+        s.label
+    }
+    .padding(h: 2, v: 1)
+    return with_env((e) => faded(focus_ring(row, s.focused, e.theme.radius.control), s.enabled))
+}
+
 // ---- matching: a control's look from its state ------------------------------
 
 // The period of an indeterminate progress bar's back and forth, ns.
@@ -694,7 +768,7 @@ impl Matcher {
     priv fun look(var self, v: View, eid: int, e: Env) -> View {
         let pressed = self.marks.pressed == eid
         let hovered = self.marks.hovered == eid
-        let focused = self.marks.focused == eid
+        let focused = self.marks.focused == eid || self.overlay.pick == eid
         let enabled = !e.disabled
         let s = e.styles
         match v.kind {
@@ -745,6 +819,16 @@ impl Matcher {
                     Link(l, _) => {
                         let f = s.link
                         return v.with_children([f(LinkState { label: text(l), pressed: pressed, hovered: hovered, focused: focused, enabled: enabled })])
+                    }
+                    Disclosure(given, open, act) => {
+                        let f = s.disclosure
+                        // a message in the label made text now: its name is read
+                        // from it
+                        let label = self.said_made(given, e)
+                        var out = v
+                        out.kind = Kind.Control(Ctl.Disclosure(label, open, act), [])
+                        return out.with_children([f(DisclosureState { label: label, open: open, pressed: pressed, hovered: hovered, focused: focused,
+                                                                      enabled: enabled })])
                     }
                     _ => { return v }
                 }
@@ -842,6 +926,18 @@ fun picker_keys(p: PickerSpec) -> (Key, Modifiers) -> [Action] {
     }
 }
 
+// The lines of a tree's or a disclosure's mark in the box `r`: a corner that
+// points down (`open`) or right.
+pub fun corner_points(r: Rect, open: bool) -> [Point] {
+    let c = r.center()
+    let d = (r.width.min(r.height)) * 0.22
+    return if open {
+        [Point { x: c.x - d * 1.4, y: c.y - d * 0.7 }, Point { x: c.x, y: c.y + d * 0.7 }, Point { x: c.x + d * 1.4, y: c.y - d * 0.7 }]
+    } else {
+        [Point { x: c.x - d * 0.7, y: c.y - d * 1.4 }, Point { x: c.x + d * 0.7, y: c.y }, Point { x: c.x - d * 0.7, y: c.y + d * 1.4 }]
+    }
+}
+
 // The lines of a mark in a box `r`, as fractions of it.
 fun mark_points(m: MarkShape, r: Rect) -> [[Point]] {
     let at = (fx: float, fy: float) => Point { x: r.x + fx * r.width, y: r.y + fy * r.height }
@@ -853,6 +949,8 @@ fun mark_points(m: MarkShape, r: Rect) -> [[Point]] {
         Square => [[at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0), at(0.0, 0.0)]]
         Squares => [[at(0.0, 0.25), at(0.75, 0.25), at(0.75, 1.0), at(0.0, 1.0), at(0.0, 0.25)],
                     [at(0.25, 0.25), at(0.25, 0.0), at(1.0, 0.0), at(1.0, 0.75), at(0.75, 0.75)]]
+        Right => [corner_points(r, false)]
+        Down => [corner_points(r, true)]
     }
 }
 
@@ -1026,6 +1124,11 @@ impl Engine {
                     Link(l, a) => {
                         self.place_look(kids, e, r, index, depth, clip)
                         return part(Role.Link, l, "", Handler.Tap(a), true)
+                    }
+                    Disclosure(l, open, a) => {
+                        self.place_look(kids, e, r, index, depth, clip)
+                        return part(Role.Button, l.text_content(), "", Handler.Tap(a), true)
+                            .with_state(AccessState.Expandable, true).with_state(AccessState.Expanded, open)
                     }
                     Pointer(c) => {
                         self.place_look(kids, e, r, index, depth, clip)

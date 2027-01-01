@@ -1,0 +1,44 @@
+#test(Shape.Circle(2))[12]
+    Circle  enum Shape: Circle(int)            // radius  (examples/enums.my)
+#test(Shape.Rect(3, 4))[12]
+    Rect  enum Shape: Rect(int, int)         // width, height  (examples/enums.my)
+#test(Shape.Empty)[0]
+    Empty  enum Shape: Empty  (examples/enums.my)
+Shape.Circle(r)  => 3 * r * r,
+    Circle  enum Shape: Circle(int)            // radius  (examples/enums.my)
+Shape.Rect(w, h) => w * h,
+    Rect  enum Shape: Rect(int, int)         // width, height  (examples/enums.my)
+Shape.Empty      => 0,
+    Empty  enum Shape: Empty  (examples/enums.my)
+#test(Color.Red)["warm"]
+    Red  enum Color { Red, Green, Blue }  (examples/enums.my)
+#test(Color.Green)["cool"]
+    Green  enum Color { Red, Green, Blue }  (examples/enums.my)
+#test(Color.Blue)["cool"]
+    Blue  enum Color { Red, Green, Blue }  (examples/enums.my)
+#test(Shape.Circle(20))["big circle"]
+    Circle  enum Shape: Circle(int)            // radius  (examples/enums.my)
+#test(Shape.Circle(1))["small circle"]
+    Circle  enum Shape: Circle(int)            // radius  (examples/enums.my)
+#test(Shape.Empty)["other"]
+    Empty  enum Shape: Empty  (examples/enums.my)
+Shape.Circle(r) if r > 10 => "big circle",   // guard
+    Circle  enum Shape: Circle(int)            // radius  (examples/enums.my)
+Shape.Circle(_)           => "small circle",
+    Circle  enum Shape: Circle(int)            // radius  (examples/enums.my)
+print(area(Shape.Circle(2)))     // 12
+    Circle  enum Shape: Circle(int)            // radius  (examples/enums.my)
+print(area(Shape.Rect(3, 4)))    // 12
+    Rect  enum Shape: Rect(int, int)         // width, height  (examples/enums.my)
+print(area(Shape.Empty))         // 0
+    Empty  enum Shape: Empty  (examples/enums.my)
+print(temperature(Color.Red))    // warm
+    Red  enum Color { Red, Green, Blue }  (examples/enums.my)
+print(temperature(Color.Blue))   // cool
+    Blue  enum Color { Red, Green, Blue }  (examples/enums.my)
+print(classify(Shape.Circle(20))) // big circle
+    Circle  enum Shape: Circle(int)            // radius  (examples/enums.my)
+print(classify(Shape.Circle(1)))  // small circle
+    Circle  enum Shape: Circle(int)            // radius  (examples/enums.my)
+print(classify(Shape.Empty))      // other
+    Empty  enum Shape: Empty  (examples/enums.my)

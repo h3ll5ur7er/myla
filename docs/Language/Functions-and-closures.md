@@ -26,7 +26,7 @@ fun main() {
 // DONE!
 ```
 
-- Parameters have types; the result type follows `->`. Without it, the function gives nothing back.
+- Parameters have types, and names that differ; the result type follows `->`. Without it, the function gives nothing back.
 - A result is always handed back with `return`.
 - Functions stand at the top level of a file, in any order, and can call themselves and each other.
 - Arguments are passed by value: a function can't change its caller's variables. Parameters can't be changed; copy one into a `var` to work on it. To change a value in place, use a method with `var self` ([[Language/Methods-and-traits]]).
@@ -106,6 +106,7 @@ fun main() {
 
 - The block starts on the line of the call. One expression alone is the function's value; otherwise write `return`.
 - If the function takes parameters, the block is one lambda that names them.
+- For a generic function, write the types of the block's parameters, `{ (n: int) => … }`, or the call's type arguments, `f<int>() { (n) => … }`, when no other argument says them.
 - With no other arguments the parentheses can go: `twice { 3 }`.
 - In the head of an `if`, `while`, `for` or `match`, put the whole call in parentheses.
 

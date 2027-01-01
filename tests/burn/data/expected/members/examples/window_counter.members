@@ -1,0 +1,116 @@
+let Ok(bytes) = fs.read_bytes("tests/burn/data/images/fonts/MylaTestSans.ttf") else {
+    read_bytes  pub fun read_bytes(path: str) -> Result<[uint8], IoError> {  (lib/std/fs.my)
+return match font.parse(bytes, 0) {
+    parse  impl Tables: pub fun parse(b: [uint8], index: int = 0) -> Result<Font, FontError> {  (lib/std/font/sfnt.my)
+Ok(f) => Counter { count: self.count, face: Some(f) }
+    count  struct Counter: count: int,  (examples/window_counter.my)
+var cv = draw.blank(w, h, image.rgb(245u8, 245u8, 247u8))
+    blank  pub struct Canvas: pub fun blank(width: int, height: int, background: Color) -> Canvas {  (lib/std/draw/canvas.my)
+    rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+cv.fill(draw.rounded_rect(pad, pad, (w as float32) - 2.0f32 * pad, (h as float32) - 2.0f32 * pad, 6.0f32 * k),
+    fill  impl Canvas: fun fill(var self, path: Path, paint: Paint, rule: FillRule = FillRule.NonZero) {  (lib/std/draw/canvas.my)
+    rounded_rect  impl Path: pub fun rounded_rect(x: float32, y: float32, w: float32, h: float32, r: float32) -> Path {  (lib/std/draw/path.my)
+Paint.Solid(image.rgb(10u8, 132u8, 255u8)))
+    Solid  pub enum Paint: Solid(Color)  (lib/std/draw/paint.my)
+    rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+let label = f"{self.count}"
+    count  struct Counter: count: int,  (examples/window_counter.my)
+match self.face {
+    face  struct Counter: face: Option<Font>,  (examples/window_counter.my)
+let l = font.layout(f, label, (h as float32) * 0.5f32)
+    layout  impl Layouter: pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout {  (lib/std/font/layout.my)
+var cache = font.glyph_cache(f)
+    glyph_cache  pub struct GlyphCache: pub fun glyph_cache(f: Font) -> GlyphCache {  (lib/std/font/cache.my)
+let x = ((w as float32) - l.width) / 2.0f32
+    width  pub struct TextLayout: width: float32,  (lib/std/font/layout.my)
+let y = ((h as float32) - l.height) / 2.0f32
+    height  pub struct TextLayout: height: float32,  (lib/std/font/layout.my)
+cv.fill_masks(cache.masks(l, x, y), Paint.Solid(image.rgb(255u8, 255u8, 255u8)))
+    fill_masks  impl Canvas: fun fill_masks(var self, ms: [Mask], paint: Paint) {  (lib/std/font/font.my)
+    masks  impl GlyphCache: fun masks(var self, l: TextLayout, x: float32, y: float32) -> [Mask] {  (lib/std/font/cache.my)
+    Solid  pub enum Paint: Solid(Color)  (lib/std/draw/paint.my)
+    rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+let (tw, th) = draw.text_size(label, 2)
+    text_size  impl [uint8]: pub fun text_size(s: str, scale: int = 1) -> (int, int) {  (lib/std/draw/canvas.my)
+cv.text_bitmap(label, (w - tw) / 2, (pad as int) + 2, image.rgb(255u8, 255u8, 255u8), 2)
+    text_bitmap  impl Canvas: fun text_bitmap(var self, s: str, x: int, y: int, color: Color, scale: int = 1) {  (lib/std/draw/canvas.my)
+    rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+while i < self.count && i < 10 {
+    count  struct Counter: count: int,  (examples/window_counter.my)
+cv.fill_rect(bx, (h as float32) - pad * 2.0f32 - 3.0f32 * k, 3.0f32 * k, 3.0f32 * k,
+    fill_rect  impl Canvas: fun fill_rect(var self, x: float32, y: float32, w: float32, h: float32, paint: Paint) {  (lib/std/draw/canvas.my)
+Paint.Solid(image.rgb(255u8, 214u8, 10u8)))
+    Solid  pub enum Paint: Solid(Color)  (lib/std/draw/paint.my)
+    rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+let cv = Counter { count: count, face: None }.paint(32, 24, 1.0)
+    paint  impl Counter: fun paint(self, w: int, h: int, scale: float) -> Canvas {  (examples/window_counter.my)
+return checksum.crc32_bytes(cv.image.data)
+    crc32_bytes  pub fun crc32_bytes(b: [uint8]) -> uint32 {  (lib/std/checksum.my)
+    image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)
+    data  pub struct Image<S>: data: [S],  (lib/std/image/image.my)
+#test(draw.blank(4, 2, image.rgb(245u8, 245u8, 247u8)).image, 2)[["  "]]
+    blank  pub struct Canvas: pub fun blank(width: int, height: int, background: Color) -> Canvas {  (lib/std/draw/canvas.my)
+    rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+    image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)
+while y < p.height {
+    height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
+while x < p.width {
+    width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
+let c = p.color_at(x, y)
+    color_at  impl<S: Sample> Image<S>: fun color_at(self, x: int, y: int) -> Color {  (lib/std/image/image.my)
+let lum = ((c.r as int) * 3 + (c.g as int) * 6 + (c.b as int)) / 10
+    r  pub struct Color: r: uint8,  (lib/std/image/image.my)
+    g  pub struct Color: g: uint8,  (lib/std/image/image.my)
+    b  pub struct Color: b: uint8,  (lib/std/image/image.my)
+let ch = if c == image.rgb(245u8, 245u8, 247u8) { ' ' } else if lum >= 200 { '@' } else if lum >= 100 { '+' } else { '.' }
+    rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+while let Some(e) = await w.next_event() {
+    next_event  impl Window: async fun next_event(var self) -> Option<Event> {  (lib/std/window/window.my)
+Resize(_, _, _) => { w.request_frame() }
+    request_frame  impl Window: fun request_frame(var self) {  (lib/std/window/window.my)
+Key(Key.Escape, _, true) => { w.close() }
+    Escape  pub enum Key: Escape  (lib/std/window/window.my)
+    close  impl Window: fun close(var self) {  (lib/std/window/window.my)
+c.count += 1
+    count  struct Counter: count: int,  (examples/window_counter.my)
+w.set_title(f"{c.count} keys")
+    set_title  impl Window: fun set_title(var self, title: str) {  (lib/std/window/window.my)
+    count  struct Counter: count: int,  (examples/window_counter.my)
+w.request_frame()
+    request_frame  impl Window: fun request_frame(var self) {  (lib/std/window/window.my)
+let (pw, ph) = w.size()
+    size  impl Window: fun size(self) -> (int, int) {  (lib/std/window/window.my)
+let cv = c.paint(pw, ph, w.scale())
+    paint  impl Counter: fun paint(self, w: int, h: int, scale: float) -> Canvas {  (examples/window_counter.my)
+    scale  impl Window: fun scale(self) -> float {  (lib/std/window/window.my)
+match w.present(cv.image, []) {
+    present  impl Window: fun present(var self, img: Image8, damage: [Rect]) -> Result<(), WindowError> {  (lib/std/window/window.my)
+    image  pub struct Canvas: image: Image8,  (lib/std/draw/canvas.my)
+w.close()
+    close  impl Window: fun close(var self) {  (lib/std/window/window.my)
+Close => { w.close() }
+    close  impl Window: fun close(var self) {  (lib/std/window/window.my)
+return (c.count, w)
+    count  struct Counter: count: int,  (examples/window_counter.my)
+let counter = Counter { count: 0, face: None }.with_font()
+    with_font  impl Counter: fun with_font(self) -> Counter {  (examples/window_counter.my)
+let argv = process.args()
+    args  pub fun args() -> [str] {  (lib/std/process.my)
+let opened = window.open("Myla counter", 320, 160)
+    open  struct Typing: pub fun open(title: str, width: int, height: int, framed: bool = true) -> Result<Window, WindowError> {  (lib/std/window/window.my)
+var w = window.headless(64, 32, 1.0)
+    headless  struct Typing: pub fun headless(width: int, height: int, scale: float, framed: bool = true) -> Window {  (lib/std/window/window.my)
+if let Some(e) = window.parse_event(f"key {name} down").ok() {
+    parse_event  impl Format for Event: pub fun parse_event(line: str) -> Result<Event, str> {  (lib/std/window/window.my)
+    ok  impl<T, E> Result<T, E>: fun ok(self) -> Option<T> {  (lib/std/option.my)
+w.inject(e)
+    inject  impl Window: fun inject(var self, e: Event) {  (lib/std/window/window.my)
+print(f"{n} keys, title '{done.title()}', {done.presented()} picture")
+    title  impl Window: fun title(self) -> str {  (lib/std/window/window.my)
+    presented  impl Window: fun presented(self) -> int {  (lib/std/window/window.my)
+for line in as_text(done.picture(), 1) {
+    picture  impl Window: fun picture(self) -> Image8 {  (lib/std/window/window.my)
+print(f"crc {checksum.crc32_bytes(done.picture().data)}")
+    crc32_bytes  pub fun crc32_bytes(b: [uint8]) -> uint32 {  (lib/std/checksum.my)
+    picture  impl Window: fun picture(self) -> Image8 {  (lib/std/window/window.my)
+    data  pub struct Image<S>: data: [S],  (lib/std/image/image.my)

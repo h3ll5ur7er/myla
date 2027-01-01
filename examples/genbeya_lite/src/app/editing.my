@@ -186,7 +186,7 @@ impl App {
             let open = self.tree.expanded
             self.tree = wiki_tree.tree_of(self.pages)
             self.tree.expanded = open
-            return self.go(Place.Wiki(below.strip_suffix(".md").unwrap_or(below)), cx)
+            return self.go(Place.Wiki(below.strip_suffix(".md").unwrap_or(below), ""), cx)
         }
         let epic = path.parent(c.path.strip_prefix(self.settings.task_root + "/").unwrap_or(c.path)).unwrap_or("")
         if let Ok(t) = parse_task(c.path, epic, c.text) {

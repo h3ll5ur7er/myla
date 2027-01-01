@@ -4,6 +4,7 @@
 // same views, which the frames must match.
 
 import std.task as task
+from std.io import eprintln
 import ui
 from ui import Model, Context, Job, View, Preview, vstack, text, toggle, text_field, button, dark
 
@@ -28,7 +29,10 @@ pub fun form() -> Form {
 impl Model<Msg, ()> for Form {
     fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
         match msg {
-            Wifi(b) => { self.wifi = b }
+            Wifi(b) => {
+                self.wifi = b
+                eprintln(f"wifi {b} ü")
+            }
             Name(s) => { self.name = s }
             Start => { return [tick(cx)] }
             Tick => {

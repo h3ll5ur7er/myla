@@ -36,7 +36,9 @@ with one real file in it; what a test writes stays in the copy. For a module of
 ask it of few (`--at`).
 
 A fault that doesn't compile isn't counted. One that makes a test run past its
-limit counts as noticed. The faults are drawn by `--seed`, from each function in turn, so
+limit counts as noticed. One whose run the system killed (signal 9: the machine
+was out of memory) is not known: it counts neither way, and the report names it,
+to be run again (`--at`). The faults are drawn by `--seed`, from each function in turn, so
 that a small sample sees many functions; the same seed gives the same faults.
 
 What is left over needs a reader: a survivor is a gap, a test that can't fail,
@@ -78,7 +80,10 @@ VALUE_END = {"IDENT", "INT", "FLOAT", "CHAR", "STRING", "RPAREN", "RBRACKET", "S
 # calls whose arguments only say something, or only size something
 SILENT = {"panic", "assert", "assert_eq", "StringBuilder"}
 INTS = re.compile(r"u?int(8|16|32|64)?$")
-MEMORY = 6 << 30        # a fault that never stops pushing ends here
+MEMORY = 3 << 30        # all jobs' together: a fault that never stops pushing ends here
+# how a run says that something in it was killed: `myla test --native` of its
+# harness, Python's subprocess, a shell
+KILLED = re.compile(r"ended with status (-9|137)\b|SIGKILL|exit status (-9|137)\b|^Killed$|: +\d+ Killed ", re.M)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -459,16 +464,16 @@ def scratch(module: str, root: str) -> str:
 
 @dataclasses.dataclass
 class Run:
-    outcome: str        # passed, failed, late, broken (didn't compile)
+    outcome: str        # passed, failed, late, broken (didn't compile), killed (by the system)
     seconds: float
     says: str
 
 
-def run(command: list[str] | str, cwd: str, limit: float) -> Run:
+def run(command: list[str] | str, cwd: str, limit: float, memory: int = MEMORY) -> Run:
     """One run of tests, ended with everything it started after `limit`
     seconds."""
     def bounded() -> None:
-        resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
+        resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
     began = time.monotonic()
     shell = isinstance(command, str)
     proc = subprocess.Popen(command, cwd=cwd, shell=shell, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -482,6 +487,8 @@ def run(command: list[str] | str, cwd: str, limit: float) -> Run:
     seconds = time.monotonic() - began
     if proc.returncode == 0:
         return Run("passed", seconds, out)
+    if proc.returncode in (-signal.SIGKILL, 128 + signal.SIGKILL) or KILLED.search(out):
+        return Run("killed", seconds, out)
     failed = re.search(r"^FAIL|^\d+/\d+ passed", out, re.M)
     if not shell and not failed and re.search(r"error:|didn't build", out):
         return Run("broken", seconds, out)
@@ -494,6 +501,7 @@ class Tests:
     def __init__(self, args: argparse.Namespace, module: str, root: str):
         self.args, self.root, self.module = args, root, module
         self.path = scratch(module, root)
+        self.memory = MEMORY // args.jobs
         self.files = ([module] if has_cases(os.path.join(REPO, module)) else []) + args.tests
         self.last = "the suites" if args.suite else "the command"     # what --command is called
         self.native: dict[str, bool] = {}
@@ -509,7 +517,7 @@ class Tests:
         for file in self.files:
             tried = {}
             for native in ([True] if self.args.native or "pictures" in file else [False, True]):
-                r = run(self.command(file, native), self.root, 600)
+                r = run(self.command(file, native), self.root, 600, self.memory)
                 if r.outcome == "passed":
                     tried[native] = r.seconds
                     if r.seconds < 3:
@@ -526,18 +534,19 @@ class Tests:
 
     def notice(self, source: str, fault: Fault) -> str:
         """Which tests notice `fault`: a file's name (with "(late)" when it
-        ran past its limit), "broken" when it doesn't compile, or ""."""
+        ran past its limit), "broken" when it doesn't compile, "killed" when
+        the system ended a run, or ""."""
         with open(self.path, "w", encoding="utf-8") as fh:
             fh.write(fault.applied(source))
         # (type-checking alone is quick, and says "broken" without a harness)
-        if run([self.args.myla, "check", self.path, "--stdlib", os.path.join(self.root, "lib")],
-               self.root, 120).outcome != "passed":
-            return "broken"
+        checked = run([self.args.myla, "check", self.path, "--stdlib", os.path.join(self.root, "lib")], self.root, 120, self.memory)
+        if checked.outcome != "passed":
+            return "killed" if checked.outcome == "killed" else "broken"
         for file in [*self.files, *([self.last] if self.args.command else [])]:
             command = self.args.command if file == self.last else self.command(file, self.native[file])
-            r = run(command, self.root, 10 + 6 * self.took[file])
-            if r.outcome == "broken":
-                return "broken"
+            r = run(command, self.root, 10 + 6 * self.took[file], self.memory)
+            if r.outcome in ("broken", "killed"):
+                return r.outcome
             if r.outcome != "passed":
                 return file + (" (late)" if r.outcome == "late" else "")
         return ""
@@ -603,7 +612,7 @@ def measure(args: argparse.Namespace, module: str) -> dict:
     chosen = sample(faults, 0 if args.at or args.faults == 0 else 2 * args.faults, args.seed)
     cases = {f.name: f.cases for f in functions}
     result = {"module": module, "faults": len(faults), "functions": len([f for f in functions if f.name not in tests]),
-              "seed": args.seed, "broken": 0, "ran": [], "out of time": False}
+              "seed": args.seed, "broken": 0, "killed": [], "ran": [], "out of time": False}
     if args.list:
         result["ran"] = [_row(source, x, cases, "") for x in chosen]
         return result
@@ -633,6 +642,8 @@ def measure(args: argparse.Namespace, module: str) -> dict:
                         break       # one more than was asked for, by the last round
                     if by == "broken":
                         result["broken"] += 1
+                    elif by == "killed":
+                        result["killed"].append(_row(source, x, cases, "not known"))
                     else:
                         result["ran"].append(_row(source, x, cases, by))
                     if args.verbose:
@@ -655,6 +666,7 @@ def report(r: dict, listed: bool) -> str:
     lines = [f"{r['module']}: {len(ran) - len(left)} of {len(ran)} faults noticed"
              + (f" ({late} by running too long)" if late else "")
              + f"; {r['broken']} more didn't compile; {r['faults']} possible, seed {r['seed']}"
+             + (f"; {len(r['killed'])} not known: killed, run them again with " + " ".join(f"--at {x['at']}" for x in r["killed"]) if r["killed"] else "")
              + ("; stopped at --budget" if r["out of time"] else "")]
     by_function: dict[str, list[dict]] = collections.defaultdict(list)
     for x in left:

@@ -1,0 +1,38 @@
+Maybe.Just(v) => v,
+    Just  enum Maybe<T>: Just(T)  (examples/generic-types.my)
+Maybe.Nothing => fallback,
+    Nothing  enum Maybe<T>: Nothing  (examples/generic-types.my)
+return List.Cons(x, xs)
+    Cons  enum List<T>: Cons(T, List<T>)  (examples/generic-types.my)
+List.Cons(_, rest) => 1 + length(rest),
+    Cons  enum List<T>: Cons(T, List<T>)  (examples/generic-types.my)
+List.Nil => 0,
+    Nil  enum List<T>: Nil  (examples/generic-types.my)
+#test(List.Cons(10, List.Cons(20, List.Cons(30, List.Nil))))[60]
+    Cons  enum List<T>: Cons(T, List<T>)  (examples/generic-types.my)
+    Cons  enum List<T>: Cons(T, List<T>)  (examples/generic-types.my)
+    Cons  enum List<T>: Cons(T, List<T>)  (examples/generic-types.my)
+    Nil  enum List<T>: Nil  (examples/generic-types.my)
+#test(List.Nil)[0]
+    Nil  enum List<T>: Nil  (examples/generic-types.my)
+List.Cons(head, rest) => head + sum_list(rest),
+    Cons  enum List<T>: Cons(T, List<T>)  (examples/generic-types.my)
+List.Nil => 0,
+    Nil  enum List<T>: Nil  (examples/generic-types.my)
+return b.value
+    value  struct Box<T>: value: T,  (examples/generic-types.my)
+return p.first
+    first  struct Pair<A, B>: first: A,  (examples/generic-types.my)
+return unwrap_or(Maybe.Just(9), 0)
+    Just  enum Maybe<T>: Just(T)  (examples/generic-types.my)
+let n: Maybe<int> = Maybe.Nothing
+    Nothing  enum Maybe<T>: Nothing  (examples/generic-types.my)
+let xs: List<int> = List.Cons(10, List.Cons(20, List.Cons(30, List.Nil)))
+    Cons  enum List<T>: Cons(T, List<T>)  (examples/generic-types.my)
+    Cons  enum List<T>: Cons(T, List<T>)  (examples/generic-types.my)
+    Cons  enum List<T>: Cons(T, List<T>)  (examples/generic-types.my)
+    Nil  enum List<T>: Nil  (examples/generic-types.my)
+let ss: List<str> = prepend("a", prepend("b", List.Nil))
+    Nil  enum List<T>: Nil  (examples/generic-types.my)
+print(length(prepend("x", prepend("y", prepend("z", List.Nil)))))
+    Nil  enum List<T>: Nil  (examples/generic-types.my)

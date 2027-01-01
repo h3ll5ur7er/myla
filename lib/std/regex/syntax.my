@@ -27,6 +27,13 @@ pub enum Node {
 }
 
 // Whether `n` can match the empty string.
+#test(Node.Cat([Node.Empty, Node.Byte(97), Node.Look(1)]))[false] // one that can't is enough
+#test(Node.Cat([Node.Empty, Node.Look(1)]))[true]
+#test(Node.Alt([Node.Byte(97), Node.Empty]))[true]
+#test(Node.Alt([Node.Byte(97), Node.Set([])]))[false]
+#test(Node.Rep(Node.Byte(97), 0, 1, true))[true]
+#test(Node.Rep(Node.Group(Node.Byte(97), 1), 1, -1, true))[false]
+#test(Node.Rep(Node.Empty, 1, -1, true))[true]
 pub fun nullable(n: Node) -> bool {
     return match n {
         Empty => true
@@ -194,14 +201,44 @@ const MAX_DEPTH: int = 100
 
 // Not std.char's `is_digit` and `to_digit` (for `hex_value`): with them
 // `replace_all`'s `$1` took 6 % longer and compiling 10 % (MYLA-428).
+#test('/')[false] // the byte beside each end
+#test('0')[true]
+#test('9')[true]
+#test(':')[false]
 pub fun is_digit(c: uint8) -> bool {
     return c >= '0' && c <= '9'
 }
 
+#test('0')[true]
+#test('9')[true]
+#test('A')[true]
+#test('Z')[true]
+#test('_')[true]
+#test('a')[true]
+#test('z')[true]
+#test('/')[false] // the byte beside each end
+#test(':')[false]
+#test('@')[false]
+#test('[')[false]
+#test('^')[false]
+#test('`')[false]
+#test('{')[false]
 pub fun is_word_byte(c: uint8) -> bool {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
 }
 
+#test('0')[0]
+#test('9')[9]
+#test('a')[10]
+#test('f')[15]
+#test('A')[10]
+#test('F')[15]
+#test('/')[-1]
+#test(':')[-1]
+#test('`')[-1]
+#test('g')[-1]
+#test('@')[-1]
+#test('G')[-1]
 fun hex_value(c: uint8) -> int {
     if c >= '0' && c <= '9' { return (c as int) - 48 }
     if c >= 'a' && c <= 'f' { return (c as int) - 87 }

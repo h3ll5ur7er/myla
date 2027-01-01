@@ -26,9 +26,10 @@
 // variables that hold more than their low bits are int64 now. A checked build
 // compares each sum with its extension, so it keeps them.
 
-from .ir import IrFunc, IrBlock, Inst, Term, Pos, Slot, Intrinsic, inst_uses, term_uses, touches, def_counts, render_inst, ir_func_of, test_slot  // the last three: IR for #test cases (MYLA-184)
+from .ir import IrFunc, IrBlock, Inst, Term, Pos, Slot, Intrinsic, inst_uses, term_uses, touches, def_counts, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
 from .checker import Type
 from .codegen import same_int
+from .ir_text import ir_of, ir_changes, used_slots
 from .ir_util import loop_depths, reachable_blocks
 
 // How an instruction treats the bits of its operands.
@@ -115,6 +116,7 @@ fun constants(f: IrFunc) -> [int64] {
 #test("+", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, -1])[Kind.Sum]
 #test("+", Type.TInt(64, true), Type.TInt(64, true), 0, 1, [-1, -1])[Kind.Other] // no extension to leave out
 #test("<<", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, 31])[Kind.Sum]
+#test("<<", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, 32])[Kind.Other]
 #test("<<", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, 33])[Kind.Other] // the count is taken modulo the width
 #test("<<", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, -1])[Kind.Other]
 #test("&", Type.TInt(32, true), Type.TInt(32, true), 0, 1, [-1, 255])[Kind.Mask]
@@ -158,6 +160,8 @@ fun strict_reads(f: IrFunc, constant: [int64], loose: [bool]) -> [bool] {
     var again = true
     while again {
         again = false
+        // the results that asked for nothing, as nothing had asked for them
+        var asked_nothing: [int32] = []
         // what reads a result comes after it, so from the end up
         for k in 0..f.order.len() {
             let b = f.order[f.order.len() - 1 - k]
@@ -179,10 +183,10 @@ fun strict_reads(f: IrFunc, constant: [int64], loose: [bool]) -> [bool] {
                         match kind_of(op, lt, rt, x, y, constant) {
                             Kind.Sum => { if op == "<<" { strict[y] = true } },
                             Kind.Bits => {
-                                if !strict[d] { continue }
-                                // the one case where a result asks for its
-                                // operands, which a jump back may lead to
-                                if !strict[x] || !strict[y] { again = true }
+                                if !strict[d] {
+                                    asked_nothing.push(d)
+                                    continue
+                                }
                                 strict[x] = true
                                 strict[y] = true
                             },
@@ -195,10 +199,8 @@ fun strict_reads(f: IrFunc, constant: [int64], loose: [bool]) -> [bool] {
                     },
                     Inst.Un(d, op, t, x) => {
                         let kind = unary_kind(op, t)
-                        if kind == Kind.Other || (kind == Kind.Bits && strict[d]) {
-                            if !strict[x] { again = true }
-                            strict[x] = true
-                        }
+                        if kind == Kind.Bits && !strict[d] { asked_nothing.push(d) }
+                        else if kind != Kind.Sum { strict[x] = true }
                     },
                     Inst.Intr(d, op, args) => {
                         for i in 0..args.len() { if i > 0 || !takes_low_bits(op, f.temps[args[0]]) { strict[args[i]] = true } }
@@ -216,6 +218,8 @@ fun strict_reads(f: IrFunc, constant: [int64], loose: [bool]) -> [bool] {
                 }
             }
         }
+        // (one read in a block before its own in the order)
+        for d in asked_nothing { if strict[d] { again = true } }
     }
     return strict
 }
@@ -377,13 +381,50 @@ fun sum_loop(extra: [Inst]) -> IrFunc {
     ])
 }
 
-// The loop and the return of `sum_loop(extra)` once its extensions went.
-#test([])["%t1 = load $0; %t2 = load $1; %t3 = + int64 %t1, %t2; store $0, %t3; %t4 = cmp < int32 %t2, %t2; %t7 = load $0; %t5 = cast int64 -> int32 %t7; "]
-fun dropped(extra: [Inst]) -> str {
-    let f = drop_extensions(sum_loop(extra))
-    var out = StringBuilder()
-    for b in 1..3 {
-        for inst in f.blocks[b].insts { out.append(render_inst(inst) + "; ") }
-    }
-    return out.build()
+// What `drop_extensions` changes in a loop that runs `body`, then `after`; the
+// slots are $0 and $2 of `int`, $1 one that is a parameter, $3 a `uint8`.
+#test("%t1 = load $0; %t2 = load $1; %t3 = + int %t1, %t2; store $0, %t3", "%t5 = load $0; ret %t5")["$0 int32 => int64\nL1: %t3 = + int32 %t1, %t2 => %t3 = + int64 %t1, %t2\nL2: %t5 = load $0 => %t20 = load $0; %t5 = cast int64 -> int32 %t20"] // read once, behind the loop
+#test("%t1 = load $0; %t2 = load $1; %t3 = + int %t1, %t2; store $0, %t3; %t4 = load $0; %t5 = cmp < int %t4, %t2", "ret")[""] // extended every turn anyway
+#test("%t1 = load $0; %t2 = load $1; %t3 = + int %t1, %t2; store $0, %t3; %t4 = cmp < int %t3, %t2", "ret")["$0 int32 => int64"] // the sum itself compared
+#test("%t1 = load $0; %t2 = load $1; %t3 = + int %t1, %t2; store $0, %t3; %t6 = load $0; %t7 = - int %t6, %t2; store $0, %t7; %t4 = load $0; %t5 = cmp < int %t4, %t2", "ret")["$0 int32 => int64\nL1: %t3 = + int32 %t1, %t2; store $0, %t3; %t6 = load $0; %t7 = - int32 %t6, %t2; store $0, %t7; %t4 = load $0 => %t3 = + int64 %t1, %t2; store $0, %t3; %t6 = load $0; %t7 = - int64 %t6, %t2; store $0, %t7; %t20 = load $0; %t4 = cast int64 -> int32 %t20"] // two saved for one spent
+#test("%t1 = load $0; %t2 = load $1; %t3 = + int %t1, %t2; store $0, %t3; %t4 = load $0; store $2, %t4; %t5 = load $2; %t6 = cmp < int %t5, %t2", "ret")[""] // $2 doesn't pay, so $0, copied into it, doesn't either
+#test("%t1 = load $0; %t2 = load $1; %t3 = + int %t1, %t2; %t4 = - int %t1, %t2; %t5 = ^ int %t3, %t4; store $0, %t5; %t6 = load $0; %t7 = cmp < int %t6, %t2", "ret")["$0 int32 => int64\nL1: %t3 = + int32 %t1, %t2; %t4 = - int32 %t1, %t2; %t5 = ^ int32 %t3, %t4; store $0, %t5; %t6 = load $0 => %t3 = + int64 %t1, %t2; %t4 = - int64 %t1, %t2; %t5 = ^ int64 %t3, %t4; store $0, %t5; %t20 = load $0; %t6 = cast int64 -> int32 %t20"] // both of what is put together
+#test("%t1 = load $0; %t2 = load $1; %t3 = + int %t1, %t2; %t4 = - int %t3; %t5 = ~ int %t4; store $0, %t5; %t6 = load $0; %t7 = cmp < int %t6, %t2", "ret")["L1: %t3 = + int32 %t1, %t2 => %t3 = + int64 %t1, %t2"] // one saved for one spent: no gain
+#test("%t1 = load $1; %t2 = + int %t1, %t1; store $1, %t2", "ret")[""] // a parameter keeps its width
+#test("%t1 = load $0; %t2 = + int %t1, %t1; store $0, %t2; %t3 = addr $0", "ret")[""] // so does a variable whose address is taken
+#test("%t1 = load $1; %t2 = + int %t1, %t1; %t3 = / int %t2, %t1", "ret")[""] // a division reads all of it
+#test("%t1 = load $1; %t2 = + int %t1, %t1; %t3 = >> int %t2, %t1", "ret")[""]
+#test("%t1 = load $1; %t2 = + int %t1, %t1; %t3 = elem %t9[%t2] 4", "ret")[""] // so does an index
+#test("%t1 = load $1; %t2 = + int %t1, %t1; call f(%t2)", "ret")[""]
+#test("%t1 = load $1; %t2 = + int %t1, %t1", "ret %t2")[""]
+#test("%t1 = load $1; %t2 = + int %t1, %t1; store.4 [%t9], %t2; store.1 [%t9], %t2", "ret")["L1: %t2 = + int32 %t1, %t1 => %t2 = + int64 %t1, %t1"] // a store takes its low bytes
+#test("%t1 = load $1; %t2 = + int %t1, %t1; store [%t9], %t2", "ret")[""] // or more than it has
+#test("%t1 = load $1; %t2 = + int %t1, %t1; %t3 = cast int -> uint8 %t2; %t4 = cast int -> uint32 %t2", "ret")["L1: %t2 = + int32 %t1, %t1; %t3 = cast int32 -> uint8 %t2; %t4 = cast int32 -> uint32 %t2 => %t2 = + int64 %t1, %t1; %t3 = cast int64 -> uint8 %t2; %t4 = cast int64 -> uint32 %t2"]
+#test("%t1 = load $1; %t2 = + int %t1, %t1; %t3 = cast int -> int64 %t2", "ret")[""] // the extension is what the cast is for
+#test("%t1 = load $1; %t2 = + int %t1, %t1; %t3 = cast int -> float %t2", "ret")[""]
+#test("%t1 = load $1; %t2 = * int %t1, %t1; %t3 = ^ int %t2, %t1; %t4 = ~ int %t3; store.4 [%t9], %t4", "ret")["L1: %t2 = * int32 %t1, %t1; %t3 = ^ int32 %t2, %t1; %t4 = ~ int32 %t3 => %t2 = * int64 %t1, %t1; %t3 = ^ int64 %t2, %t1; %t4 = ~ int64 %t3"] // through the bits of it
+#test("%t1 = load $1; %t2 = * int %t1, %t1; %t3 = ^ int %t2, %t1; %t4 = ~ int %t3; %t5 = cmp < int %t4, %t1", "ret")[""] // which a comparison asks for
+#test("%t1 = load $1; %t2 = + int %t1, %t1; %t3 = const int 255; %t4 = & int %t2, %t3; %t5 = cmp < int %t4, %t1", "ret")["L1: %t2 = + int32 %t1, %t1 => %t2 = + int64 %t1, %t1"] // the mask clears them
+#test("%t1 = load $1; %t2 = + int %t1, %t1; %t3 = const int 255; %t4 = & int %t3, %t2; %t5 = cmp < int %t4, %t1", "ret")["L1: %t2 = + int32 %t1, %t1 => %t2 = + int64 %t1, %t1"] // on either side
+#test("%t1 = load $1; %t2 = + int %t1, %t1; %t3 = const int -256; %t4 = & int %t2, %t3; %t5 = cmp < int %t4, %t1", "ret")[""] // this one doesn't
+#test("%t1 = load $1; %t2 = + int %t1, %t1; %t3 = const int 5; %t4 = << int %t2, %t3; store.4 [%t9], %t4", "ret")["L1: %t2 = + int32 %t1, %t1; %t3 = const int32 5; %t4 = << int32 %t2, %t3 => %t2 = + int64 %t1, %t1; %t3 = const int32 5; %t4 = << int64 %t2, %t3"]
+#test("%t1 = load $1; %t2 = + int %t1, %t1; %t4 = << int %t1, %t2; store.4 [%t9], %t4", "ret")[""] // the count is no low bits
+#test("%t1: uint32 = load $1; %t2 = + uint32 %t1, %t1; %t3 = intr rotl 32(%t2, %t1)", "ret")["L1: %t2 = + uint32 %t1, %t1 => %t2 = + int64 %t1, %t1"]
+#test("%t1: uint32 = load $1; %t2 = + uint32 %t1, %t1; %t3 = intr rotl 32(%t1, %t2)", "ret")[""]
+#test("%t1 = load $3; %t2 = + uint8 %t1, %t1; store $3, %t2; %t3 = load $3; store.1 [%t9], %t3", "%t5 = load $3; ret %t5")["$3 uint8 => int64\nL1: %t2 = + uint8 %t1, %t1 => %t2 = + int64 %t1, %t1\nL2: %t5 = load $3 => %t20 = load $3; %t5 = cast int64 -> uint8 %t20"]
+#test("%t1 = load $1", "%t2 = + int %t1, %t1; store $0, %t2; ret")[""] // no sum in the loop
+fun loop_drops(body: str, after: str) -> str {
+    let slots = used_slots("$0 int; $1 int arg 0; $2 int; $3 uint8; ", body + after)
+    let f = ir_of(f"{slots}L0: jmp L1; L1: {body}; %t19 = const bool 1; br %t19, L1, L2; L2: {after}")
+    return ir_changes(f, drop_extensions(f))
+}
+
+// And in the whole function `src`.
+#test("$0 int; frame; L0: jmp L1; L1: %t1 = load $0; %t2 = + int %t1, %t1; store $0, %t2; br %t3, L1, L2; L2: ret")[""] // its variables are in the frame
+#test("$0 int; L0: jmp L1; L1: jmp L2; L2: %t1 = load $0; %t2 = + int %t1, %t1; store $0, %t2; br %t3, L2, L3; L3: %t4 = load $0; %t5 = cmp < int %t4, %t4; br %t5, L1, L4; L4: ret")["$0 int32 => int64\nL2: %t2 = + int32 %t1, %t1 => %t2 = + int64 %t1, %t1\nL3: %t4 = load $0 => %t6 = load $0; %t4 = cast int64 -> int32 %t6"] // read in the outer loop alone
+#test("$0 int; L0: jmp L1; L1: %t1 = load $0; %t2 = + int %t1, %t1; store $0, %t2; jmp L2; L2: %t3 = load $0; %t4 = cmp < int %t3, %t3; br %t4, L2, L3; L3: br %t4, L1, L4; L4: ret")[""] // in the inner one
+#test("L0: jmp L2; L2: br %t9, L3, L1; L3: %t5 = cmp < int %t3, %t1; jmp L1; L1: %t2 = + int %t1, %t1; %t3 = & int %t2, %t1; jmp L2")[""] // what asks for the bits comes before them in the order
+fun drops(src: str) -> str {
+    let f = ir_of(src)
+    return ir_changes(f, drop_extensions(f))
 }

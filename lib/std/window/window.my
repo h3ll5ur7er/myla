@@ -24,25 +24,28 @@
 // Wayland std.window.wayland's messages over one,
 // Windows' windows are std.platform's (`window_*`, std.window.windows).
 
-from ..image import Image8, Rect, Layout, Color
+from ..image import Image, Image8, Rect, Layout, Color
 from ..ioerror import IoError
 import ..image as image
 import ..term as term
 import ..fs as fs
 import ..num as num
+import ..url as url
+import ..hash as hash_m // add_i32
 import ..int as int_m // clamp, max
 import ..str as str_m // find, split, trim, starts_with, ends_with
 import ..option as option_m // unwrap_or
 from ..platform import TARGET
 import ..platform as os
 import ..pixels as pixels // `copy_pixels`
-from .x11 import Conn, XError
+from .x11 import Conn, XError, Fetched
+from .cursor import CursorPicture, picture_from
+import .cursor as cursors
 pub from .keys import symbol_char // what a key symbol types: for an input method's bridge (lib/ui's)
 from .keys import Composer, Pressed, composer
 import .x11 as x11
 from .x11_wm import Wm, Box
 import .x11_wm as x11_wm
-from .wayland import WlEvent
 import .wayland as wayland
 from .windows import Win, WinEvent
 import .windows as win32
@@ -790,10 +793,89 @@ pub fun term_key(k: Key, m: Modifiers) -> Option<term.Key> {
 // How long a frame lasts: a sixtieth of a second, in nanoseconds.
 pub const FRAME_NS: int64 = 16666667
 
-// How long `clipboard()` waits for the program that owns the clipboard to
-// answer, in milliseconds: a program that is busy or gone can't hang the
-// window for longer.
+// How long `clipboard()` waits for a sign of the program that owns the
+// clipboard, in milliseconds: one that is gone can't hang the window for
+// longer, and one that goes on sending may take its time.
 pub const CLIPBOARD_WAIT_MS: int = 2000
+
+// How long the owner of a selection has been silent, in nanoseconds. Only
+// time in which this program listened counts: a task that kept the thread,
+// maybe the owner's own, is no silence. `at` is when it last looked.
+struct Silence {
+    ns: int64,
+    at: int64,
+}
+
+fun silence() -> Silence {
+    return Silence { ns: 0, at: __clock_ns() }
+}
+
+impl Silence {
+    // Whether it is too long, after a wait of `ms` milliseconds in which
+    // nothing came.
+    fun ends(var self, ms: int) -> bool {
+        let now = __clock_ns()
+        self.ns += (now - self.at).min((ms as int64) * 1000000)
+        self.at = now
+        return self.ns >= (CLIPBOARD_WAIT_MS as int64) * 1000000
+    }
+}
+
+fun no_answer() -> WindowError {
+    return WindowError.Protocol(f"the selection's owner didn't answer in {CLIPBOARD_WAIT_MS} ms")
+}
+
+// How long a wait for an X11 selection's owner is at most, in milliseconds.
+const LISTEN_MS: int = 100
+
+// Files as the clipboard's format `"text/uri-list"` has them: a `file:` address
+// a line. The paths are absolute.
+#test(["/tmp/a b.txt", "/tmp/ä#1"])["file:///tmp/a%20b.txt\r\nfile:///tmp/%C3%A4%231\r\n"]
+#test([])[""]
+fun file_list_text(paths: [str]) -> str {
+    return bytes_m.to_str(file_list(paths))
+}
+
+pub fun file_list(paths: [str]) -> [uint8] {
+    return bytes_m.from_str([for p in paths { f"file://{url.percent_encode(p, safe: "/")}\r\n" }].join(""))
+}
+
+// The paths of the files in such a list; what is no file of this machine is
+// left out.
+#test("# from a file manager\r\nfile:///tmp/a%20b.txt\r\nhttps://myla.dev/x\r\nfile://localhost/tmp/%C3%A4\nfile://other/tmp/b\r\nfile:///%F\n")[["/tmp/a b.txt", "/tmp/ä"]]
+fun paths_of_text(list: str) -> [str] {
+    return file_list_paths(bytes_m.from_str(list))
+}
+
+pub fun file_list_paths(list: [uint8]) -> [str] {
+    var out: [str] = []
+    for line in bytes_m.to_str(list).split("\n") {
+        let l = line.trim()
+        for start in ["file:///", "file://localhost/"] {
+            if l.starts_with(start) {
+                if let Ok(p) = url.percent_decode(l[start.len() - 1:]) {
+                    out.push(p)
+                }
+            }
+        }
+    }
+    return out
+}
+
+// The formats among the names a selection's owner gives: MIME names, a
+// text's many names as one. X11's owners name conversions too (`TARGETS`).
+#test(["TARGETS", "image/png", "UTF8_STRING", "text/html", "text/plain;charset=utf-8", "TIMESTAMP"])[["image/png", "text/plain", "text/html"]]
+#test([])[[]]
+fun mime_formats(names: [str]) -> [str] {
+    var out: [str] = []
+    for n in names {
+        let m = if wayland.text_types().contains(n) { x11.PLAIN } else { n }
+        if m.contains("/") && !out.contains(m) {
+            out.push(m)
+        }
+    }
+    return out
+}
 
 // How often, and how far apart, a Windows window tries to open the
 // clipboard while another program holds it open (MYLA-1140): for about
@@ -833,6 +915,31 @@ fun page_clipboard_result(r: int64) -> Result<(), WindowError> {
         return Err(WindowError.Unsupported("the browser didn't allow the clipboard"))
     }
     return Err(WindowError.Io(win32.cause_error(-r)))
+}
+
+// What Windows' clipboard and a page's say to formats other than text.
+fun only_text() -> WindowError {
+    return WindowError.Unsupported("clipboard formats other than text/plain here")
+}
+
+fun text_among(formats: [(str, [uint8])]) -> Result<str, WindowError> {
+    return match x11.data_of(formats, x11.PLAIN) {
+        Some(b) => Ok(bytes_m.to_str(b))
+        None => Err(only_text())
+    }
+}
+
+// A system's text, which is "" where it has none.
+fun some_text(t: str) -> Option<[uint8]> {
+    return if t.len() > 0 { Some(bytes_m.from_str(t)) } else { None }
+}
+
+fun text_got(r: Result<Option<[uint8]>, WindowError>) -> Result<str, WindowError> {
+    return match r {
+        Ok(Some(b)) => Ok(bytes_m.to_str(b))
+        Ok(None) => Ok("")
+        Err(e) => Err(e)
+    }
 }
 
 // Where frames' times come from.
@@ -1014,8 +1121,24 @@ impl Waker {
 
 // --- the clipboard, the pointer's shape, the frame's colours ---------------------
 
+// A picture as the pointer: `x` and `y` are the pixel of it that points, from
+// its top left. Browsers and some systems show none larger than 128 by 128.
+#derive(Eq)
+pub struct CursorImage {
+    image: Image8,
+    x: int,
+    y: int,
+}
+
+impl Hash for CursorImage {
+    // (equal ones have equal sizes; the pixels would take long)
+    fun hash(self, h: Hasher) -> Hasher {
+        return h.add_i32(self.image.width).add_i32(self.image.height).add_i32(self.x).add_i32(self.y)
+    }
+}
+
 // The pointer's shape over a window: what a control under it asks for. X11
-// draws them from its cursor font, Windows from its system cursors; a
+// draws them from the desktop's theme, Windows from its system cursors; a
 // headless window keeps the last one.
 #derive(Eq, Hash)
 pub enum Cursor {
@@ -1041,6 +1164,10 @@ pub enum Cursor {
     // busy, but the window still answers
     Progress
     Crosshair
+    // none, while the user types or plays
+    Hidden
+    // one of the program's own
+    Picture(CursorImage)
 }
 
 // The colours of a window's frame: whether it is dark, and those of the title
@@ -1062,20 +1189,20 @@ pub fun no_frame_colors() -> FrameColors {
 // that the headless windows that share it (`share_clipboard`; Myla has no
 // global variables, D28) and the copies of one window see one text.
 actor Board {
-    clipboard: str,
-    selection: str,
+    clipboard: [(str, [uint8])],
+    selection: [(str, [uint8])],
 }
 
 impl Board {
-    fun put(var self, primary: bool, text: str) {
+    fun put(var self, primary: bool, formats: [(str, [uint8])]) {
         if primary {
-            self.selection = text
+            self.selection = formats
         } else {
-            self.clipboard = text
+            self.clipboard = formats
         }
     }
 
-    fun get(self, primary: bool) -> str {
+    fun get(self, primary: bool) -> [(str, [uint8])] {
         return if primary { self.selection } else { self.clipboard }
     }
 }
@@ -1156,7 +1283,7 @@ pub fun headless(width: int, height: int, scale: float, framed: bool = true) -> 
         panic(f"headless: a window of {width}x{height}")
     }
     let h = Headless { queue: [Event.Resize(width, height, scale)], presented: 0,
-                       board: Board { clipboard: "", selection: "" }, origin: (0, 0) }
+                       board: Board { clipboard: [], selection: [] }, origin: (0, 0) }
     return Window { backend: Backend.InMemory(h), shown: blank_picture(width, height), width: width, height: height, scale: scale, title: "",
                     frame_wanted: false, clock: Clock.Virtual(0), closed: false, wakes: None, cursor: Cursor.Arrow,
                     colors: no_frame_colors(), state: first_state(framed), lacks: false, asked: [], parts: [], typing: no_typing() }
@@ -1379,33 +1506,34 @@ async fun wayland_ready(fd: int, n: task.Notifier) {
     }
 }
 
-// The Wayland window `given`'s selection read, and the window again: its own
-// text if it has it, else what the program that offers it writes into a
-// pipe, as long as it writes on; "" when nobody offers a text.
-async fun wayland_selection(given: WaylandWindow, primary: bool) -> (WaylandWindow, Result<str, WindowError>) {
+// The Wayland window `given`'s selection read as the format `format`, and
+// the window again: its own data if it has the selection, else what the
+// program that offers it writes into a pipe, as long as it writes on; None
+// when nobody offers it so.
+async fun wayland_selection(given: WaylandWindow, primary: bool, format: str) -> (WaylandWindow, Result<Option<[uint8]>, WindowError>) {
     var st = given
-    if let Some(d) = st.conn.own_text(primary) {
-        return (st, Ok(wayland.selection_text(d, false)))
+    if let Some(own) = st.conn.offered(primary) {
+        return (st, Ok(x11.data_of(own, format)))
     }
     if !st.conn.poll() {
         return (st, Err(WindowError.Closed))
     }
-    let Some((pipe, latin1)) = st.conn.ask_text(primary) else {
-        return (st, Ok(""))
+    let Some((pipe, latin1)) = st.conn.ask(primary, format) else {
+        return (st, Ok(None))
     }
     var got: [uint8] = []
-    var heard = __clock_ns()
-    var r: Result<str, WindowError> = Err(WindowError.Closed)
+    var quiet = silence()
+    var r: Result<Option<[uint8]>, WindowError> = Err(WindowError.Closed)
     while !task.cancelled() {
         if let Some(piece) = wayland.read_pipe(pipe) {
             if piece.len() == 0 {
-                r = Ok(wayland.selection_text(got, latin1))
+                r = Ok(Some(if format == x11.PLAIN { bytes_m.from_str(x11.text_of(got, latin1)) } else { got }))
                 break
             }
             got.extend(piece)
-            heard = __clock_ns()
-        } else if __clock_ns() - heard > (CLIPBOARD_WAIT_MS as int64) * 1000000 {
-            r = Err(WindowError.Protocol(f"the selection's owner didn't answer in {CLIPBOARD_WAIT_MS} ms"))
+            quiet = silence()
+        } else if quiet.ends(PIPE_MS * 2) {
+            r = Err(no_answer())
             break
         } else {
             await task.sleep(PIPE_MS)
@@ -1443,101 +1571,174 @@ fun cursor_number(c: Cursor) -> int {
         Wait => 9
         Progress => 10
         Crosshair => 11
+        Hidden => cursors.HIDDEN
+        Picture(_) => cursors.PICTURE_OF_ITS_OWN
     }
 }
 
-// The X11 window `xw`'s selection (`PRIMARY` or `CLIPBOARD`) read
-// (MYLA-1042), and the window again: its own text if it owns it, else asked
-// of the owner (ConvertSelection as UTF8_STRING, then as STRING if the
-// owner refuses), its answer read from this window's property, by INCR's
-// pieces when it is large. Meanwhile the window's other events are
-// absorbed as `next_event` would (kept in `pending`, requests for its own
-// selections answered). No answer, or no piece, in `CLIPBOARD_WAIT_MS` is
-// `Protocol`; none at all (no owner, no text) is `""`.
-async fun x11_selection(xw: X11Window, primary: bool) -> (X11Window, Result<str, WindowError>) {
-    var st = xw
-    if let Some(d) = st.conn.owned(primary) {
-        return (st, Ok(x11.text_of(d, false)))
+// The picture of a pointer that isn't one of the system's shapes, in RGBA, at
+// least a pixel large, its point in it: a clear one for none.
+#test(Cursor.Hidden)[Some(CursorImage { image: Image { width: 1, height: 1, layout: Layout.Rgba, data: [0u8, 0u8, 0u8, 0u8] }, x: 0, y: 0 })]
+#test(Cursor.Picture(CursorImage { image: Image { width: 1, height: 2, layout: Layout.Gray, data: [7u8, 9u8] }, x: -3, y: 2 }))[Some(CursorImage { image: Image { width: 1, height: 2, layout: Layout.Rgba, data: [7u8, 7u8, 7u8, 255u8, 9u8, 9u8, 9u8, 255u8] }, x: 0, y: 1 })]
+#test(Cursor.Hand)[None]
+fun cursor_image(c: Cursor) -> Option<CursorImage> {
+    if let Picture(p) = c {
+        let (w, h) = (p.image.width, p.image.height)
+        if w > 0 && h > 0 {
+            return Some(CursorImage { image: p.image.convert(Layout.Rgba), x: p.x.clamp(0, w - 1), y: p.y.clamp(0, h - 1) })
+        }
+    } else if c != Cursor.Hidden {
+        return None
     }
+    return Some(CursorImage { image: image.new<uint8>(1, 1, Layout.Rgba, 0u8), x: 0, y: 0 })
+}
+
+// It as X11 and Wayland take one.
+fun cursor_picture(c: Cursor) -> Option<CursorPicture> {
+    let p = cursor_image(c)?
+    return Some(picture_from(p.image, p.x, p.y))
+}
+
+// The X11 window `given`'s selection read as the format `format`, and the
+// window again: its own data if it owns the selection, else asked of the
+// owner (a text as UTF8_STRING, then as STRING if the owner refuses). None:
+// no owner, or it doesn't offer it so.
+async fun x11_selection(given: X11Window, primary: bool, format: str) -> (X11Window, Result<Option<[uint8]>, WindowError>) {
+    var st = given
+    if let Some(own) = st.conn.owned(primary) {
+        return (st, Ok(x11.data_of(own.formats, format)))
+    }
+    if format != x11.PLAIN {
+        let kind = match st.conn.atom(format) {
+            Ok(a) => a
+            Err(e) => { return (st, Err(window_error(e))) }
+        }
+        let (back, r) = await x11_convert(st, primary, kind)
+        return (back, match r {
+            Ok(Some(f)) => Ok(Some(f.data))
+            Ok(None) => Ok(None)
+            Err(e) => Err(e)
+        })
+    }
+    for kind in [st.conn.utf8_string, 31] {
+        let (back, r) = await x11_convert(st, primary, kind)
+        st = back
+        match r {
+            Ok(Some(f)) => { return (st, Ok(Some(bytes_m.from_str(x11.text_of(f.data, f.kind == 31))))) }
+            Ok(None) => {}
+            Err(e) => { return (st, Err(e)) }
+        }
+    }
+    return (st, Ok(None))
+}
+
+// The formats the clipboard of the X11 window `given` has: its own, or
+// those its owner names.
+async fun x11_formats(given: X11Window) -> (X11Window, Result<[str], WindowError>) {
+    var st = given
+    if let Some(own) = st.conn.owned(false) {
+        return (st, Ok([for (name, _) in own.formats { name }]))
+    }
+    let targets = match st.conn.selection_atoms() {
+        Ok(a) => a.targets
+        Err(e) => { return (st, Err(window_error(e))) }
+    }
+    let (back, r) = await x11_convert(st, false, targets)
+    st = back
+    let list = match r {
+        Ok(Some(f)) => if f.format == 32 { f.data } else { [] }
+        Ok(None) => []
+        Err(e) => { return (st, Err(e)) }
+    }
+    var names: [str] = []
+    for i in 0..list.len() / 4 {
+        // (one that is no atom has no name)
+        if let Ok(name) = st.conn.atom_name(x11.u32_at(list, i * 4)) {
+            names.push(name)
+        }
+    }
+    return (st, Ok(mime_formats(names)))
+}
+
+// The selection of the X11 window `given` converted into `target` by its
+// owner, and the window again: the answer read from this window's property,
+// by INCR's pieces when it is large; None when it is refused or there is no
+// owner. Meanwhile the window's other events are absorbed as `next_event`
+// would (kept in `pending`, requests for its own selections answered). No
+// answer, or no piece, in `CLIPBOARD_WAIT_MS` is `Protocol`.
+async fun x11_convert(given: X11Window, primary: bool, target: int64) -> (X11Window, Result<Option<Fetched>, WindowError>) {
+    var st = given
     let atoms = match st.conn.selection_atoms() {
         Ok(a) => a
         Err(e) => { return (st, Err(window_error(e))) }
     }
     let sel = if primary { 1i64 } else { atoms.clipboard }
     let win = st.conn.window
-    match st.conn.send(x11.convert_selection(win, sel, st.conn.utf8_string, atoms.landing)) {
-        Ok(_) => {}
-        Err(e) => { return (st, Err(window_error(e))) }
+    if let Err(e) = st.conn.ask(sel, target) {
+        return (st, Err(window_error(e)))
     }
-    let wait_ns = (CLIPBOARD_WAIT_MS as int64) * 1000000
-    var deadline = __clock_ns() + wait_ns
-    var incr = false
-    var latin1 = false
-    var got: [uint8] = []
+    var quiet = silence()
+    // what INCR's pieces gave so far
+    var got: Option<[uint8]> = None
     while true {
         while let Some(p) = st.conn.next_packet() {
-            match x11.decode_event(p) {
-                SelectionNotify(req, s, target, prop) if req == win && s == sel && !incr => {
+            let ev = x11.decode_event(p)
+            let landed = match ev {
+                SelectionNotify(req, s, t, prop) if req == win && s == sel && t == target && got.is_none() => {
                     if prop == 0 {
-                        if target == st.conn.utf8_string {
-                            // an owner of the old kind: as STRING
-                            match st.conn.send(x11.convert_selection(win, sel, 31, atoms.landing)) {
-                                Ok(_) => {}
-                                Err(e) => { return (st, Err(window_error(e))) }
-                            }
-                            deadline = __clock_ns() + wait_ns
-                            continue
-                        }
-                        return (st, Ok(""))
+                        return (st, Ok(None))
                     }
-                    let f = match st.conn.fetch(prop) {
-                        Ok(f) => f
-                        Err(e) => { return (st, Err(window_error(e))) }
-                    }
-                    if f.kind != atoms.incr {
-                        return (st, Ok(x11.text_of(f.data, f.kind == 31)))
-                    }
-                    // INCR: deleting the property (fetch did) asks for the
-                    // first piece
-                    incr = true
-                    deadline = __clock_ns() + wait_ns
+                    true
                 }
-                PropertyNotify(w, a, state) if incr && w == win && a == atoms.landing && state == 0 => {
-                    let f = match st.conn.fetch(a) {
-                        Ok(f) => f
-                        Err(e) => { return (st, Err(window_error(e))) }
-                    }
-                    if f.data.len() == 0 {
-                        return (st, Ok(x11.text_of(got, latin1)))
-                    }
-                    latin1 = f.kind == 31
-                    for x in f.data {
-                        got.push(x)
-                    }
-                    deadline = __clock_ns() + wait_ns
-                }
-                _ => { st.absorb(p) }
+                PropertyNotify(w, a, state) => got.is_some() && w == win && a == atoms.landing && state == 0
+                _ => false
             }
+            if !landed {
+                st.absorb(p)
+                continue
+            }
+            // (deleting the property asks for the next piece)
+            let f = match st.conn.fetch(atoms.landing) {
+                Ok(f) => f
+                Err(e) => { return (st, Err(window_error(e))) }
+            }
+            match got {
+                None => {
+                    if f.kind != atoms.incr {
+                        return (st, Ok(Some(f)))
+                    }
+                    got = Some([])
+                }
+                Some(all) => {
+                    if f.data.len() == 0 {
+                        return (st, Ok(Some(Fetched { kind: f.kind, format: f.format, data: all })))
+                    }
+                    got = None
+                    var more = all
+                    more.extend(f.data)
+                    got = Some(more)
+                }
+            }
+            quiet = silence()
         }
-        let left = deadline - __clock_ns()
-        if left <= 0 {
-            return (st, Err(WindowError.Protocol(f"the selection's owner didn't answer in {CLIPBOARD_WAIT_MS} ms")))
-        }
-        // a read, at most until the deadline: by a task of its own, which
-        // the wait's end cancels; what it read is kept
+        // a read by a task of its own, which the wait's end cancels; what
+        // it read is kept
         let n = task.notifier()
         let l = n.listen()
         async let read = x11.read_then_notify(st.conn.stream, n)
-        let rang = await l.wait_timeout(frame_wait_ms(left, 0))
+        let rang = await l.wait_timeout(LISTEN_MS)
         task.cancel(read)
         let r = await read
         n.close()
-        match st.conn.took_read(r) {
-            Ok(()) => {}
-            Err(e) => { return (st, Err(window_error(e))) }
-        }
         if task.cancelled() {
             return (st, Err(WindowError.Closed))
+        }
+        let nothing = r == Err(IoError.Cancelled)
+        if let Err(e) = st.conn.took_read(r) {
+            return (st, Err(window_error(e)))
+        }
+        if quiet.ends(LISTEN_MS) && nothing {
+            return (st, Err(no_answer()))
         }
     }
     unreachable()
@@ -2664,7 +2865,7 @@ impl Window {
                 st.pending.push(e)
             }
             match said[i] {
-                WlEvent.Key(_, sym, code, mods, pressed) => {
+                Key(_, sym, code, mods, pressed) => {
                     if st.pending.len() > 0 {
                         st.conn.put_back(said[i:])
                         return st
@@ -3003,27 +3204,78 @@ impl Window {
 
     // Puts text on the system's clipboard. `Closed` after `close`.
     async fun set_clipboard(var self, text: str) -> Result<(), WindowError> {
-        let r = await self.put_text(false, text)
+        let r = await self.put(false, [(x11.PLAIN, bytes_m.from_str(text))])
         return r
     }
 
     // The text on the clipboard, `""` if there is none. It waits for the
-    // program that owns it, at most `CLIPBOARD_WAIT_MS`; then `Protocol`.
+    // program that owns it; after `CLIPBOARD_WAIT_MS` without a sign of it,
+    // `Protocol`.
     async fun clipboard(var self) -> Result<str, WindowError> {
-        let r = await self.get_text(false)
+        let r = await self.get(false, x11.PLAIN)
+        return text_got(r)
+    }
+
+    // Puts the same thing on the clipboard in several formats, the best one
+    // first, by their MIME names: `[("image/png", png), ("text/plain", text)]`.
+    // `"text/plain"` is what `set_clipboard` puts there, in UTF-8. On Windows
+    // and in a web page only the text gets there; without one, `Unsupported`.
+    async fun set_clipboard_data(var self, formats: [(str, [uint8])]) -> Result<(), WindowError> {
+        let r = await self.put(false, formats)
         return r
+    }
+
+    // What is on the clipboard in the format of that MIME name; `None` if it
+    // isn't there so. It waits as `clipboard` does.
+    async fun clipboard_data(var self, format: str) -> Result<Option<[uint8]>, WindowError> {
+        let r = await self.get(false, format)
+        return r
+    }
+
+    // The formats the clipboard has, by their MIME names.
+    async fun clipboard_formats(var self) -> Result<[str], WindowError> {
+        if self.closed {
+            return Err(WindowError.Closed)
+        }
+        match self.backend {
+            InMemory(h) => {
+                let all = await h.board.get(false)
+                return Ok([for (name, _) in all { name }])
+            }
+            X11(xw) => {
+                if !ON_LINUX { unreachable() }
+                let (st, r) = await x11_formats(xw)
+                self.backend = Backend.X11(st)
+                return r
+            }
+            Wayland(ww) => {
+                if !ON_LINUX { unreachable() }
+                var st = ww
+                let open = st.conn.poll()
+                self.backend = Backend.Wayland(st)
+                return if open { Ok(mime_formats(st.conn.formats())) } else { Err(WindowError.Closed) }
+            }
+            _ => {
+                let text = await self.get(false, x11.PLAIN)
+                return match text {
+                    Ok(Some(_)) => Ok([x11.PLAIN])
+                    Ok(None) => Ok([])
+                    Err(e) => Err(e)
+                }
+            }
+        }
     }
 
     // Sets what a middle click pastes on Linux. Elsewhere only this program
     // sees it.
     async fun set_selection(var self, text: str) -> Result<(), WindowError> {
-        let r = await self.put_text(true, text)
+        let r = await self.put(true, [(x11.PLAIN, bytes_m.from_str(text))])
         return r
     }
 
     async fun selection(var self) -> Result<str, WindowError> {
-        let r = await self.get_text(true)
-        return r
+        let r = await self.get(true, x11.PLAIN)
+        return text_got(r)
     }
 
     // Gives two headless windows one clipboard. Without it, each has its own.
@@ -3038,19 +3290,19 @@ impl Window {
         }
     }
 
-    priv async fun put_text(var self, primary: bool, text: str) -> Result<(), WindowError> {
+    priv async fun put(var self, primary: bool, formats: [(str, [uint8])]) -> Result<(), WindowError> {
         if self.closed {
             return Err(WindowError.Closed)
         }
         match self.backend {
             InMemory(h) => {
-                await h.board.put(primary, text)
+                await h.board.put(primary, formats)
                 return Ok(())
             }
             X11(xw) => {
                 if !ON_LINUX { unreachable() }
                 var st = xw
-                let r = st.conn.own(primary, bytes_m.from_str(text))
+                let r = st.conn.own(primary, formats)
                 self.backend = Backend.X11(st)
                 return match r {
                     Ok(()) => Ok(())
@@ -3060,12 +3312,13 @@ impl Window {
             Wayland(ww) => {
                 if !ON_LINUX { unreachable() }
                 var st = ww
-                st.conn.set_text(primary, bytes_m.from_str(text))
+                st.conn.offer(primary, formats)
                 self.backend = Backend.Wayland(st)
                 return Ok(())
             }
             Win32(ww) => {
                 if !ON_WINDOWS { unreachable() }
+                let text = text_among(formats)?
                 if primary {
                     var st = ww
                     st.primary = text
@@ -3084,6 +3337,7 @@ impl Window {
             }
             Web(pw) => {
                 if !ON_PAGE { unreachable() }
+                let text = text_among(formats)?
                 if primary {
                     var st = pw
                     st.primary = text
@@ -3095,31 +3349,34 @@ impl Window {
         }
     }
 
-    priv async fun get_text(var self, primary: bool) -> Result<str, WindowError> {
+    priv async fun get(var self, primary: bool, format: str) -> Result<Option<[uint8]>, WindowError> {
         if self.closed {
             return Err(WindowError.Closed)
         }
         match self.backend {
             InMemory(h) => {
-                let t = await h.board.get(primary)
-                return Ok(t)
+                let all = await h.board.get(primary)
+                return Ok(x11.data_of(all, format))
             }
             X11(xw) => {
                 if !ON_LINUX { unreachable() }
-                let (st, r) = await x11_selection(xw, primary)
+                let (st, r) = await x11_selection(xw, primary, format)
                 self.backend = Backend.X11(st)
                 return r
             }
             Wayland(ww) => {
                 if !ON_LINUX { unreachable() }
-                let (st, r) = await wayland_selection(ww, primary)
+                let (st, r) = await wayland_selection(ww, primary, format)
                 self.backend = Backend.Wayland(st)
                 return r
             }
             Win32(ww) => {
                 if !ON_WINDOWS { unreachable() }
+                if format != x11.PLAIN {
+                    return Err(only_text())
+                }
                 if primary {
-                    return Ok(ww.primary)
+                    return Ok(some_text(ww.primary))
                 }
                 var r: int64 = 0
                 var text = ""
@@ -3133,18 +3390,21 @@ impl Window {
                     await task.sleep(CLIPBOARD_RETRY_MS)
                 }
                 return match clipboard_result(r) {
-                    Ok(()) => Ok(text)
+                    Ok(()) => Ok(some_text(text))
                     Err(e) => Err(e)
                 }
             }
             Web(pw) => {
                 if !ON_PAGE { unreachable() }
+                if format != x11.PLAIN {
+                    return Err(only_text())
+                }
                 if primary {
-                    return Ok(pw.primary)
+                    return Ok(some_text(pw.primary))
                 }
                 let (code, text) = pw.page.clipboard()
                 return match page_clipboard_result(code) {
-                    Ok(()) => Ok(text)
+                    Ok(()) => Ok(some_text(text))
                     Err(e) => Err(e)
                 }
             }
@@ -3163,22 +3423,31 @@ impl Window {
             X11(xw) => {
                 if !ON_LINUX { unreachable() }
                 var st = xw
-                let r = st.conn.set_cursor(x11.cursor_glyph(cursor_number(c)))
+                let r = st.conn.set_cursor(cursor_number(c), cursor_picture(c))
                 self.backend = Backend.X11(st)
             }
             Wayland(ww) => {
                 if !ON_LINUX { unreachable() }
                 var st = ww
-                st.conn.set_cursor(cursor_number(c))
+                st.conn.set_cursor(cursor_number(c), cursor_picture(c))
                 self.backend = Backend.Wayland(st)
             }
             Win32(ww) => {
                 if !ON_WINDOWS { unreachable() }
-                let r = ww.win.set_cursor(win32.cursor_id(cursor_number(c)))
+                let r = if let Some(p) = cursor_image(c) {
+                    ww.win.set_cursor_picture(p.image.data, p.image.width, p.image.height, p.x, p.y)
+                } else {
+                    ww.win.set_cursor(win32.cursor_id(cursor_number(c)))
+                }
             }
             Web(pw) => {
                 if !ON_PAGE { unreachable() }
-                let r = pw.page.set_cursor(cursor_number(c))
+                let r = if c == Cursor.Hidden { None } else { cursor_image(c) }
+                let shown = if let Some(p) = r {
+                    pw.page.set_cursor_picture(p.image.data, p.image.width, p.image.height, p.x, p.y)
+                } else {
+                    pw.page.set_cursor(cursor_number(c))
+                }
             }
             InMemory(_) => {}
         }

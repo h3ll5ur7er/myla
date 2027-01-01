@@ -387,7 +387,8 @@ class LspRequestScenarios(LspRequestHelpers):
                          "```myla\nview counter(label: str)\n```")
         self.assertEqual(self.at("textDocument/hover", uri, 13, 26)["contents"]["value"],
                          "```myla\nfun bump(by: int) -> Action\n```")
-        self.assertEqual(self.at("textDocument/hover", uri, 8, 24)["contents"]["value"], "```myla\nstate count\n```")
+        self.assertEqual(self.at("textDocument/hover", uri, 8, 24)["contents"]["value"], "```myla\nstate count: int\n```")
+        self.assertEqual(self.at("textDocument/hover", uri, 14, 33)["contents"]["value"], "```myla\nstate name: str\n```")
 
     def test_completion_inside_a_view_offers_its_state_and_helpers(self):
         uri = self.open(VIEW_SOURCE.replace("button(label, bump(count))", "button(label, bump(c))"))
@@ -686,6 +687,13 @@ class ProjectScenarios(LspRequestHelpers):
         uri = self.open_src("src/main.my", APP_MAIN)
         self.assertEqual(self.client.diagnostics(1), {uri: []})
 
+    def test_a_file_of_tests_resolves_from_src(self):
+        # as `myla test` loads it (MYLA-1325)
+        self.write_in(self.root, "src/util/strings.my", 'pub fun shout(s: str) -> str {\n    return s + "!"\n}\n')
+        uri = self.open_src("tests/shout_test.my", 'import geo\nimport util.strings as strings\n\n'
+                            'fun f() -> str {\n    return strings.shout(f"{geo.area(2)}")\n}\n')
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+
     def test_an_error_in_a_dependency_is_published_for_its_file(self):
         self.write_in(self.geo, "src/shapes.my", SHAPES.replace("return area(s.side)", 'return "side"'))
         uri = self.open_src("src/main.my", APP_MAIN)
@@ -693,6 +701,26 @@ class ProjectScenarios(LspRequestHelpers):
         self.assertEqual(got[uri], [])
         [msg] = got[self.geo_file("shapes.my")]
         self.assertIn("return type mismatch", msg)
+
+    def test_a_name_a_module_passes_on_completes_as_what_it_is(self):
+        # MYLA-2180: it was a constant without a signature
+        self.write_in(self.geo, "src/parts.my", "pub from .shapes import Square, square_area as area_of\npub from .geo import area\npub const SIDES: int = 4\n")
+        self.write_in(self.root, "src/all.my", "pub from geo.parts import area_of as measure, Square, SIDES\npub from nowhere import gone\n")
+        uri = self.open_src("src/main.my", "from geo.parts import \nfrom all import \n")
+        def given(line, typed):
+            return {i["label"]: (i["kind"], i.get("detail")) for i in self.at("textDocument/completion", uri, line, len(typed))["items"]}
+        area_of = (3, "pub fun square_area(s: Square) -> int")
+        self.assertEqual(given(0, "from geo.parts import "), {"Square": (22, "pub struct Square"), "area_of": area_of,
+                                                              "area": (3, "pub fun area(n: int) -> int"), "SIDES": (21, "int")})
+        self.assertEqual(given(1, "from all import "), {"measure": area_of, "Square": (22, "pub struct Square"), "SIDES": (21, "int"), "gone": (21, None)})
+
+    def test_a_file_of_tests_imports_from_src(self):
+        # `myla test` loads the files of tests/ with src/ as the root too
+        self.write_in(self.root, "src/deep/part.my", "pub struct Part { size: int }\npub fun part() -> Part { return Part { size: 1 } }\n")
+        uri = self.open_src("tests/part_test.my", "from deep.part import part\n\nfun main() {\n    print(part().size)\n}\n")
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        self.assertEqual(self.at("textDocument/definition", uri, 3, 18),
+                         {"uri": _uri(os.path.join(self.root, "src/deep/part.my")), "range": rng(0, 18, 22)})
 
     def test_definition_and_hover_reach_into_the_dependency(self):
         uri = self.open_src("src/main.my", APP_MAIN)
@@ -728,7 +756,7 @@ class ProjectScenarios(LspRequestHelpers):
         self.write_in(self.geo, "src/parts/gear.my", "pub fun g() -> int {\n    return 1\n}\n")
         self.write_in(self.geo, "src/bits/bit.my", "pub fun b() -> int {\n    return 1\n}\n")
         uri = self.open_src("src/main.my", "import geo.\nfrom geo.shapes import square_area\nfrom geo.shapes import \nimport geo.parts.\nimport std.\n")
-        self.assertEqual(self.labels(uri, 0, len("import geo.")), ["bits", "geo", "parts"])
+        self.assertEqual(self.labels(uri, 0, len("import geo.")), ["bits", "parts"])
         self.assertEqual(self.labels(uri, 2, len("from geo.shapes import ")), [])
         self.assertEqual(self.labels(uri, 3, len("import geo.parts.")), [])
         std = self.labels(uri, 4, len("import std."))
@@ -740,7 +768,7 @@ class ProjectScenarios(LspRequestHelpers):
         other = _uri(path)
         text = "import .\nimport .parts.\n"
         self.client.send("textDocument/didOpen", {"textDocument": {"uri": other, "languageId": "myla", "version": 1, "text": text}})
-        self.assertEqual(self.labels(other, 1, len("import .parts.")), ["gear", "parts"])
+        self.assertEqual(self.labels(other, 1, len("import .parts.")), ["gear"])
         self.assertIn("shapes", self.labels(other, 0, len("import .")))
 
     def test_what_a_module_passes_on_from_an_internal_one(self):
@@ -763,15 +791,15 @@ class ProjectScenarios(LspRequestHelpers):
             items = self.at("textDocument/completion", uri, 4, len(text))["items"]
             self.assertEqual([(i["label"], i["detail"]) for i in items], want)
 
-    def test_a_list_of_public_modules_completes_them_and_the_root(self):
+    def test_a_list_of_public_modules_completes_them(self):
         # MYLA-2040: `[modules] public`: only what it lists is offered
-        # outside the package, and the root module
+        # outside the package; the root module's path is `geo` alone (D987)
         self.write_in(self.geo, "src/parts/parts.my", "pub fun p() -> int {\n    return 1\n}\n")
         self.write_in(self.geo, "src/parts/gear.my", "pub fun g() -> int {\n    return 1\n}\n")
         self.write_in(self.geo, "src/bits/bit.my", "pub fun b() -> int {\n    return 1\n}\n")
         self.write_in(self.geo, "myla.toml", '[package]\nname = "geo"\nversion = "0.1.0"\n[modules]\npublic = ["parts.*"]\n')
         uri = self.open_src("src/main.my", "import geo.\nfrom geo.shapes import \nimport geo.parts.\nfrom geo import \nfrom geo.parts import \n")
-        self.assertEqual(self.labels(uri, 0, len("import geo.")), ["geo", "parts"])
+        self.assertEqual(self.labels(uri, 0, len("import geo.")), ["parts"])
         self.assertEqual(self.labels(uri, 1, len("from geo.shapes import ")), [])
         self.assertEqual(self.labels(uri, 2, len("import geo.parts.")), ["gear"])
         self.assertIn("area", self.labels(uri, 3, len("from geo import ")))
@@ -781,7 +809,7 @@ class ProjectScenarios(LspRequestHelpers):
         self.client.send("textDocument/didOpen", {"textDocument": {"uri": other, "languageId": "myla", "version": 1, "text": "import .\n"}})
         self.assertIn("shapes", self.labels(other, 0, len("import .")))
         self.write_in(self.geo, "myla.toml", '[package]\nname = "geo"\nversion = "0.1.0"\n[modules]\npublic = []\n')
-        self.assertEqual(self.labels(uri, 0, len("import geo.")), ["geo"])
+        self.assertEqual(self.labels(uri, 0, len("import geo.")), [])
         self.assertEqual(self.labels(uri, 2, len("import geo.parts.")), [])
         # a folder's root module hidden by name isn't offered from inside the folder
         self.write_in(self.geo, "myla.toml", '[package]\nname = "geo"\nversion = "0.1.0"\n[modules]\ninternal = ["parts"]\n')
@@ -836,8 +864,8 @@ class ProjectScenarios(LspRequestHelpers):
         self.assertLessEqual({"image", "data", "collections", "linalg"}, set(std))
         self.assertEqual({"png", "json", "deque", "vector"} & set(std), set())
         self.assertEqual(self.labels(uri, 1, len("import std.image.")),
-                         # `image` is the folder's root, by its longer path (MYLA-2171)
-                         ["bmp", "gif", "image", "imageio", "imgproc", "jpeg", "png", "pnm", "qoi", "tiff"])
+                         # without `image`, the folder's root, whose path is `std.image` (MYLA-2171)
+                         ["bmp", "gif", "imageio", "imgproc", "jpeg", "png", "pnm", "qoi", "tiff"])
         self.assertEqual(self.labels(uri, 2, len("import std.data.")), ["csv", "ini", "json", "toml", "xml", "yaml"])
         self.assertIn("Image", self.labels(uri, 3, len("from std.image import ")))
 

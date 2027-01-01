@@ -14010,6 +14010,76 @@ fun main() {
 """
 
 
+ORD_DERIVE_TIERS = r"""// derived in a module of its own, whose names the loader qualifies
+#derive(Eq, Ord)
+pub enum Tier {
+    Free,
+    Paid(int, float),
+    Team,
+}
+
+#derive(Eq, Ord)
+pub struct Pair<A, B> {
+    a: A,
+    b: B,
+}
+"""
+
+ORD_DERIVE = r"""// MYLA-1082: `#derive(Ord)`: fields as declared, an enum by its variants and
+// then the payload, generic types, a field's own `impl Ord`
+import .tiers as tiers
+from .tiers import Tier, Pair
+
+#derive(Eq, Ord)
+struct Version { major: int, minor: int, tag: str }
+
+struct Back { n: int }
+impl Eq for Back { fun eq(self, other: Back) -> bool { return self.n == other.n } }
+impl Ord for Back { fun cmp(self, other: Back) -> int { return other.n - self.n } }
+
+#derive(Eq, Ord)
+enum Tree<T> { Leaf, Node(Tree<T>, T, Tree<T>) }
+
+#derive(Eq, Ord)
+struct Nothing {}
+
+#derive(Eq, Ord)
+enum Only { Wrap(Tier, char) }
+
+#derive(Eq, Ord)
+struct Order { tier: tiers.Tier, back: Pair<Back, int> }
+
+fun largest<T: Ord>(xs: [T]) -> T {
+    var best = xs[0]
+    for x in xs { if x > best { best = x } }
+    return best
+}
+
+fun full(depth: int, last: int) -> Tree<int> {
+    if depth == 0 { return Tree.Leaf }
+    return Tree.Node(full(depth - 1, 0), last, full(depth - 1, last))
+}
+
+fun version(major: int, minor: int, tag: str) -> Version { return Version { major: major, minor: minor, tag: tag } }
+
+fun shown(t: Tier) -> str { return match t { Free => "free", Paid(n, f) => f"paid {n} {f}", Team => "team" } }
+
+fun main() {
+    for v in [version(1, 10, "b"), version(1, 2, "z"), version(1, 10, "a"), version(0, 99, "")].sorted() { print(f"{v.major}.{v.minor}{v.tag}") }
+    for t in [Tier.Team, Tier.Paid(2, 0.5), Tier.Free, Tier.Paid(1, 9.0), Tier.Paid(2, 0.25)].sorted() { print(shown(t)) }
+    print(f"{Tier.Team.cmp(Tier.Free)} {Tier.Free.cmp(Tier.Team)} {Tier.Paid(1, 1.0).cmp(Tier.Paid(1, 1.0))}")
+    let ps = [Pair { a: 2, b: Back { n: 1 } }, Pair { a: 1, b: Back { n: 1 } }, Pair { a: 1, b: Back { n: 5 } }]
+    for p in ps.sorted() { print(f"{p.a} {p.b.n}") }
+    print(largest(ps).a)
+    print(f"{Nothing {} < Nothing {}} {Nothing {} <= Nothing {}}")
+    print(f"{Only.Wrap(Tier.Team, 'a') < Only.Wrap(Tier.Team, 'b')} {Only.Wrap(Tier.Team, 'a') < Only.Wrap(Tier.Free, 'b')}")
+    let o = Order { tier: Tier.Free, back: Pair { a: Back { n: 1 }, b: 7 } }
+    print(f"{o < Order { tier: Tier.Free, back: Pair { a: Back { n: 0 }, b: 0 } }} {o > Order { tier: Tier.Free, back: Pair { a: Back { n: 1 }, b: 6 } }}")
+    // equal trees of 16,383 nodes: one `cmp` a node, not two at each level
+    print(f"{full(14, 1).cmp(full(14, 1))} {full(14, 1).cmp(full(14, 2))} {full(1, 1) > Tree.Leaf}")
+}
+"""
+
 TOML_DERIVE_GEO = r"""// derived in a module of its own, whose names the loader qualifies, for
 // both formats at once
 import std.data.json as json
@@ -14225,6 +14295,16 @@ class TestCompilerParity(unittest.TestCase):
             write_program(tmp, TOML_DERIVE_GEO, "geo.my")
             main = write_program(tmp, TOML_DERIVE_SCENE)
             self.assertEqual(run_file_both_now(main), ('shapes = [{ Dot = { x = 1, y = 2 } }, "Nothing", { Segment = [{ x = 0, y = 0 }, { x = 3, y = 4 }] }]\n\n[focus]\nx = 5\ny = 6\n\ntrue\n{"x":0,"y":0}\n$.shapes[0].Segment: expected an array of 2 items, found an array of 1 item\n98\n', "", 0))
+
+    def test_ord_derive(self):
+        # MYLA-1082 (D985): the derived order, of types of another module too
+        with tempfile.TemporaryDirectory() as tmp:
+            write_program(tmp, ORD_DERIVE_TIERS, "tiers.my")
+            main = write_program(tmp, ORD_DERIVE)
+            self.assertEqual(run_file_both_now(main), (
+                "0.99\n1.2z\n1.10a\n1.10b\n"
+                "free\npaid 1 9\npaid 2 0.25\npaid 2 0.5\nteam\n"
+                "1 -1 0\n1 5\n1 1\n2 1\n2\nfalse true\ntrue false\ntrue true\n0 -1 true\n", "", 0))
 
     def test_generic_constructors_of_a_module(self):
         # MYLA-315: the shapes std.collections.deque and std.set take (MYLA-330), a module's

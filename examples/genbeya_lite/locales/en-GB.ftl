@@ -360,7 +360,7 @@ a_task_needs_a_title = a task needs a title
 # Variables:
 #   $file (str) - a file of the repository
 link_file = { $file } is a file: files open in a later version
-link_heading = a heading of this page: the rendering can't scroll to it yet
+link_heading = this page has no such heading
 # Variables:
 #   $target (str) - the reference as written, without its brackets
 link_nothing = [[{ $target }]] names no task, page or file

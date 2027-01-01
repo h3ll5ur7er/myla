@@ -1,0 +1,28 @@
+self.balance = self.balance + amount
+    balance  actor Account: balance: int  (examples/concurrency.my)
+    balance  actor Account: balance: int  (examples/concurrency.my)
+return self.balance
+    balance  actor Account: balance: int  (examples/concurrency.my)
+return self.balance
+    balance  actor Account: balance: int  (examples/concurrency.my)
+if self.balance < amount {
+    balance  actor Account: balance: int  (examples/concurrency.my)
+self.balance = self.balance - amount
+    balance  actor Account: balance: int  (examples/concurrency.my)
+    balance  actor Account: balance: int  (examples/concurrency.my)
+let received = await to.deposit(amount)
+    deposit  impl Account: fun deposit(var self, amount: int) -> int {  (examples/concurrency.my)
+for i in 0..n {
+    n  impl Account: async fun deposit_ones(a: Account, n: int) {  (examples/concurrency.my)
+let b = await a.deposit(1)
+    deposit  impl Account: fun deposit(var self, amount: int) -> int {  (examples/concurrency.my)
+print(await a.total())
+    total  impl Account: fun total(self) -> int {  (examples/concurrency.my)
+print(await a.transfer(50, b))
+    transfer  impl Account: async fun transfer(var self, amount: int, to: Account) -> bool {  (examples/concurrency.my)
+print(await a.transfer(500, b))
+    transfer  impl Account: async fun transfer(var self, amount: int, to: Account) -> bool {  (examples/concurrency.my)
+print(await a.total())
+    total  impl Account: fun total(self) -> int {  (examples/concurrency.my)
+print(await b.total())
+    total  impl Account: fun total(self) -> int {  (examples/concurrency.my)

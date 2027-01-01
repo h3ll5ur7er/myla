@@ -14,8 +14,8 @@ from std.platform import TARGET
 from .sfnt import FontError, Font, u16at, Tables, parse, face_count
 from .outline import Outline
 from .shape import substitute
-from .layout import render_glyph, Align, Truncation, layout_options, LayoutOptions, Placed, TextLine, CaretStop, TextRect, TextLayout, layout
-from .find import font_set, empty_font, weight_rank, choose, FaceInfo, system_dirs, default_families, scan, find_in
+from .layout import render_glyph, Align, Truncation, layout_options, LayoutOptions, Placed, TextLine, CaretStop, TextRect, TextLayout, layout, lacking
+from .find import font_set, empty_font, weight_rank, choose, FaceInfo, system_dirs, default_families, scan, find_in, open
 from .cache import glyph_cache, glyph_cache_for
 from .sample import bytes_of, tiny_glyphs, tiny_sfnt, tiny_bytes, tiny
 
@@ -127,7 +127,7 @@ fun scaled_component_offsets() {
     let f = Font { family: "", style: "", units_per_em: 1000, ascender: 800, descender: -200, line_gap: 0,
         glyph_count: 3, weight: 400, italic: false, data: glyf.b, loca: end, long_loca: true, glyf: 0, glyf_end: end, hmtx: 0, hmtx_end: 0,
         hmetrics: 1, cmap: 0, cmap_end: 0, cmap_format: 4, kern: 0, kern_pairs: 0, gsub: 0, gsub_end: 0, lookups: [],
-        starts: [] }
+        starts: [], path: "", others: [] }
     let r2 = 1.41421356f32
     let want = [(vec2(100.0 + 300.0 * r2, 100.0), vec2(1200.0 + 300.0 * r2, 800.0)),
         (vec2(400.0, 100.0 * r2 + 100.0), vec2(800.0, 100.0 * r2 + 1200.0))]
@@ -372,6 +372,14 @@ fun soft_hyphens() {
     let l = layout(tiny12(), "AB\u{AD}AB", 10.0, opts.with_max_width(25.0))
     assert(l.glyphs.map((g) => (g.glyph, g.x, g.offset)) == [(2, 0.0f32, 0), (3, 9.5f32, 1), (1, 19.5f32, 2), (2, 0.0f32, 4), (3, 9.5f32, 5)])
     assert(l.caret(2) == (19.5f32, 0.0f32, 12.0f32) && l.caret(4) == (0.0f32, 12.0f32, 12.0f32))
+    // a line wider than the width, cut at its start or in its middle, ends
+    // with its hyphen (an ellipsis is three dots here, of 6 each), which
+    // counts; cut at its end it doesn't
+    let cut = (m: Truncation, w: float32) => lines_and_hyphens("AAAA\u{AD}CC", opts.with_max_width(w).with_truncation(m))
+    assert(cut(.Start, 35.0) == ([(0, 6, 30.5f32), (6, 8, 20.0f32)], [(4, 28.0f32)]))
+    assert(cut(.Start, 30.0) == ([(0, 6, 20.5f32), (6, 8, 20.0f32)], [(4, 18.0f32)]))
+    assert(cut(.Middle, 41.0) == ([(0, 6, 40.5f32), (6, 8, 20.0f32)], [(4, 38.0f32)]))
+    assert(cut(.End, 41.0) == ([(0, 6, 38.0f32), (6, 8, 20.0f32)], []))
     // a font without a hyphen breaks there all the same
     let bare = layout(tiny(), "AA\u{AD}AA", 10.0, opts.with_max_width(39.0))
     assert(bare.lines == 2 && bare.glyphs.len() == 4)
@@ -634,6 +642,72 @@ fun system_fonts() {
     let dirs = system_dirs()
     assert(if TARGET == "wasm32-wasi" { dirs.len() == 0 } else { dirs.len() >= 2 })
     assert(if TARGET == "x86_64-linux" || TARGET == "aarch64-linux" { dirs[0] == "/usr/share/fonts" && default_families()[0] == "DejaVu Sans" } else { true })
+}
+
+// A face `open` reads leaves its outlines in the file, and is otherwise the
+// one `parse` reads (MYLA-1649).
+#test
+fun a_face_read_without_its_outlines() {
+    let dir = fs.make_temp_dir().expect("a temporary directory")
+    let path = f"{dir}/pair.ttc"
+    let all = tiny_ttc()
+    assert(fs.write_bytes(path, all).is_ok())
+    for i in 0..2 {
+        let whole = parse(all, i).expect("a face")
+        let f = open(path, i).expect("a face")
+        assert(f.family == whole.family && f.weight == whole.weight && f.ascender == whole.ascender && f.data.len() < all.len())
+        assert(layout(f, "AB C", 10.0) == layout(whole, "AB C", 10.0))
+        for g in 0..whole.glyph_count + 1 {
+            // the composites too, whose parts are read one by one
+            assert(render_glyph(f, g, 20.0) == render_glyph(whole, g, 20.0), f"glyph {g}")
+        }
+    }
+    let f = open(path, 0).expect("a face")
+    assert(f.outline(2).is_some())
+    // none for a face past the file's, no font, no file
+    assert(fs.write_bytes(f"{dir}/none.ttf", "no font at all, only text".bytes()).is_ok())
+    assert(open(path, 2).is_none() && open(f"{dir}/none.ttf", 0).is_none() && open(f"{dir}/gone.ttf", 0).is_none())
+    // a file of one face; no second one in it
+    assert(fs.write_bytes(f"{dir}/one.ttf", tiny_bytes()).is_ok())
+    let one = open(f"{dir}/one.ttf").expect("a face")
+    assert(one.family == "Tiny Sans" && render_glyph(one, 3, 20.0) == render_glyph(tiny(), 3, 20.0) && open(f"{dir}/one.ttf", 1).is_none())
+    // a file cut short, or gone, since: no outline, as for a broken glyph
+    assert(fs.write_bytes(path, all[:40]).is_ok())
+    assert(f.outline(2).is_none() && f.advance(2) == 1000)
+    assert(fs.remove_dir_all(dir).is_ok())
+    assert(f.outline(2).is_none())
+}
+
+// Which characters a file's face has, read from its map alone.
+#test
+fun a_face_s_characters() {
+    let dir = fs.make_temp_dir().expect("a temporary directory")
+    let path = f"{dir}/pair.ttc"
+    assert(fs.write_bytes(path, tiny_ttc()).is_ok())
+    let wanted = ['A', 'Z', '\u{1F600}']
+    let infos = scan([dir])
+    // the second face's map is of format 12
+    assert(infos[0].covers(wanted) == [true, false, false] && infos[1].covers(wanted) == [true, false, true])
+    assert(fs.remove_dir_all(dir).is_ok())
+    assert(infos[0].covers(wanted) == [false, false, false])
+}
+
+// A font with others behind it lays out, measures and draws as a set does.
+#test
+fun a_font_with_others_behind_it() {
+    let f = tiny()
+    let g = tiny12()
+    let text = "AB\u{1F600}Z"
+    let both = f.with_fallback([g])
+    let l = layout(both, text, 10.0)
+    assert(l == font_set([f, g]).layout(text, 10.0) && l.glyphs[2].face == 1 && l != layout(f, text, 10.0))
+    var a = glyph_cache(both)
+    var b = glyph_cache_for(font_set([f, g]))
+    assert(a.masks(l, 0.0, 0.0) == b.masks(l, 0.0, 0.0))
+    assert(both.face(0).ascender == f.ascender && both.face(1).ascender == g.ascender && both.face(2).ascender == f.ascender)
+    // what neither has, each once; what shows nothing isn't missed
+    assert(lacking(f, text) == ['\u{1F600}', 'Z'] && lacking(both, "ZA\u{1F600}\u{200E}\n Z") == ['Z'])
+    assert(lacking(f, "AB") == [])
 }
 
 // Text that follows a canvas's transform (MYLA-979): under a translation

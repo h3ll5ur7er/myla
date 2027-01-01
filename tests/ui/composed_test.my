@@ -10,7 +10,8 @@ import std.test as test
 import ui
 from ui import Model, Context, Job, View, Typeface, text, vstack, text_editor
 from ui.fonts import carried
-from ui.textarea import cell_layout
+from ui.textarea import cell_layout, hyphen_of
+from ui.test import test_face
 
 const WORDS: str = "Tiếng Việt: những miền đất, Ơn Ứng ưỡn ỷ; Ελλάδα ΐ; ёлка й; Škoda ñ"
 const APART: str = "Tie\u{302}\u{301}ng Vie\u{323}\u{302}t: như\u{303}ng mie\u{302}\u{300}n đa\u{302}\u{301}t, O\u{31B}n U\u{31B}\u{301}ng u\u{31B}o\u{31B}\u{303}n y\u{309}; Ελλα\u{301}δα ι\u{308}\u{301}; е\u{308}лка и\u{306}; S\u{30C}koda n\u{303}"
@@ -84,4 +85,44 @@ fun a_grid_gives_unseen_characters_no_cell() {
     assert(placed(l) == placed(plain) && l.lines == 2 && l.width == plain.width)
     assert(l.stops.map((s) => (s.offset, s.x)) == [(0, 0.0f32), (3, 0.0f32), (4, 12.0f32), (6, 12.0f32), (7, 24.0f32),
         (8, 0.0f32), (9, 12.0f32), (12, 12.0f32), (13, 24.0f32)])
+}
+
+// The rows of `text` on a grid `cols` wide: what each holds (a soft hyphen
+// as `~`), how many cells it takes, and the cells a hyphen is drawn in.
+fun rows_on_grid(text: str, cols: int) -> str {
+    let f = carried().regular
+    let l = cell_layout(f, text, 20.0f32, 12.0f32, cols, 24.0f32, 18.0f32, 6.0f32)
+    let hyphen = f.expect("a face").glyph('\u{2010}')
+    assert(hyphen != 0)
+    var out: [str] = []
+    for i in 0..l.text_lines.len() {
+        let r = l.text_lines[i]
+        let mine = l.glyphs.filter((g) => g.glyph == hyphen && g.offset >= r.start && g.offset < r.end)
+        let at = mine.map<str>((g) => f"-{(g.x / 12.0f32).round() as int}").join("")
+        out.push(f"{text[r.start:r.end].replace("\u{AD}", "~")} {(r.advance / 12.0f32) as int}{at}")
+    }
+    return out.join(", ")
+}
+
+// MYLA-2588: a row that ends at a soft hyphen shows a hyphen in a cell of
+// its own, which counts for whether the row fits.
+#test("ab\u{AD}cd", 0)["ab~cd 4"]
+#test("ab\u{AD}cd", 4)["ab~cd 4"]
+#test("ab\u{AD}cd", 3)["ab~ 3-2, cd 2"]
+// no room for the hyphen: at the one before, or a character earlier
+#test("a\u{AD}b\u{AD}cd", 2)["a~ 2-1, b~ 2-1, cd 2"]
+#test("abc\u{AD}de", 3)["ab 2, c~de 3"]
+#test("xy ab\u{AD}cd", 5)["xy  3, ab~cd 4"]
+#test("xy ab\u{AD}cd", 6)["xy ab~ 6-5, cd 2"]
+// one after a wrapped row, and one at the text's end
+#test("abcd ef\u{AD}", 4)["abcd  5, ef~ 2"]
+fun a_row_that_ends_at_a_soft_hyphen(text: str, cols: int) -> str {
+    return rows_on_grid(text, cols)
+}
+
+#test
+fun the_hyphen_is_the_font_s_own() {
+    assert(hyphen_of(carried().regular.expect("a face")) == '\u{2010}')
+    // the test font has no U+2010
+    assert(hyphen_of(test_face().expect("the test font")) == '-')
 }

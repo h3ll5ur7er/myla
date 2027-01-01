@@ -26,8 +26,8 @@ from std.draw import Mask, Paint, Canvas
 pub from .sfnt import MAX_DEPTH, FontError, Font, parse, face_count
 pub from .shape import substitute, glyphs_of
 pub from .layout import render_glyph, Align, Truncation, LayoutOptions, layout_options, Placed, TextLine, CaretStop, TextRect, TextLayout, layout
-pub from .layout import measure
-pub from .find import FontSet, font_set, choose, FaceInfo, system_dirs, default_families, scan, find_in, find
+pub from .layout import measure, lacking
+pub from .find import FontSet, font_set, choose, FaceInfo, system_dirs, default_families, scan, find_in, find, open
 pub from .cache import GlyphCache, glyph_cache, glyph_cache_for
 
 impl Canvas {

@@ -1,0 +1,9 @@
+//~ type error: cannot derive Ord for enum 'E': payload #1 of variant 'B' has type 'bool', which isn't Ord
+//~ errors: 2
+//~ next: cannot derive Ord for struct 'P': field 'xs' has type '[int32]', which isn't Ord
+// What `<` doesn't take has no place in a derived order (D985, MYLA-1082).
+#derive(Eq, Ord)
+enum E { A, B(int, bool) }
+#derive(Eq, Ord)
+struct P { n: int, xs: [int] }
+fun main() {}

@@ -1,0 +1,1302 @@
+// std.time — the clock, durations, instants, civil time in UTC and at an
+// offset from it. Zones (`Europe/Zurich`, the system's) are std.time.zone's.
+//
+// - `now_ns` and `now_ms` read a monotonic clock: it never goes back and
+//   doesn't follow changes to the date, so the difference of two readings is
+//   the time that passed. Its zero is some fixed point in the past, not a
+//   date. The interpreter reads the same clock, or with MYLA_TIME=virtual one
+//   that moves only when every task sleeps (`std.task.sleep`), for tests that
+//   take no time. An `Instant` is a reading of it.
+// - A `Duration` is a span of time in nanoseconds, an `int64`: about 292
+//   years either way. It prints as Go prints one, `1.5s`, `250ms`, `2h3m4s`.
+// - A `DateTime` is a civil time in UTC, from the year down to the
+//   nanosecond, in the proleptic Gregorian calendar from year 1 to 9999.
+//   `now_utc` reads the wall clock (`__wall_ns`: CLOCK_REALTIME, WASI's
+//   realtime clock), which follows the date and so can go back. Days are
+//   counted with Howard Hinnant's `days_from_civil` and `civil_from_days`
+//   (http://howardhinnant.github.io/date_algorithms.html). There are no leap
+//   seconds: every day has 86400 of them, as in Unix time, and a second of 60
+//   doesn't parse.
+// - A `Zoned` is a moment with the clock of one place: the time in UTC, the
+//   date and time on the wall there, and how far that is from UTC. A
+//   `DateTime` makes one with `at_offset`, a zone with `at` and `from_local`.
+// - `parse_rfc3339` and `parse_iso8601` read a date and time,
+//   `format_rfc3339`, `format_rfc3339_millis`, `format_iso8601_basic` and
+//   `format_date` write one; `parse_zoned` keeps the text's offset, and a
+//   `Zoned` prints with it. A failure is a `TimeError`.
+
+import ..option as option_m  // `expect` in the cases
+import ..int as int_m       // `checked_add`, `checked_sub`, `checked_mul`
+
+// `text` given the fill, alignment (left by default) and width of a format
+// spec, `[[fill]align][width]`, as `std.fmt.pad` gives them; the rest of a
+// spec is ignored. Not `std.fmt`'s own: importing it and `std.num` would
+// cost every program that imports `std.time`, `std.test` among them, check
+// time.
+#test("ab", ">4")["  ab"]
+#test("ab", "*^6")["**ab**"]
+#test("µs", "<4")["µs  "]
+#test("abc", "2")["abc"]
+#test("ab", "")["ab"]
+fun pad(text: str, spec: str) -> str {
+    let cs = spec.chars()
+    var fill = ' '
+    var align = '<'
+    var i = 0
+    if cs.len() >= 2 && (cs[1] == '<' || cs[1] == '>' || cs[1] == '^') {
+        fill = cs[0]
+        align = cs[1]
+        i = 2
+    } else if cs.len() >= 1 && (cs[0] == '<' || cs[0] == '>' || cs[0] == '^') {
+        align = cs[0]
+        i = 1
+    }
+    var width = 0
+    while i < cs.len() && cs[i] >= '0' && cs[i] <= '9' && width < 1000000 {
+        width = width * 10 + (cs[i] as int - 48)
+        i += 1
+    }
+    let gap = width - text.chars().len()
+    if gap <= 0 {
+        return text
+    }
+    var left = 0
+    if align == '>' {
+        left = gap
+    } else if align == '^' {
+        left = gap / 2
+    }
+    var sb = StringBuilder()
+    var k = 0
+    while k < gap {
+        if k == left {
+            sb.append(text)
+        }
+        sb.append(f"{fill}")
+        k += 1
+    }
+    if left == gap {
+        sb.append(text)
+    }
+    return sb.build()
+}
+
+// --- the clock ------------------------------------------------------------------
+
+// The clock, in nanoseconds.
+pub fun now_ns() -> int64 {
+    return __clock_ns()
+}
+
+// The clock, in milliseconds.
+pub fun now_ms() -> int64 {
+    return __clock_ns() / 1000000
+}
+
+// --- Duration -------------------------------------------------------------------
+
+const NS_PER_US: int64 = 1000
+const NS_PER_MS: int64 = 1000000
+const NS_PER_S: int64 = 1000000000
+const NS_PER_MIN: int64 = 60000000000
+const NS_PER_H: int64 = 3600000000000
+
+// A span of time in nanoseconds, positive or negative. Arithmetic past about
+// 292 years either way is a runtime error, in every build.
+#derive(Eq)
+pub struct Duration {
+    priv ns: int64,
+}
+
+// `n` nanoseconds.
+#test(3i64)[Duration { ns: 3i64 }]
+pub fun nanos(n: int64) -> Duration {
+    return Duration { ns: n }
+}
+
+// `n` microseconds.
+#test(3i64)[Duration { ns: 3000i64 }]
+#test(9223372036854775i64)[Duration { ns: 9223372036854775000i64 }]
+#test(9223372036854776i64)[panic("time.micros: 9223372036854776 is past a Duration's range (about 292 years)")]
+#test(-9223372036854776i64)[panic("time.micros: -9223372036854776 is past a Duration's range (about 292 years)")]
+#track_caller
+pub fun micros(n: int64) -> Duration {
+    return scaled(n, NS_PER_US, "time.micros")
+}
+
+// `n` milliseconds.
+#test(250i64)[Duration { ns: 250000000i64 }]
+#test(9223372036855i64)[panic("time.millis: 9223372036855 is past a Duration's range (about 292 years)")]
+#track_caller
+pub fun millis(n: int64) -> Duration {
+    return scaled(n, NS_PER_MS, "time.millis")
+}
+
+// `n` seconds.
+#test(-2i64)[Duration { ns: -2000000000i64 }]
+#test(-9223372036i64)[Duration { ns: -9223372036000000000i64 }]
+#test(-9223372037i64)[panic("time.seconds: -9223372037 is past a Duration's range (about 292 years)")]
+#track_caller
+pub fun seconds(n: int64) -> Duration {
+    return scaled(n, NS_PER_S, "time.seconds")
+}
+
+// `n` minutes.
+#test(2i64)[Duration { ns: 120000000000i64 }]
+#test(153722868i64)[panic("time.minutes: 153722868 is past a Duration's range (about 292 years)")]
+#track_caller
+pub fun minutes(n: int64) -> Duration {
+    return scaled(n, NS_PER_MIN, "time.minutes")
+}
+
+// `n` hours.
+#test(1i64)[Duration { ns: 3600000000000i64 }]
+#test(2562047i64)[Duration { ns: 9223369200000000000i64 }]
+#test(3000000i64)[panic("time.hours: 3000000 is past a Duration's range (about 292 years)")] // M18: wrapped
+#track_caller
+pub fun hours(n: int64) -> Duration {
+    return scaled(n, NS_PER_H, "time.hours")
+}
+
+// `n` units of `unit` nanoseconds, or a runtime error of the function `name`
+// past a Duration's range (D184).
+#track_caller
+fun scaled(n: int64, unit: int64, name: str) -> Duration {
+    return match n.checked_mul(unit) {
+        Some(ns) => Duration { ns: ns }
+        None => panic(f"{name}: {n} is past a Duration's range (about 292 years)")
+    }
+}
+
+// The nanoseconds of a result, or a runtime error that `what` is past a
+// Duration's range (D184).
+#track_caller
+fun in_range(r: Option<int64>, what: str) -> int64 {
+    return match r {
+        Some(ns) => ns
+        None => panic(f"{what} is past a Duration's range (about 292 years)")
+    }
+}
+
+impl Duration {
+    // The whole nanoseconds, microseconds, milliseconds and seconds, each
+    // rounded toward zero.
+    #test(Duration { ns: 1500i64 })[1500i64]
+    fun as_nanos(self) -> int64 {
+        return self.ns
+    }
+
+    #test(Duration { ns: -1999i64 })[-1i64]
+    fun as_micros(self) -> int64 {
+        return self.ns / NS_PER_US
+    }
+
+    #test(Duration { ns: 2999999i64 })[2i64]
+    fun as_millis(self) -> int64 {
+        return self.ns / NS_PER_MS
+    }
+
+    #test(Duration { ns: 1500000000i64 })[1i64]
+    #test(Duration { ns: -1500000000i64 })[-1i64]
+    fun as_secs(self) -> int64 {
+        return self.ns / NS_PER_S
+    }
+
+    // The seconds as a float: the whole seconds and the rest added, so
+    // durations of centuries keep their nanoseconds as well as a float can.
+    #test(Duration { ns: 1500000000i64 })[1.5]
+    #test(Duration { ns: -250000000i64 })[-0.25]
+    fun as_secs_f64(self) -> float64 {
+        let whole = self.ns / NS_PER_S
+        let rest = self.ns % NS_PER_S
+        return whole as float64 + rest as float64 / 1000000000.0
+    }
+
+    // The duration without its sign; the most negative one, which has no
+    // positive one, gives the longest, as Go's `Duration.Abs` does.
+    #test(Duration { ns: -5i64 })[Duration { ns: 5i64 }]
+    #test(Duration { ns: 5i64 })[Duration { ns: 5i64 }]
+    #test(Duration { ns: -9223372036854775807i64 - 1 })[Duration { ns: 9223372036854775807i64 }] // M18: as Go's Abs
+    fun abs(self) -> Duration {
+        if self.ns < 0 {
+            if self.ns == -9223372036854775807 - 1 {
+                return Duration { ns: 9223372036854775807 }
+            }
+            return Duration { ns: -self.ns }
+        }
+        return self
+    }
+
+    // The duration `k` times, and divided by `k` (rounded toward zero); a
+    // `k` of 0, or a result past a Duration's range, is a runtime error.
+    #test(Duration { ns: 250000000i64 }, 6i64)[Duration { ns: 1500000000i64 }]
+    #test(Duration { ns: 9223372036854775807i64 }, 2i64)[panic("Duration.mul_int: the product is past a Duration's range (about 292 years)")]
+    #test(Duration { ns: -9223372036854775807i64 - 1 }, -1i64)[panic("Duration.mul_int: the product is past a Duration's range (about 292 years)")]
+    #test(Duration { ns: -9223372036854775807i64 - 1 }, 1i64)[Duration { ns: -9223372036854775807i64 - 1 }]
+    #track_caller
+    fun mul_int(self, k: int64) -> Duration {
+        return Duration { ns: in_range(self.ns.checked_mul(k), "Duration.mul_int: the product") }
+    }
+
+    #test(Duration { ns: 1000000000i64 }, 3i64)[Duration { ns: 333333333i64 }]
+    #test(Duration { ns: -9223372036854775807i64 - 1 }, -1i64)[panic("Duration.div_int: the quotient is past a Duration's range (about 292 years)")]
+    #test(Duration { ns: 5i64 }, 0i64)[panic("Duration.div_int: k is 0")]
+    #test(Duration { ns: 9223372036854775807i64 }, -1i64)[Duration { ns: -9223372036854775807i64 }]
+    #track_caller
+    fun div_int(self, k: int64) -> Duration {
+        if k == 0 {
+            panic("Duration.div_int: k is 0")
+        }
+        if k == -1 {
+            return Duration { ns: in_range(self.ns.checked_neg(), "Duration.div_int: the quotient") }
+        }
+        return Duration { ns: self.ns / k }
+    }
+}
+
+impl Add for Duration {
+    #test(Duration { ns: 1i64 }, Duration { ns: 2i64 })[Duration { ns: 3i64 }]
+    #test(Duration { ns: 9223372036854775807i64 }, Duration { ns: 1i64 })[panic("Duration.add: the sum is past a Duration's range (about 292 years)")]
+    #test(Duration { ns: -9223372036854775807i64 - 1 }, Duration { ns: -1i64 })[panic("Duration.add: the sum is past a Duration's range (about 292 years)")]
+    #test(Duration { ns: -9223372036854775807i64 - 1 }, Duration { ns: 9223372036854775807i64 })[Duration { ns: -1i64 }]
+    fun add(self, other: Duration) -> Duration {
+        return Duration { ns: in_range(self.ns.checked_add(other.ns), "Duration.add: the sum") }
+    }
+}
+
+impl Sub for Duration {
+    #test(Duration { ns: 1i64 }, Duration { ns: 3i64 })[Duration { ns: -2i64 }]
+    #test(Duration { ns: 0i64 }, Duration { ns: -9223372036854775807i64 - 1 })[panic("Duration.sub: the difference is past a Duration's range (about 292 years)")]
+    #test(Duration { ns: -1i64 }, Duration { ns: -9223372036854775807i64 - 1 })[Duration { ns: 9223372036854775807i64 }]
+    fun sub(self, other: Duration) -> Duration {
+        return Duration { ns: in_range(self.ns.checked_sub(other.ns), "Duration.sub: the difference") }
+    }
+}
+
+impl Ord for Duration {
+    #test(Duration { ns: 1i64 }, Duration { ns: 3i64 })[-1]
+    #test(Duration { ns: 3i64 }, Duration { ns: 3i64 })[0]
+    fun cmp(self, other: Duration) -> int {
+        return cmp64(self.ns, other.ns)
+    }
+}
+
+// Go's form (`time.Duration.String`): `0s`; below a second one unit, `ns`,
+// `µs` or `ms`, with a fraction; from a second on hours, minutes and
+// seconds, the leading zero ones left out, `1.5s`, `1m0s`, `2h3m4s`. The
+// fraction has no trailing zeros. A spec gives it a width (`pad`).
+impl Format for Duration {
+    #test(Duration { ns: 0i64 }, "")["0s"]
+    #test(Duration { ns: 1i64 }, "")["1ns"]
+    #test(Duration { ns: 999i64 }, "")["999ns"]
+    #test(Duration { ns: 1000i64 }, "")["1µs"]
+    #test(Duration { ns: 1000000i64 }, "")["1ms"]
+    #test(Duration { ns: 1000000000i64 }, "")["1s"]
+    #test(Duration { ns: 1100i64 }, "")["1.1µs"]
+    #test(Duration { ns: 250000000i64 }, "")["250ms"]
+    #test(Duration { ns: 1500000000i64 }, "")["1.5s"]
+    #test(Duration { ns: 60000000000i64 }, "")["1m0s"]
+    #test(Duration { ns: 7384000000000i64 }, "")["2h3m4s"]
+    #test(Duration { ns: -1234567i64 }, "")["-1.234567ms"]
+    #test(Duration { ns: 3600000000001i64 }, "")["1h0m0.000000001s"]
+    #test(Duration { ns: -9223372036854775807i64 - 1 }, "")["-2562047h47m16.854775808s"]
+    #test(Duration { ns: 250000000i64 }, ">7")["  250ms"]
+    fun format(self, spec: str) -> str {
+        return pad(duration_text(self.ns), spec)
+    }
+}
+
+// The text of `format`, before its spec.
+fun duration_text(d: int64) -> str {
+    if d == 0 {
+        return "0s"
+    }
+    var u = d as uint64
+    if d < 0 {
+        u = d.wrapping_neg() as uint64  // the most negative wraps to itself: 2^63
+    }
+    var out = ""
+    if u < 1000 {
+        out = f"{u}ns"
+    } else if u < 1000000 {
+        out = with_fraction(u, 3) + "µs"
+    } else if u < 1000000000 {
+        out = with_fraction(u, 6) + "ms"
+    } else {
+        let secs = u / 1000000000
+        out = f"{secs % 60}" + fraction(u % 1000000000, 9) + "s"
+        let mins = secs / 60
+        if mins > 0 {
+            out = f"{mins % 60}m" + out
+            let hrs = mins / 60
+            if hrs > 0 {
+                out = f"{hrs}h" + out
+            }
+        }
+    }
+    if d < 0 {
+        return "-" + out
+    }
+    return out
+}
+
+// `u` with its last `digits` digits as a fraction: 1234 and 3 are `1.234`.
+#test(1500u64, 3)["1.5"]
+#test(2000u64, 3)["2"]
+fun with_fraction(u: uint64, digits: int) -> str {
+    let scale = pow10(digits) as uint64
+    return f"{u / scale}" + fraction(u % scale, digits)
+}
+
+// `.` and the `digits` digits of `part` without the trailing zeros, or ""
+// when it is 0: 5 of 3 digits is `.005`, 500 is `.5`.
+#test(5u64, 3)[".005"]
+#test(500u64, 3)[".5"]
+#test(0u64, 9)[""]
+#test(123456789u64, 9)[".123456789"]
+fun fraction(part: uint64, digits: int) -> str {
+    if part == 0 {
+        return ""
+    }
+    var ds: [uint8] = []
+    var p = part
+    var k = 0
+    while k < digits {
+        ds.push(('0' as uint8) + (p % 10) as uint8)
+        p = p / 10
+        k += 1
+    }
+    var first = 0
+    while ds[first] == '0' {
+        first += 1
+    }
+    var sb = StringBuilder()
+    sb.append_byte('.')
+    var i = digits - 1
+    while i >= first {
+        sb.append_byte(ds[i])
+        i -= 1
+    }
+    return sb.build()
+}
+
+#test(0)[1i64]
+#test(9)[1000000000i64]
+fun pow10(n: int) -> int64 {
+    var r: int64 = 1
+    var k = 0
+    while k < n {
+        r = r * 10
+        k += 1
+    }
+    return r
+}
+
+#test(1i64, 2i64)[-1]
+#test(2i64, 2i64)[0]
+#test(3i64, 2i64)[1]
+fun cmp64(a: int64, b: int64) -> int {
+    if a < b {
+        return -1
+    }
+    if a > b {
+        return 1
+    }
+    return 0
+}
+
+// --- Instant --------------------------------------------------------------------
+
+// A reading of the monotonic clock, `now_ns`: for measuring the time between
+// two moments, not for telling the date.
+#derive(Eq)
+pub struct Instant {
+    priv ns: int64,
+}
+
+// The clock now.
+pub fun now() -> Instant {
+    return Instant { ns: __clock_ns() }
+}
+
+impl Instant {
+    // The time since this reading: not negative, as the clock doesn't go back.
+    fun elapsed(self) -> Duration {
+        return Duration { ns: in_range(__clock_ns().checked_sub(self.ns), "Instant.elapsed: the time") }
+    }
+
+    // The time from `earlier` to this reading (negative if `earlier` is later).
+    #test(Instant { ns: 5i64 }, Instant { ns: 2i64 })[Duration { ns: 3i64 }]
+    #test(Instant { ns: 9223372036854775807i64 }, Instant { ns: -1i64 })[panic("Instant.since: the time is past a Duration's range (about 292 years)")]
+    #track_caller
+    fun since(self, earlier: Instant) -> Duration {
+        return Duration { ns: in_range(self.ns.checked_sub(earlier.ns), "Instant.since: the time") }
+    }
+
+    // The reading `d` later.
+    #test(Instant { ns: 5i64 }, Duration { ns: -2i64 })[Instant { ns: 3i64 }]
+    #test(Instant { ns: 9223372036854775807i64 }, Duration { ns: 1i64 })[panic("Instant.add: the reading is past the clock's range (about 292 years)")]
+    fun add(self, d: Duration) -> Instant {
+        return match self.ns.checked_add(d.ns) {
+            Some(ns) => Instant { ns: ns }
+            None => panic("Instant.add: the reading is past the clock's range (about 292 years)")
+        }
+    }
+}
+
+impl Ord for Instant {
+    #test(Instant { ns: 5i64 }, Instant { ns: 2i64 })[1]
+    fun cmp(self, other: Instant) -> int {
+        return cmp64(self.ns, other.ns)
+    }
+}
+
+// --- errors ---------------------------------------------------------------------
+
+// Why a time couldn't be made or read.
+#derive(Eq)
+pub enum TimeError {
+    // the text doesn't have the form at this byte offset
+    Syntax(int),
+    // this field is outside its range: "year", "month", "day", "hour",
+    // "minute", "second" (a leap second's 60 too) or "offset"
+    Field(str),
+    // the time is outside the years 1 to 9999
+    OutOfRange,
+}
+
+impl TimeError {
+    // The reason in words.
+    #test(TimeError.Syntax(4))["bad date or time at byte 4"]
+    #test(TimeError.Field("month"))["month out of range"]
+    fun message(self) -> str {
+        return match self {
+            Syntax(at) => f"bad date or time at byte {at}"
+            Field(name) => f"{name} out of range"
+            OutOfRange => "time outside the years 1 to 9999"
+        }
+    }
+}
+
+impl Format for TimeError {
+    #test(TimeError.Field("day"), ">18")["  day out of range"]
+    fun format(self, spec: str) -> str {
+        return pad(self.message(), spec)
+    }
+}
+
+// --- the calendar ---------------------------------------------------------------
+
+// `a` divided by `b > 0`, rounded down, and the remainder that goes with it
+// (never negative).
+#test(-1i64, 7i64)[-1i64]
+#test(7i64, 7i64)[1i64]
+fun floor_div(a: int64, b: int64) -> int64 {
+    let q = a / b
+    if a % b < 0 {
+        return q - 1
+    }
+    return q
+}
+
+#test(-1i64, 7i64)[6i64]
+#test(14i64, 7i64)[0i64]
+fun floor_mod(a: int64, b: int64) -> int64 {
+    let r = a % b
+    if r < 0 {
+        return r + b
+    }
+    return r
+}
+
+// The days from 1970-01-01 to the date (Hinnant's `days_from_civil`), for
+// any year of the proleptic Gregorian calendar.
+#test(1970i64, 1i64, 1i64)[0i64]
+#test(2000i64, 3i64, 1i64)[11017i64]
+#test(1i64, 1i64, 1i64)[-719162i64]
+#test(9999i64, 12i64, 31i64)[2932896i64]
+#test(1969i64, 12i64, 31i64)[-1i64]
+fun days_from_civil(year: int64, month: int64, day: int64) -> int64 {
+    var y = year
+    if month <= 2 {
+        y -= 1
+    }
+    let era = floor_div(y, 400)
+    let yoe = y - era * 400                  // [0, 399]
+    var mp = month - 3                       // March is 0
+    if month <= 2 {
+        mp = month + 9
+    }
+    let doy = (153 * mp + 2) / 5 + day - 1   // [0, 365]
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy  // [0, 146096]
+    return era * 146097 + doe - 719468
+}
+
+// The date (year, month, day) `z` days after 1970-01-01 (Hinnant's
+// `civil_from_days`).
+#test(0i64)[(1970i64, 1i64, 1i64)]
+#test(11017i64)[(2000i64, 3i64, 1i64)]
+#test(-719162i64)[(1i64, 1i64, 1i64)]
+#test(2932896i64)[(9999i64, 12i64, 31i64)]
+#test(-1i64)[(1969i64, 12i64, 31i64)]
+fun civil_from_days(z: int64) -> (int64, int64, int64) {
+    let zz = z + 719468
+    let era = floor_div(zz, 146097)
+    let doe = zz - era * 146097                                       // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365  // [0, 399]
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)                 // [0, 365]
+    let mp = (5 * doy + 2) / 153                                      // [0, 11]
+    let day = doy - (153 * mp + 2) / 5 + 1
+    var month = mp + 3
+    if mp >= 10 {
+        month = mp - 9
+    }
+    var year = yoe + era * 400
+    if month <= 2 {
+        year += 1
+    }
+    return (year, month, day)
+}
+
+// Whether `year` has a February 29th.
+#test(2000)[true]
+#test(1900)[false]
+#test(2024)[true]
+#test(2023)[false]
+pub fun is_leap_year(year: int) -> bool {
+    return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+// The days of the month, 28 to 31 (0 for a month that isn't one).
+#test(2024, 2)[29]
+#test(2023, 2)[28]
+#test(2023, 4)[30]
+#test(2023, 12)[31]
+#test(2023, 13)[0]
+pub fun days_in_month(year: int, month: int) -> int {
+    if month == 2 {
+        if is_leap_year(year) {
+            return 29
+        }
+        return 28
+    }
+    if month == 4 || month == 6 || month == 9 || month == 11 {
+        return 30
+    }
+    if month >= 1 && month <= 12 {
+        return 31
+    }
+    return 0
+}
+
+// --- DateTime -------------------------------------------------------------------
+
+// The Unix seconds of 0001-01-01T00:00:00Z and of 9999-12-31T23:59:59Z.
+const MIN_UNIX: int64 = -62135596800
+const MAX_UNIX: int64 = 253402300799
+
+// A day of the week.
+#derive(Eq)
+pub enum Weekday {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+impl Weekday {
+    // ISO 8601's number of the day: Monday is 1, Sunday 7.
+    #test(Weekday.Monday)[1]
+    #test(Weekday.Sunday)[7]
+    fun number(self) -> int {
+        return match self {
+            Monday => 1
+            Tuesday => 2
+            Wednesday => 3
+            Thursday => 4
+            Friday => 5
+            Saturday => 6
+            Sunday => 7
+        }
+    }
+
+    // Its English name, `Monday`.
+    #test(Weekday.Thursday)["Thursday"]
+    fun name(self) -> str {
+        return match self {
+            Monday => "Monday"
+            Tuesday => "Tuesday"
+            Wednesday => "Wednesday"
+            Thursday => "Thursday"
+            Friday => "Friday"
+            Saturday => "Saturday"
+            Sunday => "Sunday"
+        }
+    }
+}
+
+impl Format for Weekday {
+    #test(Weekday.Monday, "")["Monday"]
+    #test(Weekday.Sunday, "*^10")["**Sunday**"]
+    fun format(self, spec: str) -> str {
+        return pad(self.name(), spec)
+    }
+}
+
+// A date and a time of day, in UTC but for a `Zoned`'s `local`: `year` 1 to 9999, `month` 1 to 12, `day` 1 to 31,
+// `hour` 0 to 23, `minute` and `second` 0 to 59, `nanosecond` 0 to
+// 999999999. Made by `datetime`, `date`, `from_unix`, `now_utc` or a parse,
+// it is always a valid one.
+#derive(Eq)
+pub struct DateTime {
+    year: int,
+    month: int,
+    day: int,
+    hour: int,
+    minute: int,
+    second: int,
+    nanosecond: int,
+}
+
+// The time from its fields, if they make one.
+#test(2026, 11, 7, 17, 0, 0, 0)[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 0 })]
+#test(2023, 2, 29, 0, 0, 0, 0)[Err(TimeError.Field("day"))]
+#test(9999, 12, 31, 23, 59, 59, 999999999)[Ok(DateTime { year: 9999, month: 12, day: 31, hour: 23, minute: 59, second: 59, nanosecond: 999999999 })]
+#test(10000, 1, 1, 0, 0, 0, 0)[Err(TimeError.Field("year"))]
+#test(2024, 0, 1, 0, 0, 0, 0)[Err(TimeError.Field("month"))]
+#test(2024, 1, 0, 0, 0, 0, 0)[Err(TimeError.Field("day"))]
+#test(2024, 1, 1, 24, 0, 0, 0)[Err(TimeError.Field("hour"))]
+#test(2024, 1, 1, -1, 0, 0, 0)[Err(TimeError.Field("hour"))]
+#test(2024, 1, 1, 0, 60, 0, 0)[Err(TimeError.Field("minute"))]
+#test(2024, 1, 1, 0, -1, 0, 0)[Err(TimeError.Field("minute"))]
+#test(2024, 1, 1, 0, 0, 60, 0)[Err(TimeError.Field("second"))]
+#test(2024, 1, 1, 0, 0, -1, 0)[Err(TimeError.Field("second"))]
+#test(2024, 1, 1, 0, 0, 0, -1)[Err(TimeError.Field("nanosecond"))]
+#test(0, 1, 1, 0, 0, 0, 0)[Err(TimeError.Field("year"))]
+#test(2024, 1, 1, 0, 0, 0, 1000000000)[Err(TimeError.Field("nanosecond"))]
+pub fun datetime(year: int, month: int, day: int, hour: int, minute: int, second: int, nanosecond: int) -> Result<DateTime, TimeError> {
+    if year < 1 || year > 9999 {
+        return Err(TimeError.Field("year"))
+    }
+    if month < 1 || month > 12 {
+        return Err(TimeError.Field("month"))
+    }
+    if day < 1 || day > days_in_month(year, month) {
+        return Err(TimeError.Field("day"))
+    }
+    if hour < 0 || hour > 23 {
+        return Err(TimeError.Field("hour"))
+    }
+    if minute < 0 || minute > 59 {
+        return Err(TimeError.Field("minute"))
+    }
+    if second < 0 || second > 59 {
+        return Err(TimeError.Field("second"))
+    }
+    if nanosecond < 0 || nanosecond > 999999999 {
+        return Err(TimeError.Field("nanosecond"))
+    }
+    return Ok(DateTime { year: year, month: month, day: day, hour: hour, minute: minute, second: second, nanosecond: nanosecond })
+}
+
+// Midnight of a date, if it is one.
+#test(2024, 2, 29)[Ok(DateTime { year: 2024, month: 2, day: 29, hour: 0, minute: 0, second: 0, nanosecond: 0 })]
+#test(2024, 13, 1)[Err(TimeError.Field("month"))]
+pub fun date(year: int, month: int, day: int) -> Result<DateTime, TimeError> {
+    return datetime(year, month, day, 0, 0, 0, 0)
+}
+
+// The time `secs` seconds and `nanos` nanoseconds after
+// 1970-01-01T00:00:00Z (either may be negative), if it falls in the years 1
+// to 9999.
+#test(0i64, 0i64)[Ok(DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })]
+#test(1794070800i64, 123000000i64)[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 123000000 })]
+#test(0i64, -1i64)[Ok(DateTime { year: 1969, month: 12, day: 31, hour: 23, minute: 59, second: 59, nanosecond: 999999999 })]
+#test(-62135596800i64, 0i64)[Ok(DateTime { year: 1, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })]
+#test(253402300799i64, 999999999i64)[Ok(DateTime { year: 9999, month: 12, day: 31, hour: 23, minute: 59, second: 59, nanosecond: 999999999 })]
+#test(253402300799i64, 1000000000i64)[Err(TimeError.OutOfRange)]
+#test(-62135596801i64, 0i64)[Err(TimeError.OutOfRange)]
+#test(9223372036854775807i64, 0i64)[Err(TimeError.OutOfRange)]
+#test(9223372036854775807i64, 9223372036854775807i64)[Err(TimeError.OutOfRange)]
+#test(-9223372036854775807i64, -9223372036854775807i64)[Err(TimeError.OutOfRange)]
+pub fun from_unix(secs: int64, nanos: int64) -> Result<DateTime, TimeError> {
+    // far outside, before the carry of the nanoseconds could overflow
+    if secs < MIN_UNIX - 20000000000 || secs > MAX_UNIX + 20000000000 {
+        return Err(TimeError.OutOfRange)
+    }
+    let s = secs + floor_div(nanos, NS_PER_S)
+    if s < MIN_UNIX || s > MAX_UNIX {
+        return Err(TimeError.OutOfRange)
+    }
+    return Ok(civil(s, floor_mod(nanos, NS_PER_S) as int))
+}
+
+// The date and time `s` seconds after 1970-01-01T00:00:00, in any year.
+fun civil(s: int64, nanosecond: int) -> DateTime {
+    let rest = floor_mod(s, 86400)
+    let (y, m, d) = civil_from_days(floor_div(s, 86400))
+    return DateTime { year: y as int, month: m as int, day: d as int, hour: (rest / 3600) as int, minute: (rest / 60 % 60) as int, second: (rest % 60) as int, nanosecond: nanosecond }
+}
+
+// The time `ns` nanoseconds after 1970-01-01T00:00:00Z: every `int64` is
+// one, from 1677 to 2262.
+#test(-1i64)[DateTime { year: 1969, month: 12, day: 31, hour: 23, minute: 59, second: 59, nanosecond: 999999999 }]
+#test(-9223372036854775807i64 - 1)[DateTime { year: 1677, month: 9, day: 21, hour: 0, minute: 12, second: 43, nanosecond: 145224192 }]
+pub fun from_unix_ns(ns: int64) -> DateTime {
+    return match from_unix(floor_div(ns, NS_PER_S), floor_mod(ns, NS_PER_S)) {
+        Ok(t) => t
+        Err(_) => { unreachable() }
+    }
+}
+
+// The wall clock now, in UTC. It follows changes to the date, so two
+// readings can go back: measure with an `Instant`.
+pub fun now_utc() -> DateTime {
+    return from_unix_ns(__wall_ns())
+}
+
+impl DateTime {
+    // The whole seconds since 1970-01-01T00:00:00Z (negative before), without
+    // the nanoseconds.
+    #test(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 5 })[1794070800i64]
+    #test(DateTime { year: 1, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[-62135596800i64]
+    #test(DateTime { year: 1970, month: 1, day: 1, hour: 2147483647, minute: 0, second: 0, nanosecond: 0 })[7730941129200i64] // built by hand
+    fun to_unix(self) -> int64 {
+        let days = days_from_civil(self.year as int64, self.month as int64, self.day as int64)
+        // in int64, as a `DateTime` built by hand may have any fields
+        return days * 86400 + self.hour as int64 * 3600 + self.minute as int64 * 60 + self.second as int64
+    }
+
+    // The nanoseconds since 1970-01-01T00:00:00Z, if they fit an `int64`
+    // (from 1677 to 2262).
+    #test(DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 1, nanosecond: 5 })[Ok(1000000005i64)]
+    #test(DateTime { year: 2263, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[Err(TimeError.OutOfRange)]
+    #test(DateTime { year: 1677, month: 9, day: 21, hour: 0, minute: 12, second: 43, nanosecond: 145224192 })[Ok(-9223372036854775807i64 - 1)]
+    #test(DateTime { year: 1677, month: 9, day: 21, hour: 0, minute: 12, second: 43, nanosecond: 145224191 })[Err(TimeError.OutOfRange)]
+    #test(DateTime { year: 2262, month: 4, day: 11, hour: 23, minute: 47, second: 16, nanosecond: 854775807 })[Ok(9223372036854775807i64)]
+    #test(DateTime { year: 2262, month: 4, day: 11, hour: 23, minute: 47, second: 16, nanosecond: 854775808 })[Err(TimeError.OutOfRange)]
+    #test(DateTime { year: 2262, month: 4, day: 11, hour: 23, minute: 47, second: 15, nanosecond: 2147483647 })[Err(TimeError.OutOfRange)] // built by hand
+    #test(DateTime { year: 1677, month: 9, day: 21, hour: 0, minute: 12, second: 44, nanosecond: -2147483647 - 1 })[Err(TimeError.OutOfRange)] // built by hand
+    fun to_unix_ns(self) -> Result<int64, TimeError> {
+        let s = self.to_unix()
+        // the ends, 1677-09-21T00:12:43.145224192Z and
+        // 2262-04-11T23:47:16.854775807Z, are in seconds that only partly
+        // fit; at the lower one `s * NS_PER_S` wraps, and adding the
+        // nanoseconds wraps it back (on purpose, D175)
+        if s < -9223372036 || s > 9223372035 {
+            if s == 9223372036 && self.nanosecond <= 854775807 || s == -9223372037 && self.nanosecond >= 145224192 {
+                return Ok(s.wrapping_mul(NS_PER_S).wrapping_add(self.nanosecond as int64))
+            }
+            return Err(TimeError.OutOfRange)
+        }
+        // checked, as a `DateTime` built by hand may have any nanoseconds
+        return match (s * NS_PER_S).checked_add(self.nanosecond as int64) {
+            Some(ns) => Ok(ns)
+            None => Err(TimeError.OutOfRange)
+        }
+    }
+
+    // The day of the week.
+    #test(DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[Weekday.Thursday]
+    #test(DateTime { year: 2026, month: 11, day: 7, hour: 23, minute: 0, second: 0, nanosecond: 0 })[Weekday.Saturday]
+    #test(DateTime { year: 1, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[Weekday.Monday]
+    fun weekday(self) -> Weekday {
+        let days = days_from_civil(self.year as int64, self.month as int64, self.day as int64)
+        return match floor_mod(days + 3, 7) {
+            0 => Weekday.Monday
+            1 => Weekday.Tuesday
+            2 => Weekday.Wednesday
+            3 => Weekday.Thursday
+            4 => Weekday.Friday
+            5 => Weekday.Saturday
+            _ => Weekday.Sunday
+        }
+    }
+
+    // The day of the year, 1 to 366.
+    #test(DateTime { year: 2024, month: 12, day: 31, hour: 0, minute: 0, second: 0, nanosecond: 0 })[366]
+    #test(DateTime { year: 2023, month: 3, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[60]
+    fun day_of_year(self) -> int {
+        let y = self.year as int64
+        return (days_from_civil(y, self.month as int64, self.day as int64) - days_from_civil(y, 1, 1) + 1) as int
+    }
+
+    // The time `d` later (earlier for a negative `d`), if it falls in the
+    // years 1 to 9999.
+    #test(DateTime { year: 2024, month: 2, day: 28, hour: 23, minute: 0, second: 0, nanosecond: 0 }, Duration { ns: 3600000000000i64 })[Ok(DateTime { year: 2024, month: 2, day: 29, hour: 0, minute: 0, second: 0, nanosecond: 0 })]
+    #test(DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }, Duration { ns: -1i64 })[Ok(DateTime { year: 1969, month: 12, day: 31, hour: 23, minute: 59, second: 59, nanosecond: 999999999 })]
+    #test(DateTime { year: 9999, month: 12, day: 31, hour: 23, minute: 59, second: 59, nanosecond: 0 }, Duration { ns: 1000000000i64 })[Err(TimeError.OutOfRange)]
+    fun add(self, d: Duration) -> Result<DateTime, TimeError> {
+        return from_unix(self.to_unix() + floor_div(d.ns, NS_PER_S), self.nanosecond as int64 + floor_mod(d.ns, NS_PER_S))
+    }
+
+    // The time from `other` to this one, negative if `other` is later. Past
+    // about 292 years either way it saturates, to the longest `Duration` of
+    // its sign, as Go's `Time.Sub` does.
+    #test(DateTime { year: 2024, month: 3, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }, DateTime { year: 2024, month: 2, day: 28, hour: 0, minute: 0, second: 0, nanosecond: 1 })[Duration { ns: 172799999999999i64 }]
+    #test(DateTime { year: 1, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }, DateTime { year: 2000, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[Duration { ns: -9223372036854775807i64 - 1 }]
+    #test(DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 2147483647 }, DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: -2147483647 - 1 })[Duration { ns: 4294967295i64 }] // built by hand
+    #test(DateTime { year: 2262, month: 4, day: 11, hour: 23, minute: 47, second: 15, nanosecond: 2147483647 }, DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[Duration { ns: 9223372036854775807i64 }] // built by hand
+    #test(DateTime { year: 2262, month: 4, day: 11, hour: 23, minute: 47, second: 16, nanosecond: 500000000 }, DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[Duration { ns: 9223372036500000000i64 }] // in the last second that fits only in part
+    #test(DateTime { year: 2262, month: 4, day: 11, hour: 23, minute: 47, second: 17, nanosecond: 0 }, DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 145224194 })[Duration { ns: 9223372036854775806i64 }]
+    #test(DateTime { year: 2262, month: 4, day: 11, hour: 23, minute: 47, second: 16, nanosecond: 854775808 }, DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[Duration { ns: 9223372036854775807i64 }]
+    #test(DateTime { year: 1677, month: 9, day: 21, hour: 0, minute: 12, second: 43, nanosecond: 145224193 }, DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[Duration { ns: -9223372036854775807i64 }]
+    #test(DateTime { year: 1677, month: 9, day: 21, hour: 0, minute: 12, second: 43, nanosecond: 145224191 }, DateTime { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })[Duration { ns: -9223372036854775807i64 - 1 }]
+    fun diff(self, other: DateTime) -> Duration {
+        var ds = self.to_unix() - other.to_unix()
+        var dn = self.nanosecond as int64 - other.nanosecond as int64
+        // both of one sign, so that the seconds alone fit wherever the
+        // whole does (the longest `Duration` is 9223372036.854775807 s)
+        if ds > 0 && dn < 0 {
+            ds -= 1
+            dn += NS_PER_S
+        } else if ds < 0 && dn > 0 {
+            ds += 1
+            dn -= NS_PER_S
+        }
+        if ds > 9223372036 {
+            return Duration { ns: 9223372036854775807 }
+        }
+        if ds < -9223372036 {
+            return Duration { ns: -9223372036854775807 - 1 }
+        }
+        return match (ds * NS_PER_S).checked_add(dn) {
+            Some(ns) => Duration { ns: ns }
+            None => if dn > 0 { Duration { ns: 9223372036854775807 } } else { Duration { ns: -9223372036854775807 - 1 } }
+        }
+    }
+}
+
+impl DateTime {
+    // This moment (a time in UTC) on a clock `seconds` ahead of UTC, east of
+    // Greenwich, or behind it when negative: 3600 is `+01:00`. The clock's
+    // name is `abbreviation`, by default the offset, `+01:00`.
+    #test(DateTime { year: 2026, month: 12, day: 31, hour: 23, minute: 30, second: 0, nanosecond: 5 }, 3600, "CET")[Zoned { time: DateTime { year: 2026, month: 12, day: 31, hour: 23, minute: 30, second: 0, nanosecond: 5 }, local: DateTime { year: 2027, month: 1, day: 1, hour: 0, minute: 30, second: 0, nanosecond: 5 }, offset: 3600, abbreviation: "CET" }]
+    #test(DateTime { year: 2026, month: 3, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }, -12600, "")[Zoned { time: DateTime { year: 2026, month: 3, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }, local: DateTime { year: 2026, month: 2, day: 28, hour: 20, minute: 30, second: 0, nanosecond: 0 }, offset: -12600, abbreviation: "-03:30" }]
+    fun at_offset(self, seconds: int, abbreviation: str = "") -> Zoned {
+        let name = if abbreviation == "" { offset_text(seconds) } else { abbreviation }
+        return Zoned { time: self, local: civil(self.to_unix() + seconds as int64, self.nanosecond), offset: seconds, abbreviation: name }
+    }
+}
+
+impl Ord for DateTime {
+    #test(DateTime { year: 2024, month: 3, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }, DateTime { year: 2024, month: 2, day: 28, hour: 0, minute: 0, second: 0, nanosecond: 1 })[1]
+    #test(DateTime { year: 2024, month: 3, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }, DateTime { year: 2024, month: 3, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 1 })[-1]
+    fun cmp(self, other: DateTime) -> int {
+        let c = cmp64(self.to_unix(), other.to_unix())
+        if c != 0 {
+            return c
+        }
+        return cmp64(self.nanosecond as int64, other.nanosecond as int64)
+    }
+}
+
+// RFC 3339's form, `format_rfc3339`; a spec gives it a width.
+impl Format for DateTime {
+    #test(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 0 }, "")["2026-11-07T17:00:00Z"]
+    fun format(self, spec: str) -> str {
+        return pad(format_rfc3339(self), spec)
+    }
+}
+
+// --- Zoned ----------------------------------------------------------------------
+
+// A moment as the clocks of one place show it: `time` in UTC, `local` the
+// date and time on the wall there, `offset` the seconds the wall clock is
+// ahead of UTC (negative west of Greenwich), and `abbreviation` what the
+// place calls it, `CET`, or the offset itself, `+01:00`. It prints with its
+// offset, `2026-12-24T19:00:00+01:00`. Where the moment is within a day of
+// the year 1's start or 9999's end, `local` may fall outside those years.
+#derive(Eq)
+pub struct Zoned {
+    time: DateTime,
+    local: DateTime,
+    offset: int,
+    abbreviation: str,
+}
+
+// RFC 3339's form with the offset, `2026-12-24T19:00:00+01:00` (`Z` when it
+// is 0). An offset that isn't whole minutes, as places had before they
+// kept a common time, shows its seconds: `+00:34:08`.
+impl Format for Zoned {
+    #test(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 500000000 }.at_offset(-12600), "")["2026-11-07T13:30:00.5-03:30"]
+    #test(DateTime { year: 1850, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }.at_offset(2048), "")["1850-01-01T00:34:08+00:34:08"]
+    #test(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 0 }.at_offset(0), ">22")["  2026-11-07T17:00:00Z"]
+    fun format(self, spec: str) -> str {
+        let end = if self.offset == 0 { "Z" } else { offset_text(self.offset) }
+        return pad(stamp(self.local) + end, spec)
+    }
+}
+
+// `+01:00`, or `+00:34:08` for one that isn't whole minutes.
+#test(0)["+00:00"]
+#test(20700)["+05:45"]
+#test(-1)["-00:00:01"]
+fun offset_text(seconds: int) -> str {
+    let sign = if seconds < 0 { "-" } else { "+" }
+    let s = seconds.abs()
+    let text = f"{sign}{s / 3600:02}:{s / 60 % 60:02}"
+    return if s % 60 == 0 { text } else { f"{text}:{s % 60:02}" }
+}
+
+// --- writing --------------------------------------------------------------------
+
+// RFC 3339 in UTC, `2026-11-07T17:00:00Z`, with the nanoseconds as a
+// fraction without trailing zeros when there are any, `…00.5Z` (Go's
+// RFC3339Nano).
+#test(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 0 })["2026-11-07T17:00:00Z"]
+#test(DateTime { year: 1, month: 2, day: 3, hour: 4, minute: 5, second: 6, nanosecond: 500000000 })["0001-02-03T04:05:06.5Z"]
+#test(DateTime { year: 9999, month: 12, day: 31, hour: 23, minute: 59, second: 59, nanosecond: 999999999 })["9999-12-31T23:59:59.999999999Z"]
+pub fun format_rfc3339(t: DateTime) -> str {
+    return stamp(t) + "Z"
+}
+
+// `2026-11-07T17:00:00`, with the fraction of `format_rfc3339`.
+fun stamp(t: DateTime) -> str {
+    return format_date(t) + "T" + clock_text(t, ":") + fraction(t.nanosecond as uint64, 9)
+}
+
+// RFC 3339 in UTC with exactly three digits of the second's fraction,
+// `2026-11-07T17:00:00.123Z` (rounded down), as `std.log` writes it.
+#test(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 0 })["2026-11-07T17:00:00.000Z"]
+#test(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 123999999 })["2026-11-07T17:00:00.123Z"]
+pub fun format_rfc3339_millis(t: DateTime) -> str {
+    return f"{format_date(t)}T{clock_text(t, ":")}.{t.nanosecond / 1000000:03}Z"
+}
+
+// ISO 8601's basic form in UTC, `20261107T170000Z`, the fraction as in
+// `format_rfc3339`.
+#test(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 0 })["20261107T170000Z"]
+#test(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 120000 })["20261107T170000.00012Z"]
+pub fun format_iso8601_basic(t: DateTime) -> str {
+    return f"{t.year:04}{t.month:02}{t.day:02}T" + clock_text(t, "") + fraction(t.nanosecond as uint64, 9) + "Z"
+}
+
+// The date alone, `2026-11-07`, ISO 8601's extended form.
+#test(DateTime { year: 33, month: 1, day: 9, hour: 17, minute: 0, second: 0, nanosecond: 0 })["0033-01-09"]
+pub fun format_date(t: DateTime) -> str {
+    return f"{t.year:04}-{t.month:02}-{t.day:02}"
+}
+
+// `hh:mm:ss`, with `sep` between the fields.
+fun clock_text(t: DateTime, sep: str) -> str {
+    return f"{t.hour:02}{sep}{t.minute:02}{sep}{t.second:02}"
+}
+
+// --- reading --------------------------------------------------------------------
+
+// A text being read, and where.
+struct Scan {
+    s: str,
+    i: int,
+}
+
+impl Scan {
+    // The byte here, or -1 at the end.
+    fun peek(self) -> int {
+        if self.i < self.s.len() {
+            return self.s[self.i] as int
+        }
+        return -1
+    }
+
+    // Past the byte `c` if it is here.
+    fun eat(var self, c: uint8) -> bool {
+        if self.peek() == c as int {
+            self.i += 1
+            return true
+        }
+        return false
+    }
+
+    // Past a byte that must be `c`, or `Syntax` here.
+    fun expect(var self, c: uint8) -> Result<(), TimeError> {
+        if self.eat(c) {
+            return Ok(())
+        }
+        return Err(TimeError.Syntax(self.i))
+    }
+
+    // Whether the byte here is a digit.
+    fun at_digit(self) -> bool {
+        let c = self.peek()
+        return c >= 48 && c <= 57
+    }
+
+    // The number of `n` digits here.
+    fun digits(var self, n: int) -> Result<int, TimeError> {
+        var v = 0
+        var k = 0
+        while k < n {
+            if !self.at_digit() {
+                return Err(TimeError.Syntax(self.i))
+            }
+            v = v * 10 + (self.peek() - 48)
+            self.i += 1
+            k += 1
+        }
+        return Ok(v)
+    }
+
+    // The digits of a fraction as nanoseconds: at least one, those past the
+    // ninth read but dropped.
+    fun fraction(var self) -> Result<int, TimeError> {
+        if !self.at_digit() {
+            return Err(TimeError.Syntax(self.i))
+        }
+        var v = 0
+        var k = 0
+        while self.at_digit() {
+            if k < 9 {
+                v = v * 10 + (self.peek() - 48)
+            }
+            self.i += 1
+            k += 1
+        }
+        while k < 9 {
+            v = v * 10
+            k += 1
+        }
+        return Ok(v)
+    }
+}
+
+// RFC 3339's date and time, `2026-11-07T17:00:00Z`, `…00.123+01:00`: four
+// digits of year, `-`, month, `-`, day, `T` (or `t` or a space), hour, `:`,
+// minute, `:`, second, an optional fraction after `.`, and `Z` (or `z`) or
+// an offset `+hh:mm` or `-hh:mm`, which is taken away to give UTC
+// (`parse_zoned` keeps it).
+// A leap second (`:60`) is a `Field("second")`.
+#test("2026-11-07T17:00:00Z")[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 0 })]
+#test("2026-11-07t18:30:00.123456789123+01:30")[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 123456789 })]
+#test("2026-12-31 23:00:00-01:00")[Ok(DateTime { year: 2027, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 })]
+#test("1985-04-12T23:20:50.52Z")[Ok(DateTime { year: 1985, month: 4, day: 12, hour: 23, minute: 20, second: 50, nanosecond: 520000000 })]
+#test("2026-11-07T17:00:00")[Err(TimeError.Syntax(19))]
+#test("2026-11-07T17:00Z")[Err(TimeError.Syntax(16))]
+#test("2026-11-0:T17:00:00Z")[Err(TimeError.Syntax(9))] // the bytes beside the digits
+#test("2026-11-0/T17:00:00Z")[Err(TimeError.Syntax(9))]
+#test("2026-11-07T24:00:00Z")[Err(TimeError.Field("hour"))]
+#test("2026-11-07T17:60:00Z")[Err(TimeError.Field("minute"))]
+#test("2026-11-07T17:00:00.Z")[Err(TimeError.Syntax(20))]
+#test("2026-11-07T17:00:00Zx")[Err(TimeError.Syntax(20))]
+#test("20261107T170000Z")[Err(TimeError.Syntax(4))]
+#test("2026-02-29T00:00:00Z")[Err(TimeError.Field("day"))]
+#test("2016-12-31T23:59:60Z")[Err(TimeError.Field("second"))]
+#test("2026-11-07T17:00:00+24:00")[Err(TimeError.Field("offset"))]
+#test("0001-01-01T00:00:00+00:01")[Err(TimeError.OutOfRange)]
+pub fun parse_rfc3339(s: str) -> Result<DateTime, TimeError> {
+    return in_utc(parse_time(s, Form.Rfc3339)?)
+}
+
+// The date and time of `parse_rfc3339` with the offset it is written with:
+// `local` is the text's date and time, `time` the moment in UTC. It reads
+// what a `Zoned` prints, so an offset may have seconds, `+00:34:08`.
+#test("2026-12-31T23:30:00-01:00")[Ok(DateTime { year: 2027, month: 1, day: 1, hour: 0, minute: 30, second: 0, nanosecond: 0 }.at_offset(-3600))]
+#test("2026-11-07T17:00:00.25Z")[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 250000000 }.at_offset(0, "UTC"))]
+#test("1850-01-01T00:34:08+00:34:08")[Ok(DateTime { year: 1850, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0 }.at_offset(2048))]
+#test("2026-11-07T17:00:00+01:00:60")[Err(TimeError.Field("offset"))]
+#test("2026-11-07T17:00:00")[Err(TimeError.Syntax(19))]
+#test("0001-01-01T00:00:00+00:01")[Err(TimeError.OutOfRange)]
+pub fun parse_zoned(s: str) -> Result<Zoned, TimeError> {
+    let r = parse_time(s, Form.Zoned)?
+    return Ok(in_utc(r)?.at_offset(r.offset, if r.zulu { "UTC" } else { "" }))
+}
+
+// The moment a text says, in UTC.
+fun in_utc(r: Written) -> Result<DateTime, TimeError> {
+    return from_unix(r.local.to_unix() - r.offset as int64, r.local.nanosecond as int64)
+}
+
+// ISO 8601's date and time in its extended form, `2026-11-07T17:00:00Z`, or
+// its basic one, `20261107T170000Z`: RFC 3339's forms and also a date alone
+// (midnight), a time without seconds (`T17:00`), a fraction after `,`, an
+// offset of hours alone (`+01`) or without the colon (`+0100`), and no zone
+// at all, which is taken as UTC. The time
+// takes the date's form: colons with dashes, none without.
+#test("2026-11-07")[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 0, minute: 0, second: 0, nanosecond: 0 })]
+#test("20261107T1700")[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 0 })]
+#test("20261107T180000,5+0100")[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 500000000 })]
+#test("2026-11-07T17:00")[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 0 })]
+#test("2026-11-07T15:00:00-02")[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 0 })]
+#test("2026-11-07T17:00:00.25Z")[Ok(DateTime { year: 2026, month: 11, day: 7, hour: 17, minute: 0, second: 0, nanosecond: 250000000 })]
+#test("2026-1107")[Err(TimeError.Syntax(7))]
+#test("2026-11-07T1700")[Err(TimeError.Syntax(13))]
+#test("2026-11-07X")[Err(TimeError.Syntax(10))]
+pub fun parse_iso8601(s: str) -> Result<DateTime, TimeError> {
+    return in_utc(parse_time(s, Form.Iso8601)?)
+}
+
+// What a text is read as: RFC 3339, the same with seconds in the offset
+// allowed, or ISO 8601's forms.
+#derive(Eq)
+enum Form {
+    Rfc3339
+    Zoned
+    Iso8601
+}
+
+// A date and time as written, and its offset in seconds east of UTC
+// (`zulu`: written `Z`).
+struct Written {
+    local: DateTime,
+    offset: int,
+    zulu: bool,
+}
+
+// The parser of them all.
+fun parse_time(s: str, form: Form) -> Result<Written, TimeError> {
+    let strict = form != Form.Iso8601
+    var sc = Scan { s: s, i: 0 }
+    let year = sc.digits(4)?
+    let extended = sc.eat('-')
+    if strict && !extended {
+        return Err(TimeError.Syntax(sc.i))
+    }
+    let month = sc.digits(2)?
+    if extended {
+        sc.expect('-')?
+    }
+    let day = sc.digits(2)?
+    var hour = 0
+    var minute = 0
+    var second = 0
+    var nano = 0
+    var offset = 0
+    var zulu = false
+    if strict || sc.peek() != -1 {
+        if !(sc.eat('T') || sc.eat('t') || sc.eat(' ')) {
+            return Err(TimeError.Syntax(sc.i))
+        }
+        hour = sc.digits(2)?
+        if extended {
+            sc.expect(':')?
+        }
+        minute = sc.digits(2)?
+        // the seconds: required by RFC 3339
+        var has_seconds = strict
+        if !strict {
+            has_seconds = if extended { sc.peek() == ':' as int } else { sc.at_digit() }
+        }
+        if has_seconds {
+            if extended {
+                sc.expect(':')?
+            }
+            second = sc.digits(2)?
+            if sc.eat('.') || !strict && sc.eat(',') {
+                nano = sc.fraction()?
+            }
+        }
+        if sc.eat('Z') || sc.eat('z') {
+            zulu = true
+        } else if sc.peek() == '+' as int || sc.peek() == '-' as int {
+            var sign = 1
+            if sc.eat('-') {
+                sign = -1
+            } else {
+                sc.i += 1
+            }
+            let oh = sc.digits(2)?
+            var om = 0
+            if strict {
+                sc.expect(':')?
+                om = sc.digits(2)?
+            } else if sc.eat(':') || sc.at_digit() {
+                om = sc.digits(2)?
+            }
+            var os = 0
+            if form == Form.Zoned && sc.eat(':') {
+                os = sc.digits(2)?
+            }
+            if oh > 23 || om > 59 || os > 59 {
+                return Err(TimeError.Field("offset"))
+            }
+            offset = sign * (oh * 3600 + om * 60 + os)
+        } else if strict {
+            return Err(TimeError.Syntax(sc.i))
+        }
+    }
+    if sc.peek() != -1 {
+        return Err(TimeError.Syntax(sc.i))
+    }
+    return Ok(Written { local: datetime(year, month, day, hour, minute, second, nano)?, offset: offset, zulu: zulu })
+}
+
+// --- the clocks -----------------------------------------------------------------
+
+// The monotonic clock doesn't go back, and the wall clock tells a date of
+// this century.
+#test
+fun clocks_read() {
+    // three readings, in this order whatever comes between them, in the
+    // units their names say
+    let ms = now_ms()
+    let ns = now_ns()
+    let after = now_ms()
+    assert(ns > 0 && ms * 1000000 <= ns && ns < (after + 1) * 1000000, f"{ms} ms, {ns} ns, {after} ms")
+    let a = now()
+    assert(a >= Instant { ns: ns }, "one clock")
+    let b = now()
+    assert(b >= a, "the monotonic clock went back")
+    assert(a.elapsed() >= nanos(0), "a negative elapsed time")
+    assert(b.since(a) == b.since(a.add(nanos(0))), "since")
+    let t = now_utc()
+    assert(t.year >= 2026 && t.year < 2100, f"the wall clock says {t}")
+    let back = from_unix(t.to_unix(), t.nanosecond as int64).expect("in range")
+    assert(back == t, "now_utc round-trips")
+}
+
+// --- whole-range checks ---------------------------------------------------------
+
+// A failed check of day `z` (the message is made only then).
+fun check(ok: bool, what: str, z: int64) {
+    if !ok {
+        panic(f"{what} of day {z}")
+    }
+}
+
+// Every day from 1970 to 2100, at a second that moves through the day: the
+// fields round-trip through Unix time, each day follows the one before, and
+// the weekdays and days of the year go round; every 7th day also
+// round-trips through RFC 3339's text.
+#test
+fun unix_round_trip_1970_to_2100() {
+    let last = days_from_civil(2100, 12, 31)
+    var prev = DateTime { year: 1969, month: 12, day: 31, hour: 0, minute: 0, second: 0, nanosecond: 0 }
+    var z: int64 = 0
+    while z <= last {
+        let secs = z * 86400 + (z * 7919) % 86400
+        let t = from_unix(secs, z).expect("in range")
+        check(t.to_unix() == secs, "to_unix", z)
+        check(t.nanosecond as int64 == z, "nanosecond", z)
+        let next_day = if prev.day == days_in_month(prev.year, prev.month) { 1 } else { prev.day + 1 }
+        check(t.day == next_day, "day", z)
+        check(t.weekday().number() == (floor_mod(z + 3, 7) + 1) as int, "weekday", z)
+        if t.month == 1 && t.day == 1 {
+            check(t.day_of_year() == 1, "day_of_year", z)
+        } else {
+            check(t.day_of_year() == prev.day_of_year() + 1, "day_of_year", z)
+        }
+        if z % 7 == 0 {
+            check(parse_rfc3339(format_rfc3339(t)).expect("parses") == t, "RFC 3339", z)
+        }
+        prev = t
+        z += 1
+    }
+}
+
+// Every 97th day across the whole range of years, both ways through the
+// calendar.
+#test
+fun civil_days_whole_range() {
+    var z = days_from_civil(1, 1, 1)
+    let last = days_from_civil(9999, 12, 31)
+    while z <= last {
+        let (y, m, d) = civil_from_days(z)
+        check(y >= 1 && y <= 9999 && m >= 1 && m <= 12 && d >= 1 && d <= days_in_month(y as int, m as int) as int64, "civil_from_days", z)
+        check(days_from_civil(y, m, d) == z, "days_from_civil", z)
+        z += 97
+    }
+}

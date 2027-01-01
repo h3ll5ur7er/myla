@@ -224,7 +224,7 @@ async fun passes_the_accessibility_audit() {
 #main
 async fun main() {
     let args = process.args()
-    let o = options().title("Settings").size(360, 520).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
+    let o = options().title("Settings").size(360, 520)
     if args.len() > 1 && args[1] == "show" {
         match await run_with(defaults(), (), o, []) {
             Ok(s) => print(s.summary())

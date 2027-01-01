@@ -28,28 +28,28 @@ impl Loader {
     // Adds glyph `g`'s points (in its own coordinates) at `depth`; false
     // for a broken glyph.
     fun load(var self, g: int, depth: int) -> bool {
-        let Some((at, end)) = self.font.glyph_range(g) else {
+        let Some((b, at, end)) = self.font.glyph_data(g) else {
             return false
         }
         if at == end {
             return true
         }
-        let b = self.font.data
         if at + 10 > end {
             return false
         }
         let contours = i16at(b, at)
         if contours >= 0 {
-            return self.simple(at, end, contours)
+            return self.simple(b, at, end, contours)
         }
         if depth >= MAX_DEPTH {
             return false
         }
-        return self.composite(at + 10, end, depth)
+        return self.composite(b, at + 10, end, depth)
     }
 
-    fun simple(var self, at: int, end: int, contours: int) -> bool {
-        let b = self.font.data
+    // A glyph with `contours` contours of its own: its bytes are those of
+    // `b` from `at` to `end`.
+    fun simple(var self, b: [uint8], at: int, end: int, contours: int) -> bool {
         var p = at + 10
         if p + 2 * contours + 2 > end {
             return false
@@ -142,11 +142,10 @@ impl Loader {
         return true
     }
 
-    // The components from `p`: each glyph loaded, then moved by its
+    // The components from `p0` in `b`: each glyph loaded, then moved by its
     // transform and offset (or by matching a point of it with one of the
     // glyph so far).
-    fun composite(var self, p0: int, end: int, depth: int) -> bool {
-        let b = self.font.data
+    fun composite(var self, b: [uint8], p0: int, end: int, depth: int) -> bool {
         let base = self.out.xs.len()
         var p = p0
         var more = true

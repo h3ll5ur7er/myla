@@ -1,0 +1,17 @@
+fun add(self, other: Money) -> Money { return Money { cents: self.cents + other.cents } }
+    cents  struct Money: cents: int64,  (examples/trait_functions.my)
+    cents  struct Money: cents: int64,  (examples/trait_functions.my)
+var s = T.zero()
+    zero  trait Zero: fun zero() -> Self  (examples/trait_functions.my)
+for part in text.split(",") { out.push(T.parse(part)?) }
+    split  impl str: fun split(self, sep: str) -> [str] {  (lib/std/str.my)
+    parse  trait Parse: fun parse(text: str) -> Option<Self>  (examples/trait_functions.my)
+return T.parse(text)
+    parse  trait Parse: fun parse(text: str) -> Option<Self>  (examples/trait_functions.my)
+print(int.zero())
+    zero  impl Zero for int: fun zero() -> int { return 0 }  (examples/trait_functions.my)
+print(total([Money { cents: 150 }, Money { cents: 250 }]).cents)
+    cents  struct Money: cents: int64,  (examples/trait_functions.my)
+print(int.parse("17").unwrap_or(0))
+    parse  impl Parse for int: fun parse(text: str) -> Option<int> {  (examples/trait_functions.my)
+    unwrap_or  impl<T> Option<T>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)

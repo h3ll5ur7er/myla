@@ -2789,11 +2789,6 @@ INT 349 43 "420" int=420 end=349:46
 COMMA 349 46 "," end=349:47
 INT 349 48 "260" int=260 end=349:51
 RPAREN 349 51 ")" end=349:52
-DOT 349 52 "." end=349:53
-IDENT 349 53 "font_file" end=349:62
-LPAREN 349 62 "(" end=349:63
-STRING 349 63 "tests/burn/data/images/fonts/MylaTestSans.ttf" end=349:110
-RPAREN 349 110 ")" end=349:111
 NEWLINE 350 1 "\\n" end=350:1
 IF 350 5 "if" end=350:7
 IDENT 350 8 "args" end=350:12

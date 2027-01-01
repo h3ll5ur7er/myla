@@ -17,7 +17,7 @@ import { parseDiagnostics } from "../build.ts";
 import type { Toolchain, ToolMissing } from "../toolchain.ts";
 import { PreviewClient, previewCommand, runToEnd, spawnProcess, type Exit, type Spawn } from "./client.ts";
 import type { PreviewError, SessionStatus, Size, StateKind } from "./messages.ts";
-import { parsePreviewList, PROTOCOL_VERSION, type PreviewInfo, type FrameMessage, type FromProcess, type HelloMessage, type InputMessage, type ThemeName } from "./protocol.ts";
+import { cssCursor, parsePreviewList, PROTOCOL_VERSION, type PreviewInfo, type FrameMessage, type FromProcess, type HelloMessage, type InputMessage, type ThemeName } from "./protocol.ts";
 
 export type { PreviewError, SessionStatus, Size, StateKind } from "./messages.ts";
 
@@ -27,6 +27,10 @@ export interface SessionListener {
   hello?(h: HelloMessage["hello"]): void;
   frame?(f: FrameMessage["frame"]): void;
   tree?(t: unknown): void;
+  /** The pointer's shape over the picture, as CSS names it. */
+  cursor?(css: string): void;
+  /** The program shown copied `text`. */
+  copied?(text: string): void;
   /** A line for the output channel. */
   log?(line: string): void;
 }
@@ -40,6 +44,10 @@ export interface SessionOptions {
   /** In points; undefined: the preview's own. */
   size?: Size;
   scale: number;
+  /** The locale its texts are in; "" or undefined: their own. */
+  locale?: string;
+  /** The text a paste in the program takes; without it, the program has a clipboard of its own. */
+  readClipboard?(): Promise<string>;
   resolveCli(): Toolchain | ToolMissing;
   /** `--font` for the preview (`myla.preview.font`). */
   font?: string;
@@ -221,6 +229,8 @@ export class PreviewSession {
     this.pending = r;
     // read before the first frame, so it is painted with them
     r.client.send({ theme: this.opts.theme });
+    if (this.opts.locale) r.client.send({ locale: this.opts.locale });
+    if (this.opts.readClipboard) r.client.send({ bridge: "clipboard" });
     const size = this.opts.size ?? this.ownSize() ?? (this.listed ? DEFAULT_SIZE : undefined);
     if (size) r.client.send({ resize: { ...size, scale: this.opts.scale } });
     r.sized = !!size;
@@ -278,7 +288,17 @@ export class PreviewSession {
       if ((r === this.current && !this.pending) || (r === this.pending && r.gen === this.gen)) this.set("error", r.error);
       return;
     }
-    if (r === this.current) this.listener.tree?.(m.tree);
+    if (r !== this.current) return;
+    if ("cursor" in m) this.listener.cursor?.(cssCursor(m.cursor));
+    else if ("clipboard" in m) this.listener.copied?.(m.clipboard);
+    else if ("paste" in m) void this.answerPaste(r);
+    else this.listener.tree?.(m.tree);
+  }
+
+  /** The program waits for the text: it is always answered, "" when there is none to read. */
+  private async answerPaste(r: Running): Promise<void> {
+    const text = await this.opts.readClipboard?.().catch(() => "");
+    r.client.send({ clipboard: text ?? "" });
   }
 
   /** The new process's first frame: it shows, the old one ends. */
@@ -289,6 +309,7 @@ export class PreviewSession {
     r.shown = true;
     this.statusValue.hasPicture = true;
     if (r.hello) this.listener.hello?.(r.hello);
+    this.listener.cursor?.("default"); // the new program's, until it says another
     if (old) this.endProcess(old);
     this.set("showing");
   }
@@ -334,6 +355,12 @@ export class PreviewSession {
     this.opts.theme = theme;
     this.current?.client.send({ theme });
     this.pending?.client.send({ theme });
+  }
+
+  setLocale(locale: string): void {
+    this.opts.locale = locale;
+    this.current?.client.send({ locale });
+    this.pending?.client.send({ locale });
   }
 
   /** A size in points (undefined: the preview's own) and a scale. */

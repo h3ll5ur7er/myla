@@ -12,8 +12,8 @@ from ...selfhost.parser import parse_source, parse_source_lazy
 from ...selfhost.ast import DeclKind, ImportItem
 from ...selfhost.stdroot import EMBEDDED_ROOT
 from ...selfhost.embedded_std import embedded_paths
-from .symbols import Symbol, SymKind, Range, module_outline
-from .text import Pos
+from .symbols import Symbol, SymKind, module_outline, no_range
+from .resolve import DefKind, Outline, given_by
 
 // Where the cursor is in an import: `kind` 0 outside one, 1 in its module
 // path, 2 in the names after `from <path> import`, 3 where nothing completes
@@ -298,10 +298,6 @@ fun item_name(it: ImportItem) -> str {
     }
 }
 
-fun no_range() -> Range {
-    return Range { start: Pos { line: 0, character: 0 }, end: Pos { line: 0, character: 0 } }
-}
-
 // The modules to offer at `spot` (in a module path) of the file `file`.
 pub fun module_candidates(spot: ImportSpot, file: str, opts: LoadOptions) -> [str] {
     if spot.dots == 0 && spot.segments.len() == 0 {
@@ -324,6 +320,8 @@ pub fun module_candidates(spot: ImportSpot, file: str, opts: LoadOptions) -> [st
     for dir in base_dirs(spot, file, opts) {
         let (hidden, prefix) = internals_seen_from(file, dir, opts)
         for n in children(dir, file) {
+            // the folder's root module, whose path is the folder's (D987)
+            if spot.segments.len() > 0 && n == spot.segments[spot.segments.len() - 1] && children(dir + "/" + n, "").len() == 0 { continue }
             if hidden == no_list() || offered(dir, n, prefix, hidden, opts) { out = add_name(out, n) }
         }
     }
@@ -377,7 +375,7 @@ fun module_path(prefix: str, last: str, path: str) -> str {
 // The public declarations of the module the import at `spot` (after its
 // `import`) names: its top-level symbols that are `pub`, with the names its
 // `pub` imports re-export (as constants: their kind isn't known here).
-pub fun module_exports(spot: ImportSpot, file: str, opts: LoadOptions) -> [Symbol] {
+pub fun module_exports(spot: ImportSpot, file: str, opts: LoadOptions, known: [str: Outline]) -> [Symbol] {
     var out: [Symbol] = []
     if spot.segments.len() == 0 { return out }
     var parent = ImportSpot { kind: 1, dots: spot.dots, segments: [] }
@@ -459,7 +457,7 @@ pub fun module_exports(spot: ImportSpot, file: str, opts: LoadOptions) -> [Symbo
     }
     var symbols: [Symbol] = []
     match module_outline(text) {
-        Some(s) => { symbols = s },
+        Some(o) => { symbols = o.0 },
         None => {},
     }
     var seen: [str: bool] = [:]
@@ -469,11 +467,19 @@ pub fun module_exports(spot: ImportSpot, file: str, opts: LoadOptions) -> [Symbo
             out.push(s)
         }
     }
+    // a name it passes on is what the module that declares it says
+    let given = if reexports.len() > 0 { given_by(path_found, opts, known) } else { [:] }
     for name in reexports {
         if !seen.contains(name) {
             seen[name] = true
-            let r = no_range()
-            out.push(Symbol { name: name, kind: SymKind.Constant, detail: "", range: r, selection: r, parent: -1, params: [] })
+            let (kind, detail) = match given.get(name) {
+                Some(d) => match d.kind {
+                    DefKind.Global(k) => (k, d.detail)
+                    _ => (SymKind.Constant, "")
+                }
+                None => (SymKind.Constant, "")
+            }
+            out.push(Symbol { name: name, kind: kind, detail: detail, range: no_range(), selection: no_range(), parent: -1, params: [] })
         }
     }
     return out

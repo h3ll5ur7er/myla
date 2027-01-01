@@ -1,12 +1,14 @@
 // std.window.cursor — the pictures of the pointer from the desktop's cursor
-// theme, for a window that has to show the pointer itself (a Wayland
-// compositor without `cursor-shape-v1`: GNOME before 47, Weston).
+// theme, for a window that has to show the pointer itself (X11's, and a
+// Wayland compositor's without `cursor-shape-v1`: GNOME before 47, Weston),
+// and those a program makes.
 //
 // A theme is a folder `<name>/cursors` of Xcursor files, one a shape, each
 // with its picture at several sizes; `index.theme` names the themes it goes
 // on in. `XCURSOR_THEME`, `XCURSOR_SIZE` and `XCURSOR_PATH` say which, as for
 // every other program.
 
+from ..image import Image, Image8, Layout, to_bgra, rect
 import ..fs as fs
 import ..num as num
 import ..int as int_m // min, clamp
@@ -23,6 +25,11 @@ pub struct CursorPicture {
     priv y: int,
     priv data: [uint8],
 }
+
+// std.window's numbers of no pointer at all and of a program's picture, after
+// those of the system's shapes.
+pub const HIDDEN: int = 12
+pub const PICTURE_OF_ITS_OWN: int = 13
 
 fun env_var(name: str) -> str {
     let v = __getenv(name)
@@ -115,16 +122,29 @@ fun inherited(folder: str, name: str) -> [str] {
     return []
 }
 
-// The size of the pointer the desktop asks for, in points.
-pub fun cursor_size() -> int {
+// The size of the pointer the desktop asks for, else `normal`.
+pub fun cursor_size(normal: int) -> int {
     let n = num.parse_int(env_var("XCURSOR_SIZE")).unwrap_or(0)
-    return if n > 0 && n <= 256 { n as int } else { 24 }
+    return if n > 0 && n <= 256 { n as int } else { normal }
+}
+
+// The names a theme may have a shape under, by std.window's number of it
+// (`cursor_number`): CSS's, then X11's.
+#test(2)[["pointer", "hand2", "hand1"]]
+#test(11)[["crosshair", "cross"]]
+pub fun theme_names(shape: int) -> [str] {
+    let all = ["default left_ptr", "text xterm", "pointer hand2 hand1", "ew-resize sb_h_double_arrow", "ns-resize sb_v_double_arrow",
+               "nwse-resize size_fdiag bd_double_arrow", "nesw-resize size_bdiag fd_double_arrow", "move fleur all-scroll",
+               "not-allowed crossed_circle", "wait watch", "progress left_ptr_watch", "crosshair cross"]
+    return all[if shape < all.len() { shape } else { 0 }].split(" ")
 }
 
 // The picture of the first of the shapes `names` that the theme (or one it
-// goes on in) has, about `size` pixels large.
-pub fun theme_cursor(names: [str], size: int) -> Option<CursorPicture> {
-    let named = env_var("XCURSOR_THEME")
+// goes on in) has, about `size` pixels large. The theme is the one the
+// environment names, else `wish`.
+pub fun theme_cursor(names: [str], size: int, wish: str = "") -> Option<CursorPicture> {
+    let given = env_var("XCURSOR_THEME")
+    let named = if given.len() > 0 { given } else { wish }
     var themes = if named.len() > 0 { [named, "default", "Adwaita"] } else { ["default", "Adwaita"] }
     let places = folders()
     var i = 0
@@ -150,6 +170,20 @@ pub fun theme_cursor(names: [str], size: int) -> Option<CursorPicture> {
         }
     }
     return None
+}
+
+// The image `img` as a pointer that points with its pixel (`x`, `y`).
+#test(Image { width: 1, height: 2, layout: Layout.Rgba, data: [255u8, 0u8, 0u8, 255u8, 0u8, 200u8, 0u8, 51u8] }, 0, 1)["1x2 0,1 0 0 255 255 0 40 0 51"]
+fun made(img: Image8, x: int, y: int) -> str {
+    let p = picture_from(img, x, y)
+    var out = f"{p.width}x{p.height} {p.x},{p.y}"
+    for b in p.data { out += f" {b}" }
+    return out
+}
+
+pub fun picture_from(img: Image8, x: int, y: int) -> CursorPicture {
+    return CursorPicture { width: img.width, height: img.height, x: x, y: y,
+                           data: to_bgra(img, rect(0, 0, img.width, img.height)) }
 }
 
 // An arrow for a machine without any theme: `#` black, `.` white.

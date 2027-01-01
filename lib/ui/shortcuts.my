@@ -5,7 +5,10 @@
 // fires the item while its menu is closed. A key goes to the focused control
 // first when it is one that control takes (a text field keeps its typing,
 // arrows and ctrl+a), then to the shortcuts: the deepest view's wins, and
-// while a modal layer is open only that layer's count. Two views of one
+// while a modal layer is open only that layer's count. One given by
+// `.focused_shortcut` is active only while the focus is inside its view, and
+// goes before the others, Escape before the dismissal of the layer the view
+// is in. Two views of one
 // level with one chord are a mistake a test finds (`conflicts`), not the
 // program at run time.
 //
@@ -38,16 +41,18 @@ pub struct Chord {
 }
 
 // A shortcut as a view holds it (internal): its text, its chord (None:
-// the text isn't one), its action.
+// the text isn't one), its action, whether it is only the focused view's.
 pub struct Shortcut {
     priv text: str,
     priv chord: Option<Chord>,
     priv action: Action,
+    priv when_focused: bool,
 }
 
 // A shortcut as a layout found it (internal): how deep its view is (a
 // layer's views deeper than the tree's), the layer it is in (-1: the
-// tree), whether its view is disabled.
+// tree), whether its view is disabled, the element the focus has to be in
+// (0: any).
 pub struct KeyEntry {
     priv text: str,
     priv chord: Option<Chord>,
@@ -55,6 +60,7 @@ pub struct KeyEntry {
     priv depth: int,
     priv layer: int,
     priv disabled: bool,
+    priv within: int,
 }
 
 // A command: what the window's table, a menu and the command palette
@@ -272,8 +278,8 @@ fun focused_controls_keep_their_keys() {
 
 // ---- views ------------------------------------------------------------------
 
-fun shortcut_of(text: str, action: Action) -> Shortcut {
-    return Shortcut { text: text, chord: parse_chord(text), action: action }
+pub fun shortcut_of(text: str, action: Action, when_focused: bool = false) -> Shortcut {
+    return Shortcut { text: text, chord: parse_chord(text), action: action, when_focused: when_focused }
 }
 
 impl View {
@@ -296,18 +302,19 @@ impl View {
                         v.kind = Kind.Layer(LayerSpec.Item(t), kids)
                         return v
                     }
-                    Keys(list) => {
-                        var more = list
-                        more.push(shortcut_of(chord, action))
-                        v.kind = Kind.Layer(LayerSpec.Keys(more), kids)
-                        return v
-                    }
                     _ => {}
                 }
             }
             _ => {}
         }
-        return view_of(Kind.Layer(LayerSpec.Keys([shortcut_of(chord, action)]), [self]))
+        return keyed(self, shortcut_of(chord, action))
+    }
+
+    // As `shortcut`, but only while the focus is inside the view, and before
+    // the same keys of any other view: a text field's own Escape, also in a
+    // dialog that Escape would close.
+    fun focused_shortcut(self, chord: str, action: Action) -> View {
+        return keyed(self, shortcut_of(chord, action, when_focused: true))
     }
 
     // The commands' shortcuts active while the view is placed: a window's
@@ -315,6 +322,18 @@ impl View {
     fun commands(self, list: [Command]) -> View {
         return view_of(Kind.Layer(LayerSpec.Keys(shortcuts_of(list)), [self]))
     }
+}
+
+// `v` with the shortcut `s`, beside those it has.
+fun keyed(v: View, s: Shortcut) -> View {
+    if let Layer(LayerSpec.Keys(list), kids) = v.kind {
+        var more = list
+        more.push(s)
+        var out = v
+        out.kind = Kind.Layer(LayerSpec.Keys(more), kids)
+        return out
+    }
+    return view_of(Kind.Layer(LayerSpec.Keys([s]), [v]))
 }
 
 // The enabled commands' shortcuts.
@@ -383,32 +402,38 @@ pub fun menu_from(list: [Command]) -> [View] {
 const LAYER_DEPTH: int = 100000
 
 impl Engine {
-    // The shortcuts `list` of a view at `depth`, where the environment is
-    // `e`, registered for the keys.
-    priv fun register_keys(var self, list: [Shortcut], e: Env, depth: int) {
+    // The shortcuts `list` of the view `eid` at `depth`, where the
+    // environment is `e`, registered for the keys.
+    priv fun register_keys(var self, list: [Shortcut], e: Env, depth: int, eid: int) {
         let layer = self.overlay.placing
         for s in list {
             self.overlay.next_keys.push(KeyEntry { text: s.text, chord: s.chord, action: s.action,
                                                    depth: depth + (layer + 1) * LAYER_DEPTH, layer: layer,
-                                                   disabled: e.disabled || e.hidden })
+                                                   disabled: e.disabled || e.hidden,
+                                                   within: if s.when_focused { eid } else { 0 } })
         }
     }
 }
 
-// The entry the key `k` with `m` held fires among `entries`: the deepest
-// enabled one with its chord, the later of two as deep; only the layer
-// `only`'s when it isn't -1. -1 for none.
-pub fun chosen(entries: [KeyEntry], k: Key, m: Modifiers, only: int) -> int {
+// The entry the key `k` with `m` held fires among `entries`: an enabled one
+// with its chord, one of the focused view's before the others (`around`: the
+// elements the focus is in), then the deepest, the later of two as deep;
+// only the layer `only`'s when it isn't -1. -1 for none.
+pub fun chosen(entries: [KeyEntry], k: Key, m: Modifiers, only: int, around: [int]) -> int {
     var best = -1
     for i in 0..entries.len() {
         let en = entries[i]
-        if en.disabled || (only >= 0 && en.layer != only) {
+        if en.disabled || (only >= 0 && en.layer != only) || (en.within > 0 && !around.contains(en.within)) {
             continue
         }
         let Some(c) = en.chord else {
             continue
         }
-        if is_chord(c, k, m) && (best < 0 || en.depth >= entries[best].depth) {
+        if !is_chord(c, k, m) {
+            continue
+        }
+        let own = en.within > 0
+        if best < 0 || (own && entries[best].within == 0) || (own == (entries[best].within > 0) && en.depth >= entries[best].depth) {
             best = i
         }
     }
@@ -419,7 +444,7 @@ pub fun chosen(entries: [KeyEntry], k: Key, m: Modifiers, only: int) -> int {
 // and two enabled views of one depth (one level) with one chord.
 pub fun conflicts(entries: [KeyEntry]) -> [str] {
     var out: [str] = []
-    var seen: [(Chord, int, int): str] = [:]
+    var seen: [(Chord, int, int, int): str] = [:]
     for en in entries {
         match en.chord {
             None => { out.push(f"'{en.text}' isn't a chord") }
@@ -427,7 +452,7 @@ pub fun conflicts(entries: [KeyEntry]) -> [str] {
                 if en.disabled {
                     continue
                 }
-                let key = (c, en.depth, en.layer)
+                let key = (c, en.depth, en.layer, en.within)
                 if seen.contains(key) {
                     out.push(f"'{en.text}' is given twice at one level")
                 }
@@ -451,10 +476,31 @@ impl Interaction {
             return None
         }
         let only = if top >= 0 && self.overlay.layers[top].modal { top } else { -1 }
-        let i = chosen(self.overlay.keys, k, m, only)
+        let i = chosen(self.overlay.keys, k, m, only, elements_around(nodes, fi))
         if i < 0 {
             return None
         }
         return Some([self.overlay.keys[i].action])
     }
+
+    // The action of the focused view's own shortcut Escape with `m` held is,
+    // when that view is in the layer `top` (one behind it waits its turn).
+    priv fun own_escape(self, nodes: [Node], m: Modifiers, top: int) -> Option<[Action]> {
+        let i = chosen(self.overlay.keys, Key.Escape, m, top, elements_around(nodes, find(nodes, self.marks.focused)))
+        if i < 0 || self.overlay.keys[i].within == 0 {
+            return None
+        }
+        return Some([self.overlay.keys[i].action])
+    }
+}
+
+// The elements the node `i` is in, itself first (none for -1).
+fun elements_around(nodes: [Node], i: int) -> [int] {
+    var out: [int] = []
+    var j = i
+    while j >= 0 {
+        out.push(nodes[j].eid)
+        j = nodes[j].parent
+    }
+    return out
 }

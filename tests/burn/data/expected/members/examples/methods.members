@@ -1,0 +1,71 @@
+fun get(self) -> int { return self.n }            // read-only receiver
+    n  struct Counter: n: int,  (examples/methods.my)
+fun bumped(self) -> Counter { return Counter { n: self.n + 1 } }
+    n  struct Counter: n: int,  (examples/methods.my)
+fun bump(var self) { self.n = self.n + 1 }         // mutating receiver
+    n  struct Counter: n: int,  (examples/methods.my)
+    n  struct Counter: n: int,  (examples/methods.my)
+fun add(var self, k: int) { self.n = self.n + k }
+    n  struct Counter: n: int,  (examples/methods.my)
+    n  struct Counter: n: int,  (examples/methods.my)
+self.n = self.n + 1
+    n  struct Counter: n: int,  (examples/methods.my)
+    n  struct Counter: n: int,  (examples/methods.my)
+return self.n
+    n  struct Counter: n: int,  (examples/methods.my)
+fun get(self) -> T { return self.value }
+    value  struct Box<T>: value: T,  (examples/methods.my)
+fun set(var self, v: T) { self.value = v }
+    value  struct Box<T>: value: T,  (examples/methods.my)
+#test(Shape.Circle(1))[3]
+    Circle  enum Shape: Circle(int),  (examples/methods.my)
+#test(Shape.Rect(2, 5))[10]
+    Rect  enum Shape: Rect(int, int),  (examples/methods.my)
+c.bump()
+    bump  impl Counter: fun bump(var self) { self.n = self.n + 1 }         // mutating receiver  (examples/methods.my)
+c.add(2)
+    add  impl Counter: fun add(var self, k: int) { self.n = self.n + k }  (examples/methods.my)
+return c.get()
+    get  impl Counter: fun get(self) -> int { return self.n }            // read-only receiver  (examples/methods.my)
+#test(Shape.Rect(3, 4))[12]
+    Rect  enum Shape: Rect(int, int),  (examples/methods.my)
+#test(Shape.Circle(2))[12]
+    Circle  enum Shape: Circle(int),  (examples/methods.my)
+return s.area()
+    area  impl Shape: fun area(self) -> int {  (examples/methods.my)
+return n.double()
+    double  impl int: fun double(self) -> int { return self * 2 }  (examples/methods.my)
+b.set(v + 1)
+    set  impl<T> Box<T>: fun set(var self, v: T) { self.value = v }  (examples/methods.my)
+return b.get()
+    get  impl<T> Box<T>: fun get(self) -> T { return self.value }  (examples/methods.my)
+c.bump()
+    bump  impl Counter: fun bump(var self) { self.n = self.n + 1 }         // mutating receiver  (examples/methods.my)
+let c2 = c.bumped()                  // value semantics: `c` is untouched
+    bumped  impl Counter: fun bumped(self) -> Counter { return Counter { n: self.n + 1 } }  (examples/methods.my)
+print(c.get())                       // 1
+    get  impl Counter: fun get(self) -> int { return self.n }            // read-only receiver  (examples/methods.my)
+print(c2.get())                      // 2
+    get  impl Counter: fun get(self) -> int { return self.n }            // read-only receiver  (examples/methods.my)
+print(area_of(Shape.Rect(3, 4)))     // 12
+    Rect  enum Shape: Rect(int, int),  (examples/methods.my)
+print(Shape.Circle(2).area())        // 12 (method call on a temporary)
+    Circle  enum Shape: Circle(int),  (examples/methods.my)
+    area  impl Shape: fun area(self) -> int {  (examples/methods.my)
+print(n.is_even())                   // false
+    is_even  impl int: fun is_even(self) -> bool { return self % 2 == 0 }  (examples/methods.my)
+print(n.double())                    // 10
+    double  impl int: fun double(self) -> int { return self * 2 }  (examples/methods.my)
+print(n.double().is_even())          // true  (method chaining)
+    double  impl int: fun double(self) -> int { return self * 2 }  (examples/methods.my)
+    is_even  impl int: fun is_even(self) -> bool { return self % 2 == 0 }  (examples/methods.my)
+b.set(b.get() + 1)
+    set  impl<T> Box<T>: fun set(var self, v: T) { self.value = v }  (examples/methods.my)
+    get  impl<T> Box<T>: fun get(self) -> T { return self.value }  (examples/methods.my)
+print(b.get())                       // 42
+    get  impl<T> Box<T>: fun get(self) -> T { return self.value }  (examples/methods.my)
+c.add(c.bump_get())
+    add  impl Counter: fun add(var self, k: int) { self.n = self.n + k }  (examples/methods.my)
+    bump_get  impl Counter: fun bump_get(var self) -> int {                 // changes `self` and returns a value  (examples/methods.my)
+print(c.get())                       // 4
+    get  impl Counter: fun get(self) -> int { return self.n }            // read-only receiver  (examples/methods.my)

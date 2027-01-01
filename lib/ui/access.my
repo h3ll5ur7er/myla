@@ -21,6 +21,7 @@ from .view import Action, AccessAction, AccessState, ValueRange, Announcement, a
 from .layout import Node, Handler
 from .events import Interaction, Semantic, semantics_of, find
 from .scroll import revealed
+from .list import with_header
 from .geometry import point, num
 from .app import Model, Runtime
 
@@ -610,6 +611,10 @@ impl Interaction {
             }
             return []
         }
+        if let Tap(act) = n.handler {
+            // a disclosure's button: what a press does
+            return [act]
+        }
         // a disclosure mark: its tree is the nearest list around it that is one
         var p = n.parent
         while p >= 0 {
@@ -628,7 +633,11 @@ impl Interaction {
         while p >= 0 {
             if let Scroller(info) = nodes[p].handler {
                 if let Some(st) = self.scroll.states.get(info.eid) {
-                    let (x, y) = revealed(st, nodes[i].rect, k)
+                    let r = match self.scroll.lists.get(info.eid) {
+                        Some(li) => with_header(self.scroll, info.eid, li, nodes, i)
+                        None => nodes[i].rect
+                    }
+                    let (x, y) = revealed(st, r, k)
                     if x != st.x || y != st.y {
                         var moved = st
                         moved.x = x

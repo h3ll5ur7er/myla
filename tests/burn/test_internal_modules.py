@@ -723,6 +723,64 @@ fun mark(red: bool) -> Option<Mark> { return if red { Some(Mark.Red) } else { No
                 self.assertIn(f"{passed} passed.", interp.stdout, interp.stderr)
                 self.assertEqual((native.stdout, native.stderr, native.returncode), (interp.stdout, interp.stderr, interp.returncode))
 
+    def both_tests(self, path: str, passed: str, *flags: str) -> str:
+        """What `myla test` reports of `path`, native as interpreted."""
+        interp, native = (self.run_myla("test", path, *flags, *more) for more in ([], ["--native"]))
+        self.assertIn(f"{passed} passed.", interp.stdout, interp.stderr)
+        self.assertEqual((native.stdout, native.stderr, native.returncode), (interp.stdout, interp.stderr, interp.returncode))
+        return interp.stdout
+
+    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    def test_a_native_case_on_a_value_that_holds_a_private_type(self) -> None:
+        # MYLA-2356: a field's type that its module doesn't export, and one of
+        # an internal module that no public one passes on, compared and shown
+        _write(self.app, {"vault.my": """struct Secret { code: int }
+
+enum State { Shut, Open(Secret) }
+
+pub struct Vault { name: str, state: State, codes: [int: Secret] }
+
+pub fun vault(name: str, code: int) -> Vault { return Vault { name: name, state: State.Open(Secret { code: code }), codes: [1: Secret { code: 7 }] } }
+"""})
+        safe = os.path.join(self.tmp, "safe")
+        _write(safe, {"myla.toml": '[package]\nname = "safe"\nversion = "0.1.0"\n[modules]\ninternal = ["inner"]\n',
+                      "safe.my": "pub from .inner import Safe, safe\n",
+                      "inner.my": "pub enum Lock { Key(int), None }\n\npub struct Safe { lock: Lock }\n\npub fun safe(n: int) -> Safe { return Safe { lock: Lock.Key(n) } }\n"})
+        path = self.program("bank.my", """import .vault as vault
+import safe
+
+#test("a", 1)[vault.vault("a", 1)]
+#test("a", 1)[vault.vault("a", 2)]
+fun made(name: str, code: int) -> vault.Vault { return vault.vault(name, code) }
+
+#test(4)[safe.safe(4)]
+#test(4)[safe.safe(5)]
+fun locked(n: int) -> safe.Safe { return safe.safe(n) }
+""")
+        shown = self.both_tests(path, "2/4", "--package", f"safe={safe}")
+        self.assertIn("got safe$inner$Safe { lock: safe$inner$Lock.Key(4) }", shown)
+        self.assertIn("state: vault$State.Open(vault$Secret { code: 2 })", shown)
+
+    @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    def test_a_native_case_tells_the_library_s_type_from_the_program_s(self) -> None:
+        # MYLA-1278: a program's own `ui/geometry.my` beside the library's, a type
+        # of one name in each
+        home = os.path.join(self.tmp, "own_view")
+        _write(home, {"ui/geometry.my": "pub enum HAlign { Top, Bottom(int) }\n",
+                      "app.my": """import ui
+import ui.geometry as own
+
+#test()[ui.HAlign.Leading]
+#test()[ui.HAlign.Trailing]
+fun library() -> ui.HAlign { return ui.HAlign.Leading }
+
+#test(1)[own.HAlign.Bottom(1)]
+#test(1)[own.HAlign.Top]
+fun program(n: int) -> own.HAlign { return own.HAlign.Bottom(n) }
+"""})
+        shown = self.both_tests(os.path.join(home, "app.my"), "2/4")
+        self.assertIn("got ui$$geometry$HAlign.Bottom(1)", shown)
+
     def test_inside_the_package_a_part_has_its_own_name(self) -> None:
         path = os.path.join(self.tmp, "inside", "mail.my")
         _write(os.path.dirname(path), {**MAIL_FILES, "mail.my": "from .message import letter\n\nfun f() -> int {\n    return letter(\"a\")\n}\n"})

@@ -175,7 +175,7 @@ no_front_matter = Tệp không có front matter
 a_task_needs_a_title = Công việc cần có tiêu đề
 
 link_file = { $file } là một tệp: phiên bản sau mới mở được tệp
-link_heading = Một tiêu đề trong trang này: chế độ xem trước chưa cuộn đến đó được
+link_heading = Trang này không có tiêu đề đó
 link_nothing = [[{ $target }]] không trỏ đến công việc, trang hay tệp nào
 link_outside = { $target } nằm ngoài kho mã: ứng dụng không mở được trình duyệt
 

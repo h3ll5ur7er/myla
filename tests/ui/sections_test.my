@@ -1,0 +1,361 @@
+// Lists in sections (MYLA-1444): a header is a row to the layout and none to
+// the selection, the keys, the letters typed and the count told to
+// assistive technology; an empty section; a row dragged to a place in a
+// section, by the pointer and the keys. The header at the top stays there
+// (MYLA-1445): pushed up by the next, the rows under it cut off. Numbers
+// and trees, on both runners.
+
+import std.test as t
+from std.window import Event, Key, Modifiers, no_modifiers
+import ui
+from ui import by, Role
+from .sections_model import Post, SMsg, post, post_app
+
+typealias App = ui.TestApp<Post, SMsg, ()>
+
+fun picked(a: App) -> str {
+    return a.model().picked.join(" ")
+}
+
+fun top(a: App, s: str) -> float {
+    var app = a
+    let r = app.find(by.text(s)).rect
+    return r.y
+}
+
+fun shift() -> Modifiers {
+    var m = no_modifiers()
+    m.shift = true
+    return m
+}
+
+// `post(more)` in a list high enough for all of it.
+fun tall(more: int) -> Post {
+    var p = post(more)
+    p.high = 600
+    return p
+}
+
+// How far the list is scrolled.
+fun offset(a: App) -> str {
+    var app = a
+    return app.find(by.id("list")).value
+}
+
+// Each day with its mails.
+fun days(a: App) -> str {
+    return a.model().days.map((d) => f"{d.id}:{d.mails.map((m) => f"{m}").join(",")}").join(" ")
+}
+
+#test
+async fun headers_are_headings_and_no_rows() {
+    var all = post_app(tall(3))
+    var y = 0.0
+    // one under the other, 30 points each
+    for s in ["Today", "Mail 1", "Mail 2", "Mail 3", "Sunday", "Saturday", "Mail 4", "Mail 5", "Earlier", "Mail 100"] {
+        t.expect_eq(((top(all, s) - top(all, "Today")) / 30.0).round(), y)
+        y += 1.0
+    }
+    var app = post_app(post(3))
+    t.expect_eq(app.find(by.text("Today")).level, 2)
+    let rows = app.nodes().filter((n) => n.role == Role.Row)
+    t.expect(app.nodes().all((n) => n.can(.Select) == (n.role == Role.Row)))
+    t.expect_eq(rows.map((n) => f"{n.index}/{n.count}").join(" "), "1/8 2/8 3/8 4/8")
+    await app.key(.Tab)
+    await app.key(.End)
+    let last = app.nodes().filter((n) => n.role == Role.Row)
+    t.expect_eq(last.map((n) => f"{n.index}/{n.count}").join(" "), "4/8 5/8 6/8 7/8 8/8")
+}
+
+#test
+async fun the_keys_pass_over_headers() {
+    var app = post_app(post(30))
+    await app.key(.Tab)
+    // from nothing the first mail, not the first header
+    await app.key(.Down)
+    t.expect_eq(picked(app), "1")
+    await app.key(.Up)
+    t.expect_eq(picked(app), "1")
+    await app.key(.Down)
+    await app.key(.Down)
+    // over an empty day and the next one's header
+    await app.key(.Down)
+    t.expect_eq(picked(app), "4")
+    await app.key(.Up)
+    t.expect_eq(picked(app), "3")
+    await app.key(.End)
+    t.expect_eq(picked(app), "129")
+    await app.key(.Home)
+    t.expect_eq(picked(app), "1")
+    // its header with it
+    t.expect_eq(offset(app), "0,0")
+    // a page is what shows under the header: four rows
+    await app.key(.PageDown)
+    t.expect_eq(picked(app), "4")
+    await app.key(.PageDown)
+    t.expect_eq(picked(app), "101")
+}
+
+#test
+async fun a_header_is_not_picked() {
+    var p = post(3)
+    p.multiple = true
+    var app = post_app(p)
+    await app.press(by.text("Mail 2"))
+    await app.press(by.text("Sunday"))
+    t.expect_eq(picked(app), "2")
+    // a range leaves the headers in it out
+    await app.key(.End, shift())
+    t.expect_eq(picked(app), "2 3 4 5 100 101 102")
+    // the letters typed look at the mails alone
+    await app.send(Event.Text("s"))
+    t.expect_eq(picked(app), "2 3 4 5 100 101 102")
+    await app.send(Event.Text("m"))
+    app.advance(1100)
+    await app.send(Event.Text("mail 5"))
+    t.expect_eq(picked(app), "5")
+}
+
+#test
+async fun an_empty_section_is_its_header() {
+    var app = post_app(post(0))
+    await app.scroll(by.id("list"), 0.0, 100.0)
+    // the last day has none either
+    t.expect(app.exists(by.text("Earlier")))
+    await app.key(.Tab)
+    await app.key(.End)
+    t.expect_eq(picked(app), "5")
+    // nothing but headers: nothing to pick, and no key ends the program
+    var none = post(0)
+    none.days = [none.days[1], none.days[3]]
+    var bare = post_app(none)
+    await bare.key(.Tab)
+    for k in [Key.Down, Key.Up, Key.Home, Key.End, Key.PageDown, Key.PageUp] {
+        await bare.key(k)
+        t.expect_eq(picked(bare), "")
+    }
+    none.days = []
+    t.expect_eq(offset(post_app(none)), "0,0")
+}
+
+// ---- a row dragged ------------------------------------------------------------
+
+#test
+async fun a_row_goes_to_a_place_in_a_section() {
+    for measured in [false, true] {
+        var p = tall(2)
+        p.measured = measured
+        var app = post_app(p)
+        // rows: Today 0, 1 2 3, Sunday 4, Saturday 5, 4 5, ...
+        // on the empty day's header: into that day
+        await app.drag(by.text("Mail 1"), by.text("Sunday"))
+        t.expect_eq(days(app), "mo:2,3 su:1 sa:4,5 old:100,101")
+        // further down in its own day, itself not counted
+        await app.drag_to_index(by.text("Mail 2"), by.id("list"), 3)
+        t.expect_eq(days(app), "mo:3,2 su:1 sa:4,5 old:100,101")
+        // the end of a day, just before the next one's header
+        await app.drag_to_index(by.text("Mail 1"), by.id("list"), 3)
+        t.expect_eq(days(app), "mo:3,2,1 su: sa:4,5 old:100,101")
+        // up, to a day's start
+        await app.drag_to_index(by.text("Mail 5"), by.id("list"), 1)
+        t.expect_eq(days(app), "mo:5,3,2,1 su: sa:4 old:100,101")
+    }
+}
+
+#test
+async fun the_keys_move_a_row_between_sections() {
+    var app = post_app(post(2))
+    await app.press(by.text("Mail 3"))
+    await app.key(.Char(' '))
+    // its own place, the end of the day, the empty day, Saturday
+    await app.key(.Down)
+    await app.key(.Down)
+    await app.key(.Char(' '))
+    t.expect_eq(days(app), "mo:1,2 su:3 sa:4,5 old:100,101")
+    // never above the first header
+    await app.press(by.text("Mail 1"))
+    await app.key(.Char(' '))
+    for _ in 0..5 {
+        await app.key(.Up)
+    }
+    await app.key(.Down)
+    await app.key(.Down)
+    await app.key(.Char(' '))
+    t.expect_eq(days(app), "mo:2,1 su:3 sa:4,5 old:100,101")
+}
+
+#test
+async fun a_place_among_all_the_items_counts_no_headers() {
+    var p = tall(2)
+    p.by_day = false
+    var app = post_app(p)
+    await app.drag_to_index(by.text("Mail 1"), by.id("list"), 3)
+    t.expect(app.model().among == ("1", 1))
+    // after mail 4 (row 6): among 2 3 4, itself taken out
+    await app.drag_to_index(by.text("Mail 1"), by.id("list"), 7)
+    t.expect(app.model().among == ("1", 3))
+    await app.drag_to_index(by.text("Mail 5"), by.id("list"), 2)
+    t.expect(app.model().among == ("5", 1))
+}
+
+// ---- the header at the top (MYLA-1445) --------------------------------------
+
+#test
+async fun the_header_stays_at_the_top_until_the_next_pushes_it() {
+    for measured in [false, true] {
+        var p = post(30)
+        p.measured = measured
+        // (the measured rows' tops once, to compare with)
+        var free = p
+        free.sticky = false
+        var app = post_app(p)
+        var loose = post_app(free)
+        let at = top(app, "Today")
+        for step in 0..15 {
+            await app.scroll(by.id("list"), 0.0, 0.5)
+            await loose.scroll(by.id("list"), 0.0, 0.5)
+            t.expect_eq(offset(app), offset(loose))
+            // where each header would be, and the row's place the same
+            var heads: [(str, float)] = []
+            for s in ["Today", "Sunday", "Saturday", "Earlier"] {
+                if loose.exists(by.text(s)) {
+                    heads.push((s, top(loose, s)))
+                }
+            }
+            for s in ["Mail 4", "Mail 5", "Mail 101"] {
+                if loose.exists(by.text(s)) && app.exists(by.text(s)) {
+                    t.expect_eq(top(app, s), top(loose, s))
+                }
+            }
+            // the last one above the top is there, or higher where the next one is
+            var above = "Today"
+            var next = 1000.0
+            for (s, y) in heads {
+                if y <= at {
+                    above = s
+                } else {
+                    next = next.min(y)
+                }
+            }
+            if !measured {
+                t.expect_eq(top(app, above), at.min(next - 30.0))
+            } else {
+                t.expect(top(app, above) <= at && (top(app, above) == at || next < at + 40.0))
+            }
+            t.expect_eq(app.count(by.text(above)), 1)
+        }
+        t.expect(app.exists(by.text("Earlier")) && !app.exists(by.text("Today")))
+        // a header brought back by a name
+        await app.send(Event.Scroll(0.0, 0.0))
+        app.post(.Show("section:sa"))
+        app.fresh()
+        t.expect(app.exists(by.text("Saturday")))
+    }
+}
+
+#test
+async fun a_row_brought_into_view_is_not_under_the_header() {
+    for measured in [false, true] {
+        var p = post(30)
+        p.measured = measured
+        var app = post_app(p)
+        await app.key(.Tab)
+        await app.key(.End)
+        for i in 0..12 {
+            await app.key(.Up)
+        }
+        t.expect_eq(picked(app), "117")
+        let head = app.find(by.role(Role.List)).rect.y + (if measured { app.find(by.text("Earlier")).rect.height } else { 30.0 })
+        let row = app.nodes().filter((n) => n.role == Role.Row && n.has(.Selected))[0]
+        t.expect_eq(row.rect.y, head)
+        // a row the program picks, too
+        app.post(.Pick("104"))
+        app.fresh()
+        let other = app.nodes().filter((n) => n.role == Role.Row && n.has(.Selected))[0]
+        t.expect_eq(other.rect.y, head)
+    }
+}
+
+#test
+async fun a_press_on_the_header_is_the_header_s() {
+    var p = post(30)
+    p.sweeps = true
+    var app = post_app(p)
+    // a mail lies under the header at the top: 100, with the last day's
+    await app.scroll(by.id("list"), 0.0, 6.75)
+    await app.press(by.id("sweep-old"))
+    t.expect_eq(app.model().swept, "old")
+    let r = app.find(by.id("list")).rect
+    await app.press_at(r.x + 150.0, r.y + 15.0)
+    t.expect_eq(picked(app), "")
+    await app.press_at(r.x + 150.0, r.y + 45.0)
+    t.expect_eq(picked(app), "101")
+    // Tab goes through the headers' buttons and out of the list
+    var all = post(1)
+    all.sweeps = true
+    var tab = post_app(all)
+    await tab.key(.Tab)
+    var seen: [str] = []
+    for _ in 0..4 {
+        await tab.key(.Tab)
+        seen.push(tab.nodes().filter((n) => n.focused).map((n) => n.id).join(""))
+    }
+    t.expect_eq(seen.join(" "), "sweep-mo sweep-su sweep-sa sweep-old")
+}
+
+#test
+async fun a_drop_on_the_header_at_the_top_is_its_section_s_start() {
+    var app = post_app(post(30))
+    await app.scroll(by.id("list"), 0.0, 6.75)
+    let r = app.find(by.id("list")).rect
+    let start = app.find(by.text("Mail 102")).rect.center()
+    await app.drag_points(start.x, start.y, start.x, r.y + 20.0)
+    await app.drop_held()
+    t.expect(days(app).contains("old:102,100,101,103"))
+}
+
+#test
+async fun a_row_picked_a_little_further_down_changes_the_header() {
+    var low = post(30)
+    low.high = 140
+    var app = post_app(low)
+    let at = top(app, "Today")
+    await app.scroll(by.id("list"), 0.0, 2.5)
+    t.expect(top(app, "Today") < at)
+    // built already, below what shows: the list moves past Sunday
+    app.post(.Pick("100"))
+    app.fresh()
+    t.expect_eq(offset(app), "0,160")
+    t.expect_eq(top(app, "Saturday"), at)
+    var p = post(30)
+    p.measured = true
+    var tall = post_app(p)
+    let there = top(tall, "Today")
+    await tall.scroll(by.id("list"), 0.0, 2.0)
+    tall.post(.Pick("101"))
+    tall.fresh()
+    t.expect_eq(top(tall, "Saturday"), there)
+}
+
+#test
+async fun tab_backwards_goes_to_the_rows_above_not_to_the_header_s() {
+    var p = post(60)
+    p.checks = true
+    var app = post_app(p)
+    await app.scroll(by.id("list"), 0.0, 22.0)
+    app.fresh()
+    // (its row in the middle, the last one with a button above isn't built)
+    t.expect(app.exists(by.id("check-120")) && !app.exists(by.id("check-110")))
+    var last = ""
+    for _ in 0..40 {
+        await app.key(.Tab)
+        last = app.nodes().filter((n) => n.focused).map((n) => n.id).join("")
+        if last == "check-120" {
+            break
+        }
+    }
+    t.expect_eq(last, "check-120")
+    await app.key(.Tab, shift())
+    app.fresh()
+    t.expect_eq(app.nodes().filter((n) => n.focused).map((n) => n.id).join(""), "check-110")
+}

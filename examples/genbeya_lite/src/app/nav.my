@@ -16,8 +16,9 @@ from app.history import Place
 pub enum Destination {
     // the task's file
     Task(str)
-    // the page's path below the wiki root
-    Page(str)
+    // the page's path below the wiki root, and one of its headings ("":
+    // its top)
+    Page(str, str)
     // nowhere, and why
     Stay(Message)
 }
@@ -33,10 +34,10 @@ pub fun destination(prefix: str, tasks: [Task], pages: [Page], exists: (str) -> 
     let ix = Index { prefix: prefix, ids: ids, names: page_names(pages), exists: exists }
     return match resolve(ix, target) {
         Task(id) => Destination.Task(tasks.find((t) => t.id == id).map<str>((t) => t.path).unwrap_or(""))
-        Page(p, _) => Destination.Page(p)
+        Page(p, heading) => Destination.Page(p, heading)
         // SEAM (MYLA-1362): a file of the repository opens in the editor
         File(f, _) => Destination.Stay(msg.link_file(f))
-        // SEAM (MYLA-1363): the rendering can't scroll to a heading yet
+        // (the rendering follows those to a heading it has by itself)
         Here(_) => Destination.Stay(msg.link_heading())
         Missing => Destination.Stay(msg.link_nothing(target))
     }
@@ -67,7 +68,7 @@ pub enum Leave {
 
 // Every way of leaving, for the tests that each is guarded.
 pub fun every_way() -> [Leave] {
-    return [Leave.Go(Place.Board("tasks/X-1.md")), Leave.Go(Place.Board("")), Leave.Go(Place.Wiki("Home")),
+    return [Leave.Go(Place.Board("tasks/X-1.md")), Leave.Go(Place.Board("")), Leave.Go(Place.Wiki("Home", "")),
             Leave.Go(Place.Search("x")), Leave.Travel(true), Leave.Travel(false), Leave.Window]
 }
 
@@ -102,7 +103,7 @@ fun references_lead_to_tasks_pages_or_nowhere() {
     let pages = [Page { path: "Guide/Keys", title: "Keys", depth: 1 }]
     let no_files = (p: str) => p == "README.md"
     assert(destination("X", tasks, pages, no_files, "X-1") == Destination.Task("tasks/X-1.md"))
-    assert(destination("X", tasks, pages, no_files, "keys#tab") == Destination.Page("Guide/Keys"))
+    assert(destination("X", tasks, pages, no_files, "keys#tab") == Destination.Page("Guide/Keys", "tab"))
     assert(destination("X", tasks, pages, no_files, "README.md") == Destination.Stay(msg.link_file("README.md")))
     assert(destination("X", tasks, pages, no_files, "X-2") == Destination.Stay(msg.link_nothing("X-2")))
 }

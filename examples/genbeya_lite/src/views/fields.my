@@ -15,7 +15,7 @@
 import ui
 import msg
 from std.i18n import Message
-from ui import View, Color, Binding, Action, vstack, hstack, text, spacer, button, picker, menu_picker, text_field, alert_button, circle, constant
+from ui import View, Color, Binding, Action, vstack, hstack, text, spacer, button, item, picker, menu_picker, text_field, alert_button, circle, constant
 from core.settings import Settings
 from core.task import Task, sample, with_status
 from core.workflow import can_move, sample_settings
@@ -74,6 +74,9 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
     state editing = false
     state title = ""
     state label = ""
+    // whether the labels offered under the field were put away (Escape, a
+    // press elsewhere) since it was last typed in
+    state away = false
     state asking = ""
     state refused = ""
     state refused_to = ""
@@ -210,7 +213,7 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                 // the focus as it opens (MYLA-1365); leaving it with a
                 // click elsewhere keeps the draft, as before
                 .focused(constant(true))
-                .shortcut("escape") {
+                .focused_shortcut("escape") {
                     if editable {
                         editing = false
                         refused = ""
@@ -232,8 +235,9 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
             .tooltip(msg.edit_title())
     }
 
-    // The labels as chips with a remove mark, a field to add one and,
-    // while something is typed, the labels in use that match it.
+    // The labels as chips with a remove mark, a field to add one and, while
+    // something is typed, a list below it of the labels in use that match:
+    // the typing goes on, Down and Enter take one.
     fun labels() -> View {
         let offered = if label.trim().len() > 0 { completions(label, in_use, t.labels, 5) } else { [] }
         return vstack(spacing: 4, alignment: .Leading) {
@@ -255,22 +259,20 @@ pub view fields_view(t: Task, s: Settings, in_use: [str], editable: bool, write:
                 }
             }
             // 160 points, or as wide as its placeholder needs
-            ui.with_env((e) => text_field(msg.add_label(), Binding { value: label, set: (d: str) => action { label = d; refused = "" } })
+            ui.with_env((e) => text_field(msg.add_label(), Binding { value: label, set: (d: str) => action { label = d; away = false; refused = "" } })
                 .on_submit(add_label(label))
                 .id("label-field")
-                .frame(width: (e.text_width(e.text_of(msg.add_label())) + 2 * e.theme.control.padding_h + 2).max(160)))
-            // SEAM (MYLA-1361): a popover takes the focus and the keys from
-            // the field, so the completions are listed under it
-            if offered.len() > 0 {
-                hstack(spacing: 4) {
-                    for c in offered {
-                        button(c) { add_label(c) }
-                            .font(.Caption)
-                            .id(f"offer-{c}")
+                .frame(width: (e.text_width(e.text_of(msg.add_label())) + 2 * e.theme.control.padding_h + 2).max(160))
+                .popover(is_presented: Binding { value: offered.len() > 0 && !away, set: (on: bool) => action { away = !on } }, takes_focus: false) {
+                    vstack(spacing: 0) {
+                        for c in offered {
+                            item(c, add_label(c)).id(f"offer-{c}")
+                        }
                     }
-                }
-                .id("completions")
-            }
+                    .padding(4)
+                    .frame(min_width: 160)
+                    .id("completions")
+                })
         }
     }
 }

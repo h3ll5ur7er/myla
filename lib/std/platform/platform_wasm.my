@@ -854,6 +854,13 @@ pub fun locale_names() -> [str] {
     return []
 }
 
+// The rules of the time zone `name`, or of the system's own for "", for
+// std.time.zone where the system keeps no database of TZif files
+// (MYLA-1639): a page's host makes such files, and WASI's has them or nothing.
+pub fun zone_data(name: str) -> (str, [int64]) {
+    return ("", [])
+}
+
 // --- sockets (MYLA-346): none ------------------------------------------------------
 // WASI preview 1 has no sockets: every call fails with UNSUPPORTED, which std.net
 // reports as `Unsupported`, and there is no system configuration to read.
@@ -1029,6 +1036,12 @@ pub fun reserve_memory(n: int64) -> int64 {
 // Nothing to commit: what is mapped is usable (HEAP_COMMIT is 0).
 pub fun commit_memory(p: int64, n: int64) -> bool {
     return true
+}
+
+// This process made another program (MYLA-1200): WASI has no processes:
+// UNSUPPORTED, and a caller starts it as a child.
+pub fun become_program(program: str, argv: [str]) -> int64 {
+    return -UNSUPPORTED
 }
 
 // A job of its own for this process (MYLA-819): none here, where no process
@@ -1225,6 +1238,7 @@ const W_WIN_GRAB: int64 = 41
 const W_WIN_CLOSE: int64 = 42
 const W_WIN_ACCESS: int64 = 43
 const W_WIN_TEXT_INPUT: int64 = 44
+const W_WIN_CURSOR_PICTURE: int64 = 45
 
 // How many records a take reads at a time.
 const WIN_TAKE_CAP: int64 = 64
@@ -1357,6 +1371,17 @@ pub fun window_close(w: int64) {
 pub fun window_set_cursor(w: int64, id: int64) -> int64 {
     arg(0, id)
     return call(W_WIN_CURSOR)
+}
+
+// The program's picture as the pointer over the window `w`: `width` by
+// `height` pixels RGBA, which point with (`x`, `y`). 0, or minus the cause.
+pub fun window_set_cursor_picture(w: int64, rgba: [uint8], width: int64, height: int64, x: int64, y: int64) -> int64 {
+    arg(0, __list_addr(rgba) + 16)
+    arg(1, width)
+    arg(2, height)
+    arg(3, x)
+    arg(4, y)
+    return call(W_WIN_CURSOR_PICTURE)
 }
 
 // `text` on the system's clipboard (a page's `navigator.clipboard`, which

@@ -409,22 +409,24 @@ pub fun style_of(name: str) -> Option<Style> {
 }
 
 // The date of `t` in the locale's pattern of that style: `25 Dec 2026`
-// (en-GB, medium), `25.12.26` (de-CH, short). Times are UTC's (std.time has
-// no time zones yet).
+// (en-GB, medium), `25.12.26` (de-CH, short). `t` is written as it is: give
+// a `Zoned`'s `local` for the date in its place.
 pub fun date(t: DateTime, style: Style, loc: Locale) -> str {
-    return format_pattern(pattern_at(loc.data.date_patterns, style), t, loc.data)
+    return format_pattern(pattern_at(loc.data.date_patterns, style), t, loc.data, "")
 }
 
-// The time of day of `t`: `21:30` (en-GB, short), `9:30 PM` (en-US).
-pub fun time_of_day(t: DateTime, style: Style, loc: Locale) -> str {
-    return format_pattern(pattern_at(loc.data.time_patterns, style), t, loc.data)
+// The time of day of `t`: `21:30` (en-GB, short), `9:30 PM` (en-US). The
+// styles full and long end with the clock's name: `zone`, such as a
+// `Zoned`'s `abbreviation`, or UTC's in the locale's language.
+pub fun time_of_day(t: DateTime, style: Style, loc: Locale, zone: str = "") -> str {
+    return format_pattern(pattern_at(loc.data.time_patterns, style), t, loc.data, zone)
 }
 
 // The date and the time of `t`, joined as the locale joins them for the
-// date's style: `25 December 2026 at 21:30`.
-pub fun date_time(t: DateTime, date_style: Style, time_style: Style, loc: Locale) -> str {
+// date's style: `25 December 2026 at 21:30`. `zone` as for `time_of_day`.
+pub fun date_time(t: DateTime, date_style: Style, time_style: Style, loc: Locale, zone: str = "") -> str {
     let glue = pattern_at(loc.data.datetime_patterns, date_style)
-    return glued(glue, date(t, date_style, loc), time_of_day(t, time_style, loc))
+    return glued(glue, date(t, date_style, loc), time_of_day(t, time_style, loc, zone))
 }
 
 // A date-time pattern (`{1} 'at' {0}`) with the date for `{1}` and the time
@@ -474,12 +476,14 @@ fun name_at(names: [str], k: int) -> str {
 // `t` written by a CLDR pattern: `y` the year (`yy` two digits), `M` and
 // `L` the month (`MM` two digits, `MMM` abbreviated, `MMMM` wide), `d` the
 // day, `E` the weekday (wide), `h` (1 to 12) and `H` (0 to 23) the hour, `m`
-// the minute, `s` the second, `a` the day period, `z` UTC's short name
-// (`zzzz` its long one); text in `'…'` (`''` a quote) and other characters
+// the minute, `s` the second, `a` the day period, `z` the clock's
+// name: `zone`, or for "" UTC's short name (`zzzz` its long one); text in `'…'` (`''` a quote) and other characters
 // as they are.
-#test("d.MM.yy 'um' H:mm", DateTime { year: 2026, month: 1, day: 5, hour: 9, minute: 7, second: 3, nanosecond: 0 }, test_data())["5.01.26 um 9:07"]
-#test("EEEE, MMMM d, y 'at' h:mm a ''ok''", DateTime { year: 2026, month: 12, day: 25, hour: 0, minute: 30, second: 0, nanosecond: 0 }, test_data())["Friday, December 25, 2026 at 12:30 AM 'ok'"]
-fun format_pattern(p: str, t: DateTime, d: LocaleData) -> str {
+#test("d.MM.yy 'um' H:mm", DateTime { year: 2026, month: 1, day: 5, hour: 9, minute: 7, second: 3, nanosecond: 0 }, test_data(), "")["5.01.26 um 9:07"]
+#test("EEEE, MMMM d, y 'at' h:mm a ''ok''", DateTime { year: 2026, month: 12, day: 25, hour: 0, minute: 30, second: 0, nanosecond: 0 }, test_data(), "")["Friday, December 25, 2026 at 12:30 AM 'ok'"]
+#test("H:mm z, zzzz", DateTime { year: 2026, month: 1, day: 5, hour: 9, minute: 7, second: 3, nanosecond: 0 }, test_data(), "")["9:07 UTC, Coordinated Universal Time"]
+#test("H:mm z, zzzz", DateTime { year: 2026, month: 1, day: 5, hour: 9, minute: 7, second: 3, nanosecond: 0 }, test_data(), "CET")["9:07 CET, CET"]
+fun format_pattern(p: str, t: DateTime, d: LocaleData, zone: str) -> str {
     var sb = StringBuilder()
     var k = 0
     let n = p.len()
@@ -513,7 +517,7 @@ fun format_pattern(p: str, t: DateTime, d: LocaleData) -> str {
                 j += 1
             }
             let w = j - k
-            sb.append(field_text(c, w, t, d))
+            sb.append(field_text(c, w, t, d, zone))
             k = j
             continue
         }
@@ -523,7 +527,7 @@ fun format_pattern(p: str, t: DateTime, d: LocaleData) -> str {
     return sb.build()
 }
 
-fun field_text(c: uint8, w: int, t: DateTime, d: LocaleData) -> str {
+fun field_text(c: uint8, w: int, t: DateTime, d: LocaleData, zone: str) -> str {
     if c == 'y' {
         return if w == 2 { padded(t.year % 100, 2) } else { padded(t.year, w) }
     }
@@ -559,6 +563,9 @@ fun field_text(c: uint8, w: int, t: DateTime, d: LocaleData) -> str {
         return if t.hour < 12 { d.am } else { d.pm }
     }
     if c == 'z' || c == 'v' || c == 'V' || c == 'O' {
+        if zone != "" {
+            return zone
+        }
         return if w >= 4 { d.utc_long } else { d.utc_short }
     }
     var sb = StringBuilder()

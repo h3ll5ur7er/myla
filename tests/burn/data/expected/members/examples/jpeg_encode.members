@@ -1,0 +1,50 @@
+#test(2, 1)[Image { width: 2, height: 1, layout: Layout.Rgb, data: [60u8, 110u8, 200u8, 60u8, 110u8, 200u8] }]
+    Rgb  pub enum Layout: Rgb  (lib/std/image/image.my)
+for y in 0..h {
+    h  fun picture(w: int, h: int) -> Image8 {  (examples/jpeg_encode.my)
+for x in 0..w {
+    w  fun picture(w: int, h: int) -> Image8 {  (examples/jpeg_encode.my)
+return Image { width: w, height: h, layout: Layout.Rgb, data: data }
+    Rgb  pub enum Layout: Rgb  (lib/std/image/image.my)
+#test(Subsampling.S444)["4:4:4"]
+    S444  pub enum Subsampling: S444  (lib/std/image/jpeg/jpeg.my)
+#test(Subsampling.S420)["4:2:0"]
+    S420  pub enum Subsampling: S420  (lib/std/image/jpeg/jpeg.my)
+#test(Image { width: 1, height: 1, layout: Layout.Rgb, data: [60u8, 110u8, 200u8] }, 90, Subsampling.S444)["quality  90, 4:4:4:   631 bytes, PSNR 52.9 dB"]
+    Rgb  pub enum Layout: Rgb  (lib/std/image/image.my)
+    S444  pub enum Subsampling: S444  (lib/std/image/jpeg/jpeg.my)
+let b = jpeg.encode(img, quality, s)
+    encode  pub enum Subsampling: pub fun encode(img: Image8, quality: int = 85, subsampling: Subsampling = Subsampling.S420) -> [uint8] {  (lib/std/image/jpeg/jpeg.my)
+let Ok(back) = jpeg.decode(b, image.MAX_PIXELS) else { return "can't read it back" }
+    decode  pub struct JpegMeta: pub fun decode(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Image8, ImageError> {  (lib/std/image/jpeg/jpeg.my)
+    MAX_PIXELS  pub const MAX_PIXELS: int64 = 0x10000000  (lib/std/image/image.my)
+let Ok(p) = imgproc.psnr(img, back) else { return "a different size" }
+    psnr  pub fun psnr<S: Sample>(a: Image<S>, b: Image<S>) -> Result<float64, ImageError> {  (lib/std/image/imgproc/quality.my)
+print(f"the picture: {img.width}x{img.height} {img.layout}, {img.data.len()} bytes of samples")
+    width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
+    height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
+    layout  pub struct Image<S>: layout: Layout,  (lib/std/image/image.my)
+    data  pub struct Image<S>: data: [S],  (lib/std/image/image.my)
+print(trial(img, q, Subsampling.S420))
+    S420  pub enum Subsampling: S420  (lib/std/image/jpeg/jpeg.my)
+print(trial(img, 90, Subsampling.S422))
+    S422  pub enum Subsampling: S422  (lib/std/image/jpeg/jpeg.my)
+print(trial(img, 90, Subsampling.S444))
+    S444  pub enum Subsampling: S444  (lib/std/image/jpeg/jpeg.my)
+let gray = img.convert(Layout.Gray)
+    convert  impl<S: Sample> Image<S>: fun convert(self, layout: Layout) -> Image<S> {  (lib/std/image/image.my)
+    Gray  pub enum Layout: Gray  (lib/std/image/image.my)
+let g = jpeg.encode(gray, 75, Subsampling.S420)
+    encode  pub enum Subsampling: pub fun encode(img: Image8, quality: int = 85, subsampling: Subsampling = Subsampling.S420) -> [uint8] {  (lib/std/image/jpeg/jpeg.my)
+    S420  pub enum Subsampling: S420  (lib/std/image/jpeg/jpeg.my)
+print(f"gray at quality 75: {g.len()} bytes, read back as {jpeg.info(g).map((i) => f"{i.layout}").unwrap_or("?")}")
+    info  pub struct JpegMeta: pub fun info(b: [uint8]) -> Result<ImageInfo, ImageError> {  (lib/std/image/jpeg/jpeg.my)
+    map  impl<T, E> Result<T, E>: fun map<U>(self, f: (T) -> U) -> Result<U, E> {  (lib/std/option.my)
+    layout  pub struct ImageInfo: layout: Layout,  (lib/std/image/image.my)
+    unwrap_or  impl<T, E> Result<T, E>: fun unwrap_or(self, default: T) -> T {  (lib/std/option.my)
+let argv = process.args()
+    args  pub fun args() -> [str] {  (lib/std/process.my)
+match fs.write_bytes(argv[1], jpeg.encode(img, 85, Subsampling.S420)) {
+    write_bytes  pub fun write_bytes(path: str, b: [uint8]) -> Result<(), IoError> {  (lib/std/fs.my)
+    encode  pub enum Subsampling: pub fun encode(img: Image8, quality: int = 85, subsampling: Subsampling = Subsampling.S420) -> [uint8] {  (lib/std/image/jpeg/jpeg.my)
+    S420  pub enum Subsampling: S420  (lib/std/image/jpeg/jpeg.my)

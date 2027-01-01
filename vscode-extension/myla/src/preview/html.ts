@@ -49,6 +49,7 @@ export function previewHtml(o: PageOptions): string {
     <option value="light">Light</option>
     <option value="dark">Dark</option>
   </select>
+  <select id="locale" title="Language" aria-label="Language"></select>
   <select id="scale" title="Pixels per point" aria-label="Scale">
     <option value="1">1×</option>
     <option value="2">2×</option>

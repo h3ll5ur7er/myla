@@ -18,6 +18,7 @@
 from .ir import IrFunc, IrBlock, Inst, Term, Slot, Pos, successors, inst_uses, is_arithmetic, ir_func_of, test_slot  // the last two: IR for #test cases (MYLA-184)
 from .checker import Type
 from .hoist import by_address, by_length, read_outside
+from .ir_text import ir_of, ir_changes
 from .ir_util import written_by
 from .ssa import rename_uses, rename_term
 
@@ -280,4 +281,58 @@ fun count_loads(insts: [Inst]) -> int32 {
     var n = 0
     for inst in insts { if let Inst.LoadAt(d, p, off, width) = inst { n += 1 } }
     return n
+}
+
+// What `hoist_fields` changes in a loop that runs `body`: $0 is a struct, $1
+// a parameter that points at one, $2 an int, $3 an address; %t9 is a string.
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; %t2 = load8 [%t1]")["L0:  => %t10 = addr $0; %t11 = load [%t10 + 8]\nL1: %t1 = load [%t0 + 8]; %t2 = load8 [%t1] => %t2 = load8 [%t11]"]
+#test("%t0 = load $1; %t1: str = load [%t0 + 8]; %t2 = load8 [%t1]")["L0:  => %t10 = load $1; %t11 = load [%t10 + 8]\nL1: %t1 = load [%t0 + 8]; %t2 = load8 [%t1] => %t2 = load8 [%t11]"] // the caller's
+#test("%t0 = addr $0; %t3 = %t0 + 8; %t1: str = load [%t3 + 16]; %t2 = load8 [%t1]")["L0:  => %t10 = addr $0; %t11 = load [%t10 + 24]\nL1: %t1 = load [%t3 + 16]; %t2 = load8 [%t1] => %t2 = load8 [%t11]"] // 24 bytes into it
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; %t2: str = load [%t0 + 0]; %t3: str = load [%t0 + 8]; %t4 = cmp == int64 %t1, %t3")["L0:  => %t10 = addr $0; %t11 = load [%t10 + 8]; %t12 = addr $0; %t13 = load [%t12 + 0]\nL1: %t1 = load [%t0 + 8]; %t2 = load [%t0 + 0]; %t3 = load [%t0 + 8]; %t4 = cmp == int64 %t1, %t3 => %t4 = cmp == int64 %t11, %t11"] // each once
+#test("%t0 = addr $0; %t1: int64 = load [%t0 + 8]")[""] // a number stays
+#test("%t0 = load $3; %t1: str = load [%t0 + 8]")[""] // an address from anywhere
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; store [%t0 + 8], %t9")[""] // written in the loop
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; store [%t0 + 16], %t9")["L0:  => %t10 = addr $0; %t11 = load [%t10 + 8]\nL1: %t1 = load [%t0 + 8] => "] // beside it
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; store [%t0 + 0], %t9")["L0:  => %t10 = addr $0; %t11 = load [%t10 + 8]\nL1: %t1 = load [%t0 + 8] => "]
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; store.4 [%t0 + 4], %t9")["L0:  => %t10 = addr $0; %t11 = load [%t10 + 8]\nL1: %t1 = load [%t0 + 8] => "]
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; store.4 [%t0 + 12], %t9")[""] // a half of it
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; %t3: str = cow str [%t0 + 0]")["L0:  => %t10 = addr $0; %t11 = load [%t10 + 8]\nL1: %t1 = load [%t0 + 8] => "]
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; %t4 = %t0 + 8; %t3: str = cow str [%t4]")[""] // copied and put back
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; %t4 = %t0 + 8; %t3 = append [%t4] %t9 4")[""] // may grow
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; copy 32 [%t0], [%t8]")[""]
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; copy 32 [%t8], [%t0]")["L0:  => %t10 = addr $0; %t11 = load [%t10 + 8]\nL1: %t1 = load [%t0 + 8] => "] // read alone
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; drop P $0")[""]
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; init $0")[""]
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; moved $0")[""]
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; drop str [%t0]")[""] // it may be the whole
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; retain P [%t0]")["L0:  => %t10 = addr $0; %t11 = load [%t10 + 8]\nL1: %t1 = load [%t0 + 8] => "] // counted, not changed
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; store $2, %t7")["L0:  => %t10 = addr $0; %t11 = load [%t10 + 8]\nL1: %t1 = load [%t0 + 8] => "]
+#test("%t0 = load $1; %t1: str = load [%t0 + 8]; store $1, %t8")[""] // another struct
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; store $3, %t0")[""] // the address may be used from there
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; store [%t8 + 0], %t0")[""]
+#test("%t0 = addr $0; %t0 = load $3; %t1: str = load [%t0 + 8]")[""] // the address is written twice
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; call f()")[""]
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; call f() sret %t8")[""]
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; call myla_[%t8]()")[""]
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; call myla_[%t8]() sret %t8")[""]
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; calltable [%t8 + 8]()")[""]
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; rt __free(%t8)")[""]
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; intr store_rel64(%t8, %t8)")[""]
+#test("%t0 = addr $0; %t1: str = load [%t0 + 8]; %t3 = intr sqrt(%t7)")["L0:  => %t10 = addr $0; %t11 = load [%t10 + 8]\nL1: %t1 = load [%t0 + 8] => "]
+fun loop_hoists(body: str) -> str {
+    let f = ir_of(f"$0 P size 32; $1 P arg 0; $2 int; $3 ptr; %t8: ptr; %t9: str; L0: %t5 = cmp < int %t7, %t7; br %t5, L1, L2; L1: {body}; br %t5, L1, L2; L2: ret")
+    return ir_changes(f, hoist_fields(f))
+}
+
+// And in whole functions: BODY reads a list 8 bytes into $0.
+#test("frame; L0: jmp L1; L1: BODY; br %t9, L1, L2; L2: ret")[""] // others reach a frame's variables
+#test("L0: br %t9, L1, L3; L3: jmp L1; L1: BODY; br %t9, L1, L2; L2: ret")[""] // entered from two blocks
+#test("L0: br %t9, L1, L2; L1: BODY; jmp L2; L2: br %t9, L1, L3; L3: ret")[""] // and in the middle
+#test("L0: jmp L1; L1: BODY; br %t9, L1, L2; L2: %t5 = load8 [%t1]; ret")[""] // read behind the loop
+#test("L0: jmp L1; L1: jmp L2; L2: BODY; br %t9, L2, L3; L3: br %t9, L1, L4; L4: ret")["L0:  => %t12 = addr $0; %t13 = load [%t12 + 8]\nL1:  => %t10 = addr $0\nL2: %t1 = load [%t0 + 8]; %t2 = load8 [%t1] => %t2 = load8 [%t13]"] // out of both loops
+#test("L0: jmp L1; L1: jmp L2; L2: BODY; br %t9, L2, L3; L3: call f(%t0); br %t9, L1, L4; L4: ret")["L1:  => %t10 = addr $0; %t11 = load [%t10 + 8]\nL2: %t1 = load [%t0 + 8]; %t2 = load8 [%t1] => %t2 = load8 [%t11]"] // out of the inner one
+#test("L0: BODY; ret")[""] // no loop
+fun hoists(src: str) -> str {
+    let f = ir_of("$0 P size 32; " + src.replace("BODY", "%t0 = addr $0; %t1: str = load [%t0 + 8]; %t2 = load8 [%t1]"))
+    return ir_changes(f, hoist_fields(f))
 }

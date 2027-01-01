@@ -1,6 +1,8 @@
 // std.font.sfnt: a font file's tables, read and checked: the font, its metrics
 // and its character map. Internal to std.font.
 
+import std.fs as fs
+from std.io import SeekFrom
 from std.draw import Path
 from .outline import Outline, Loader
 from .sample import tiny
@@ -57,7 +59,7 @@ impl Format for FontError {
 
 // A parsed face. The first nine fields are its names, metrics (font
 // units) and style; the others say where its tables are in `data` (the
-// whole file).
+// whole file; without the outlines for a face `open` made).
 pub struct Font {
     family: str,
     style: str,
@@ -95,6 +97,11 @@ pub struct Font {
     priv gsub_end: int,
     lookups: [int],
     priv starts: [uint32],
+    // the file the outlines are read from, a glyph at a time (`open`); ""
+    // when `data` has them
+    priv path: str,
+    // the fonts asked for a character this one lacks (`with_fallback`)
+    priv others: [Font],
 }
 
 // --- reading big-endian numbers ------------------------------------------------
@@ -129,6 +136,32 @@ pub fun f2dot14(b: [uint8], o: int) -> float64 {
 #test([99u8, 109u8, 97u8, 112u8], 0, "glyf")[false]
 pub fun tag_at(b: [uint8], o: int, tag: str) -> bool {
     return b[o] == tag[0] && b[o + 1] == tag[1] && b[o + 2] == tag[2] && b[o + 3] == tag[3]
+}
+
+// `n` bytes of the open file `file` from byte `at`; None past its end or on
+// an error.
+pub fun read_part(file: fs.File, at: int, n: int) -> Option<[uint8]> {
+    var f = file
+    if at < 0 || n < 0 || f.seek(SeekFrom.Start(at as int64)).is_err() {
+        return None
+    }
+    var out: [uint8] = []
+    while out.len() < n {
+        let Ok(part) = f.read(n - out.len()) else {
+            return None
+        }
+        if part.len() == 0 {
+            return None
+        }
+        if part.len() == n {
+            // all of it at once, as a file gives it
+            return Some(part)
+        }
+        for v in part {
+            out.push(v)
+        }
+    }
+    return Some(out)
 }
 
 // --- parsing -------------------------------------------------------------------
@@ -270,7 +303,7 @@ pub fun parse(b: [uint8], index: int = 0) -> Result<Font, FontError> {
         glyf_end: glyf + glyf_len, hmtx: hmtx, hmtx_end: hmtx + hmtx_len, hmetrics: hmetrics, cmap: sub,
         cmap_end: cmap_off + cmap_len, cmap_format: format, kern: kern, kern_pairs: pairs,
         gsub: if gsub_off >= 0 { gsub_off } else { 0 }, gsub_end: if gsub_off >= 0 { gsub_off + gsub_len } else { 0 },
-        lookups: [], starts: [] })
+        lookups: [], starts: [], path: "", others: [] })
 }
 
 // A face's weight class and slope: OS/2's `usWeightClass` (100 to 1000;
@@ -324,7 +357,7 @@ pub fun face_count(b: [uint8]) -> int {
 // The cmap subtable to use and its format: a Unicode one of format 12 or 4,
 // (3, 10) first, then (0, *) of format 12, (3, 1), (0, *) of format 4, and
 // a symbol font's (3, 0). Each is checked to fit in the table.
-fun pick_cmap(b: [uint8], cmap: int, end: int) -> Result<(int, int), FontError> {
+pub fun pick_cmap(b: [uint8], cmap: int, end: int) -> Result<(int, int), FontError> {
     let n = u16at(b, cmap + 2)
     if cmap + 4 + 8 * n > end {
         return Err(FontError.Corrupt("cmap's encoding records run past the table"))
@@ -663,6 +696,54 @@ impl Font {
             return Some((0, 0))
         }
         return Some((self.glyf + (a as int), self.glyf + (z as int)))
+    }
+
+    // The bytes glyph `g` is read from, as `glyph_range` says where it is in
+    // them: `data`, or what its file holds there. None too for a file that
+    // is gone or shorter now.
+    priv fun glyph_data(self, g: int) -> Option<([uint8], int, int)> {
+        let (at, end) = self.glyph_range(g)?
+        if self.path.len() == 0 || at == end {
+            return Some((self.data, at, end))
+        }
+        let Ok(opened) = fs.open(self.path) else {
+            return None
+        }
+        var f = opened
+        defer { let closed = f.close() }
+        let b = read_part(f, at, end - at)?
+        return Some((b, 0, b.len()))
+    }
+
+    // The font with its outlines in the file `path`, `len` bytes from `at`.
+    priv fun outlines_in(self, path: str, at: int, len: int) -> Font {
+        var f = self
+        f.path = path
+        f.glyf = at
+        f.glyf_end = at + len
+        return f
+    }
+
+    // This font with others behind it: `layout` takes each character that
+    // it lacks from the first of `faces` that has it, as a `FontSet` does.
+    // The height of the lines stays this font's.
+    fun with_fallback(self, faces: [Font]) -> Font {
+        var f = self
+        f.others = faces
+        return f
+    }
+
+    // The font a sign of a layout comes from (`Placed.face`): 0 is this one,
+    // then those of `with_fallback`.
+    fun face(self, i: int) -> Font {
+        return if i > 0 && i <= self.others.len() { self.others[i - 1] } else { self }
+    }
+
+    // This font and those of `with_fallback`.
+    fun faces(self) -> [Font] {
+        var out = [self]
+        out.extend(self.others)
+        return out
     }
 
     // The outline of glyph `g` in font units, y up: quadratic curves and

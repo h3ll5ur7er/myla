@@ -1,21 +1,58 @@
 // types.my: types as the language server knows them (MYLA-80 step 6): the
 // text of a type as written (`[Token]`, `Option<P>`, `Box<T>`), taken apart
 // to find a receiver's type syntactically: an element, a type argument, a
-// function's result, with type parameters substituted. No inference beyond
-// that; "" stands for unknown.
+// function's result, with type parameters substituted. "" stands for
+// unknown, and `_` for an unknown part of a type (`[_]`, `(_, int)`).
+//
+// A name is one of the document's (or of a module it imports, `geo.Point`).
+// A type of another file that the document has no name for carries that
+// file's number after an `@`, `WlEvent@2` (`Resolver.typed`, MYLA-2580), which
+// is never shown (`untagged`).
 
 // The name of a named type (`Box` of `Box<int>`), "" for a list, map,
 // tuple, function or trait object's type.
 #test("Box<int>")["Box"]
 #test("P")["P"]
+#test("geo.P@2")["geo.P@2"]
 #test("[P]")[""]
 #test("any P")[""]
+#test("async () -> int")[""]
 #test("")[""]
 pub fun base_of(t: str) -> str {
-    if t.len() == 0 || !is_name_start(t[0]) || is_object(t) { return "" }
+    if t.len() == 0 || !(is_name_start(t[0]) || t[0] == '%') { return "" }
+    var i = 1
+    while i < t.len() && (is_name_char(t[i]) || t[i] == '.' || t[i] == '%' || t[i] == '$') { i = i + 1 }
+    if i == t.len() { return t }
+    return if t[i] == '<' { t[:i] } else { "" }
+}
+
+// `t` without the files its names are tagged with.
+#test("[WlEvent@12<P>: Q@3]")["[WlEvent<P>: Q]"]
+#test("[P]")["[P]"]
+pub fun untagged(t: str) -> str {
+    if !t.contains("@") { return t }
+    var sb = StringBuilder()
     var i = 0
-    while i < t.len() && t[i] != '<' { i = i + 1 }
-    return part(t, 0, i)
+    while i < t.len() {
+        if t[i] == '@' {
+            i = i + 1
+            while i < t.len() && t[i] >= '0' && t[i] <= '9' { i = i + 1 }
+        } else {
+            sb.append_byte(t[i])
+            i = i + 1
+        }
+    }
+    return sb.build()
+}
+
+// The file a type's name is tagged with, -1 for none.
+#test("WlEvent@12")[12]
+#test("WlEvent")[-1]
+pub fun tag_of(name: str) -> int32 {
+    let Some(at) = name.find("@") else { return -1 }
+    var n = 0
+    for c in name[at + 1:] { n = n * 10 + (c - '0') }
+    return n
 }
 
 // The key the methods of a type's impls are kept under: its name, `int32`
@@ -68,6 +105,69 @@ pub fun type_args(t: str) -> [str] {
     return split_top(part(t, i + 1, t.len() - 1), ',')
 }
 
+// A function type's parameters and result; None for another type.
+#test("(P, [int]) -> bool")[Some((["P", "[int]"], "bool"))]
+#test("async () -> ()")[Some(([], "()"))]
+#test("(int) -> (int) -> str")[Some((["int"], "(int) -> str"))]
+#test("(int, str)")[None]
+#test("P")[None]
+pub fun fn_parts(t: str) -> Option<([str], str)> {
+    let u = if t.starts_with("async (") { t[6:] } else { t }
+    if u.len() == 0 || u[0] != '(' { return None }
+    let j = closing(u, 0)
+    if j >= u.len() || !u[j + 1:].starts_with(" -> ") { return None }
+    let inside = u[1:j]
+    return Some((if inside == "" { [] } else { split_top(inside, ',') }, u[j + 5:]))
+}
+
+// Whether a part of `t` isn't known.
+#test("[_]")[true]
+#test("[_b]")[false]
+#test("")[true]
+pub fun has_unknown(t: str) -> bool {
+    if t == "" { return true }
+    for i in 0..t.len() {
+        if t[i] == '_' && !(i > 0 && is_name_char(t[i - 1])) && !(i + 1 < t.len() && is_name_char(t[i + 1])) { return true }
+    }
+    return false
+}
+
+// What the compiler's own method `name` of a value of type `t` gives (`()`
+// for nothing); "" when it has none so named (the methods of `std`'s
+// implicit modules are declared there).
+#test("[P]", "len")["int"]
+#test("[P]", "pop")["P"]
+#test("[str: P]", "keys")["[str]"]
+#test("[str: P]", "pop")[""]
+#test("str", "chars")["[char]"]
+#test("uint8", "wrapping_add")["uint8"]
+#test("P", "len")[""]
+pub fun builtin_result(t: str, name: str) -> str {
+    let kind = method_key(t)
+    match name {
+        "len" => { if kind == "[]" || kind == "[:]" || kind == "str" || kind == "StringBuilder" { return "int" } }
+        "push" => { if kind == "[]" { return "()" } }
+        "pop" => { if kind == "[]" { return iter_of(t) } }
+        "keys" => { if kind == "[:]" { return "[" + iter_of(t) + "]" } }
+        "contains" => { if kind == "[:]" { return "bool" } }
+        "remove" => { if kind == "[:]" { return "()" } }
+        "chars" => { if kind == "str" { return "[char]" } }
+        "build" => { if kind == "StringBuilder" { return "str" } }
+        "append" | "append_byte" | "append_char" => { if kind == "StringBuilder" { return "()" } }
+        "wrapping_add" | "wrapping_sub" | "wrapping_mul" | "wrapping_neg" => { if kind.starts_with("int") || kind.starts_with("uint") { return t } }
+        _ => {}
+    }
+    return ""
+}
+
+// Whether `t` is a number's type.
+#test("uint8")[true]
+#test("float")[true]
+#test("char")[false]
+pub fun is_number(t: str) -> bool {
+    return is_builtin_type(t) && (t.starts_with("int") || t.starts_with("uint") || t.starts_with("float"))
+}
+
 // The element of a list type, the value of a map type, a string's byte:
 // what indexing gives.
 #test("[P]")["P"]
@@ -95,10 +195,13 @@ pub fun suffix_type(s: str) -> str {
     return s
 }
 
-// What `for x in` a value of type `t` binds: a list's element, a map's key.
+// What `for x in` a value of type `t` binds: a list's element, a map's key,
+// a string's character.
 #test("[P]")["P"]
 #test("[str: int]")["str"]
+#test("str")["char"]
 pub fun iter_of(t: str) -> str {
+    if t == "str" { return "char" }
     if t.len() < 2 || t[0] != '[' || t[t.len() - 1] != ']' { return "" }
     return split_top(part(t, 1, t.len() - 1), ':')[0]
 }
@@ -160,16 +263,10 @@ pub fun subst(t: str, names: [str], args: [str]) -> str {
             var j = i
             while j < t.len() && is_name_char(t[j]) { j = j + 1 }
             let word = part(t, i, j)
-            var replaced = false
-            var k = 0
-            while k < names.len() {
-                if names[k] == word && !replaced {
-                    sb.append(args[k])
-                    replaced = true
-                }
-                k = k + 1
+            match names.index_of(word) {
+                Some(k) => { sb.append(args[k]) }
+                None => { sb.append(word) }
             }
-            if !replaced { sb.append(word) }
             i = j
         } else {
             sb.append_byte(t[i])
@@ -182,50 +279,108 @@ pub fun subst(t: str, names: [str], args: [str]) -> str {
 // The element types of a tuple type, [] for another type.
 #test("(Box, [int])")[["Box", "[int]"]]
 #test("(int) -> str")[[]]
+#test("(int) -> (str, P)")[[]]
+#test("()")[[]]
 #test("P")[[]]
 pub fun tuple_elems(t: str) -> [str] {
-    if t.len() < 2 || t[0] != '(' || t[t.len() - 1] != ')' { return [] }
+    if t.len() < 3 || t[0] != '(' || closing(t, 0) != t.len() - 1 { return [] }
     return split_top(part(t, 1, t.len() - 1), ',')
 }
 
-// The type parameters of a function signature, without bounds.
-#test("pub fun sum<T: Add, U>(xs: [T]) -> T")[["T", "U"]]
+// The type parameters of a function's signature or an impl's header, as
+// written.
+#test("pub fun sum<T: Add, U>(xs: [T]) -> T")[["T: Add", "U"]]
+#test("impl<I: Iterator<T>, T> Iterator<T> for Skip<I, T>")[["I: Iterator<T>", "T"]]
+#test("impl Box<int>")[[]]
 #test("fun f(x: int)")[[]]
-#test("async fun sized<S: Model<M, ()>, M>(start: TestApp<S, M, ()>) -> int")[["S", "M"]]
-#test("fun f<F: Fn(int) -> int>(f: F)")[["F"]]
+#test("fun f<F: Fn(int) -> int>(f: F)")[["F: Fn(int) -> int"]]
 #test("fun f<T")[[]]
-pub fun sig_type_params(sig: str) -> [str] {
+pub fun type_params_of(sig: str) -> [str] {
+    if sig.starts_with("impl ") { return [] }
     var i = 0
     while i < sig.len() && sig[i] != '(' && sig[i] != '<' { i = i + 1 }
     if i >= sig.len() || sig[i] != '<' { return [] }
     let j = closing(sig, i)
     if j >= sig.len() { return [] }
-    var out: [str] = []
-    for p in split_top(part(sig, i + 1, j), ',') {
-        var k = 0
-        while k < p.len() && p[k] != ':' { k = k + 1 }
-        out.push(trim(part(p, 0, k)))
-    }
-    return out
+    return split_top(part(sig, i + 1, j), ',')
 }
 
-// Where the bracket opened at `i` of `s` closes, past the brackets inside
-// it (the `>` of an arrow isn't one); `s.len()` when it doesn't.
+// A type parameter's name and its bounds (or a parameter's name and type).
+#test("I: Iterator<T> + Eq")[("I", "Iterator<T> + Eq")]
+#test("U")[("U", "")]
+pub fun named_part(p: str) -> (str, str) {
+    var k = 0
+    while k < p.len() && p[k] != ':' { k = k + 1 }
+    return if k < p.len() { (trim(p[:k]), trim(p[k + 1:])) } else { (trim(p), "") }
+}
+
+// What a value has to give for a bound `Iterator<T>` among `bounds`: `T`, ""
+// without one.
+#test("Eq + Iterator<(int, T)>")["(int, T)"]
+#test("Eq")[""]
+pub fun iterator_bound(bounds: str) -> str {
+    for b in object_traits("any " + bounds) {
+        let args = type_args(b)
+        if base_of(b) == "Iterator" && args.len() == 1 { return args[0] }
+    }
+    return ""
+}
+
+// The type an impl's header is of: `Box<T>` for `impl<T> Show for Box<T>`.
+#test("impl<T> Show<T> for Box<T>")["Box<T>"]
+#test("impl [str]")["[str]"]
+#test("impl<K: Eq + Hash, V> [K: V]")["[K: V]"]
+#test("pub trait Area")[""]
+pub fun impl_target(header: str) -> str {
+    if !header.starts_with("impl") { return "" }
+    match header.rfind(" for ") {
+        Some(i) => { return header[i + 5:] }
+        None => {}
+    }
+    if header.starts_with("impl ") { return header[5:] }
+    let j = closing(header, 4)
+    return if j + 2 < header.len() { header[j + 2:] } else { "" }
+}
+
+// How the byte at `i` of a type's or a signature's text nests: 1 where a
+// bracket opens, -1 where one closes, 0 else. A `<` or `>` with a space
+// before it is an operator of a parameter's default (`k: int = 1 << 4`), and
+// the `>` of an arrow no bracket.
+fun nesting(s: str, i: int32) -> int32 {
+    let c = s[i]
+    if c == '(' || c == '[' || c == '{' { return 1 }
+    if c == ')' || c == ']' || c == '}' { return -1 }
+    if (c != '<' && c != '>') || (i > 0 && (s[i - 1] == ' ' || s[i - 1] == '-' || s[i - 1] == '<')) { return 0 }
+    return if c == '<' { 1 } else { -1 }
+}
+
+// Where the string or char that starts at `i` of `s` ends (its last quote),
+// `i` where none starts.
+#test("f(\"a\\\")\", b", 2)[7]
+#test("f('(')", 2)[4]
+#test("f(a)", 2)[2]
+pub fun literal_end(s: str, i: int32) -> int32 {
+    if s[i] != '"' && s[i] != '\'' { return i }
+    var j = i + 1
+    while j < s.len() && s[j] != s[i] { j += if s[j] == '\\' { 2 } else { 1 } }
+    return j
+}
+
+// Where the bracket opened at `i` of `s` closes, past the brackets and the
+// literals inside it; `s.len()` when it doesn't.
 #test("<S: Model<M, ()>, M>(x)", 0)[19]
 #test("f(g: (int) -> int) -> P", 1)[17]
 #test("(a", 0)[2]
+#test("(sep: str = \")\", k: int = 1 << 4) -> P", 0)[32]
 fun closing(s: str, i: int32) -> int32 {
     var depth = 0
     var j = i
     while j < s.len() {
-        let c = s[j]
-        if c == '(' || c == '[' || c == '<' {
-            depth = depth + 1
-        } else if c == ')' || c == ']' || (c == '>' && !(j > 0 && s[j - 1] == '-')) {
-            depth = depth - 1
-            if depth == 0 { return j }
-        }
-        j = j + 1
+        j = literal_end(s, j)
+        if j >= s.len() { break }
+        depth += nesting(s, j)
+        if depth == 0 { return j }
+        j += 1
     }
     return s.len()
 }
@@ -247,72 +402,87 @@ fun params_open(sig: str) -> int32 {
     return i
 }
 
-// The parameter types of a function signature (a receiver has none).
-#test("fun sum<T: Add>(xs: [T], zero: T) -> T")[["[T]", "T"]]
-#test("fun get(self, f: (int) -> int) -> int")[["(int) -> int"]]
+// The parameters of a function's signature as written, without the
+// receiver.
+#test("fun f(a: int, b: [str: int]) -> int")[["a: int", "b: [str: int]"]]
+#test("pub fun g<A, B>(self, h: (A, B) -> int)")[["h: (A, B) -> int"]]
+#test("fun cut(var self, sep: str = \", )\", k: int = 1 << 4)")[["sep: str = \", )\"", "k: int = 1 << 4"]]
 #test("fun none()")[[]]
-#test("async fun sized<S: Model<M, ()>, M>(start: TestApp<S, M, ()>, w: int) -> int")[["TestApp<S, M, ()>", "int"]]
-pub fun sig_param_types(sig: str) -> [str] {
+pub fun param_labels(sig: str) -> [str] {
     let i = params_open(sig)
     let j = closing(sig, i)
-    var out: [str] = []
-    if j >= sig.len() || j <= i + 1 { return out }
-    for p in split_top(part(sig, i + 1, j), ',') {
-        var k = 0
-        while k < p.len() && p[k] != ':' { k = k + 1 }
-        if k < p.len() { out.push(trim(part(p, k + 1, p.len()))) }
-    }
-    return out
+    if j >= sig.len() || j <= i + 1 { return [] }
+    return split_top(part(sig, i + 1, j), ',').filter((p) => p != "" && p != "self" && p != "var self")
 }
 
-// The type parameters `names` that matching the parameter type `pattern`
-// against the argument type `actual` binds, added to `bound`.
-#test("[T]", "[Vec2]", ["T"], [:])[["T": "Vec2"]]
-#test("Pair<K, V>", "Pair<str, [int]>", ["K", "V"], [:])[["K": "str", "V": "[int]"]]
-#test("T", "", ["T"], [:])[[:]]
-#test("T", "any Shape", ["T"], [:])[["T": "any Shape"]]
-#test("any Source<T>", "any Seek + Source<int>", ["T"], [:])[["T": "int"]]
-#test("[T]", "any Source<int>", ["T"], [:])[[:]]
-pub fun unify(pattern: str, actual: str, names: [str], bound: [str: str]) -> [str: str] {
+// The parameters of a function's signature, each its name and its type.
+#test("fun sum<T: Add>(xs: [T], zero: T) -> T")[[("xs", "[T]"), ("zero", "T")]]
+#test("fun get(self, f: (int) -> int) -> int")[[("f", "(int) -> int")]]
+#test("async fun sized<S: Model<M, ()>, M>(start: TestApp<S, M, ()>, w: int = 1) -> int")[[("start", "TestApp<S, M, ()>"), ("w", "int")]]
+pub fun sig_params(sig: str) -> [(str, str)] {
+    return param_labels(sig).map((p) => {
+        let (name, ty) = named_part(p)
+        // (no type has a `=`: what follows is the default)
+        let end = ty.find(" = ").unwrap_or(ty.len())
+        return (name, ty[:end])
+    })
+}
+
+// `bound` (what each of the type parameters `names` is, "" while unknown)
+// with what matching the parameter type `pattern` against the argument type
+// `actual` tells; the first argument to tell one counts.
+#test("[T]", "[Vec2]", ["T"], [""])[["Vec2"]]
+#test("Pair<K, V>", "Pair<str, [int]>", ["K", "V"], ["", ""])[["str", "[int]"]]
+#test("T", "", ["T"], [""])[[""]]
+#test("T", "_", ["T"], [""])[[""]]
+#test("T", "[int]", ["T"], ["[_]"])[["[int]"]]
+#test("T", "str", ["T"], ["int"])[["int"]]
+#test("T", "any Shape", ["T"], [""])[["any Shape"]]
+#test("any Source<T>", "any Seek + Source<int>", ["T"], [""])[["int"]]
+#test("[T]", "any Source<int>", ["T"], [""])[[""]]
+#test("(T) -> U", "(P) -> [str]", ["T", "U"], ["", ""])[["P", "[str]"]]
+pub fun unify(pattern: str, actual: str, names: [str], bound: [str]) -> [str] {
+    if actual == "" || actual == "_" { return bound }
     var out = bound
-    if actual == "" { return out }
-    for n in names {
-        if n == pattern {
-            if !out.contains(n) { out[n] = actual }
+    match names.index_of(pattern) {
+        Some(k) => {
+            if has_unknown(out[k]) { out[k] = actual }
             return out
         }
+        None => {}
     }
     for p in object_traits(pattern) {
         for x in object_traits(actual) {
             if base_of(p) == base_of(x) { out = unify(p, x, names, out) }
         }
     }
-    let ps = list_or_args(pattern)
-    let xs = list_or_args(actual)
+    let ps = parts_of(pattern)
+    let xs = parts_of(actual)
     if ps.len() == 0 || ps.len() != xs.len() || base_of(pattern) != base_of(actual) { return out }
-    var i = 0
-    while i < ps.len() {
-        out = unify(ps[i], xs[i], names, out)
-        i = i + 1
-    }
+    for i in 0..ps.len() { out = unify(ps[i], xs[i], names, out) }
     return out
 }
 
-// The parts of a list, map, tuple or generic type, for unify.
-fun list_or_args(t: str) -> [str] {
+// The parts of a list, map, tuple, function (its result last) or generic
+// type, for unify.
+fun parts_of(t: str) -> [str] {
     if t.len() >= 2 && t[0] == '[' && t[t.len() - 1] == ']' { return split_top(part(t, 1, t.len() - 1), ':') }
     let elems = tuple_elems(t)
     if elems.len() > 0 { return elems }
+    match fn_parts(t) {
+        Some(f) => { return f.0.concat([f.1]) }
+        None => {}
+    }
     return type_args(t)
 }
 
 // The built-in types, which have no fields (and methods only from impls).
 pub fun is_builtin_type(name: str) -> bool {
-    for b in ["int", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64",
-              "float", "float32", "float64", "bool", "char", "str", "StringBuilder"] {
-        if b == name { return true }
+    return match name {
+        "int" | "int8" | "int16" | "int32" | "int64" | "uint8" | "uint16" | "uint32" | "uint64" => true
+        "float" | "float32" | "float64" | "bool" | "char" | "str" | "StringBuilder" => true
+        _ => false
     }
-    return false
 }
 
 // `s` split at `sep` outside brackets, each part trimmed.
@@ -322,12 +492,10 @@ fun split_top(s: str, sep: uint8) -> [str] {
     var start = 0
     var i = 0
     while i < s.len() {
-        let c = s[i]
-        if c == '(' || c == '[' || c == '<' {
-            depth = depth + 1
-        } else if c == ')' || c == ']' || (c == '>' && !(i > 0 && s[i - 1] == '-')) {
-            depth = depth - 1
-        } else if c == sep && depth == 0 {
+        i = literal_end(s, i)
+        if i >= s.len() { break }
+        depth += nesting(s, i)
+        if s[i] == sep && depth == 0 {
             out.push(trim(part(s, start, i)))
             start = i + 1
         }
@@ -344,7 +512,7 @@ fun is_name_start(c: uint8) -> bool {
 }
 
 fun is_name_char(c: uint8) -> bool {
-    return is_name_start(c) || (c >= '0' && c <= '9')
+    return is_name_start(c) || (c >= '0' && c <= '9') || c == '@'
 }
 
 #test("  a b ")["a b"]

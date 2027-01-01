@@ -43,7 +43,8 @@ const until = (page, f, arg, what) => page.waitForFunction(f, arg, { timeout: 30
 
 // The page with the program `wasm` running and its mirror built.
 async function open(browser, port, wasm, scale, query = '') {
-  const ctx = await browser.newContext({ deviceScaleFactor: scale, viewport: { width: 800, height: 900 } });
+  // (a visitor who reads the examples' reference language, as the program under Node: MYLA-1655)
+  const ctx = await browser.newContext({ locale: 'en-GB', deviceScaleFactor: scale, viewport: { width: 800, height: 900 } });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));

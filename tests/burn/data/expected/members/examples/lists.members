@@ -1,0 +1,2 @@
+s = s + p.y
+    y  struct Point { x: int, y: int }  (examples/lists.my)

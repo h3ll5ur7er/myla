@@ -1,0 +1,330 @@
+// A Markdown page's own behaviour, beside what tests/ui/richtext_test.my
+// has: a link to one of its headings scrolls to it, a program opens a page
+// at a heading (MYLA-1363), a link looks as its target says (MYLA-1360), a
+// source is parsed once (MYLA-1366), and the row at the top stays there
+// while the rows around it are measured (MYLA-1443).
+
+import std.test as t
+from std.window import Event, Button
+import ui
+from ui import by, Model, Context, Job, View, TestApp, Role, Color, LinkLook, link_look, vstack, text, rich_text, span, markdown, light
+from ui.layout import Op
+from ui.view import view_of, Kind
+from ui.richtext import PageSpec, RichPart
+from ui.markdown import page_tree
+
+#derive(Eq)
+enum Msg {
+    Open(str)
+    // the page opened at a heading
+    Go(str)
+    Show(str)
+    Count
+}
+
+struct Page {
+    source: str,
+    anchor: str,
+    opened: [str],
+    n: int,
+}
+
+impl Model<Msg, ()> for Page {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Open(s) => { self.opened.push(s) }
+            Go(a) => { self.anchor = a }
+            Show(s) => { self.source = s }
+            Count => { self.n += 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        return markdown(self.source, on_link: (s: str) => cx.send(.Open(s)), link_style: look_of, anchor: self.anchor)
+            .id("page")
+    }
+}
+
+// A target that starts with `gone` names nothing, a web address says where
+// it leads.
+fun look_of(target: str) -> LinkLook {
+    if target.starts_with("gone") {
+        return link_look().color(.Danger).strike().tooltip(f"{target} names nothing")
+    }
+    return if target.contains("://") { link_look().tooltip(target) } else { link_look() }
+}
+
+fun page(s: str, anchor: str = "") -> TestApp<Page, Msg, ()> {
+    return ui.test(Page { source: s, anchor: anchor, opened: [], n: 0 }, ()).size(320, 240)
+}
+
+// `n` parts, each a heading and a paragraph of letters of three bytes, far
+// lower than its estimate, which counts bytes.
+fun parts(n: int) -> str {
+    var sb = StringBuilder()
+    for i in 1..n + 1 {
+        sb.append(f"## Part {i}\n\nếểệễềờởỡợớếểệễềờởỡợớếểệễềờởỡợớếểệễềờởỡợớ {i}\n\n")
+    }
+    return sb.build()
+}
+
+// How far below the page's top the text `s` stands (-1: not built), in a
+// window drawn after the last message (`fresh`: this looks at a copy).
+fun below_top(app: TestApp<Page, Msg, ()>, s: str) -> float {
+    var a = app
+    if !a.exists(by.text(s)) {
+        return -1.0
+    }
+    return a.find(by.text(s)).rect.y - a.find(by.id("page")).rect.y
+}
+
+// ---- headings ------------------------------------------------------------------
+
+#test
+async fun a_link_to_a_heading_of_the_page_scrolls_to_it() {
+    var a = page("[Far](#part-60), [by its text](#Part 60), [other](#nowhere)\n\n" + parts(80))
+    t.expect_eq(below_top(a, "Part 60"), -1.0)
+    await a.press(by.label("Far"))
+    // at the top, below the heading's own space
+    t.expect_eq(below_top(a, "Part 60"), 10.0)
+    // followed again after scrolling away, it leads there again
+    await a.scroll(by.id("page"), 0.0, -1000.0)
+    t.expect_eq(below_top(a, "Part 60"), -1.0)
+    await a.press(by.label("Far"))
+    t.expect_eq(below_top(a, "Part 60"), 10.0)
+    await a.scroll(by.id("page"), 0.0, -1000.0)
+    await a.press(by.label("by its text"))
+    t.expect_eq(below_top(a, "Part 60"), 10.0)
+    // the program hears only of what the page doesn't have
+    t.expect(a.model().opened.len() == 0)
+    await a.scroll(by.id("page"), 0.0, -1000.0)
+    await a.press(by.label("other"))
+    t.expect(a.model().opened == ["#nowhere"])
+}
+
+#test
+async fun the_table_of_contents_leads_to_its_headings() {
+    var a = page("[TOC]\n\n## Keys\n\nThe first.\n\n" + parts(4) + "## Keys\n\nThe second.\n\n" + parts(20))
+    // two headings of one text: each entry leads to its own
+    let entries = a.nodes().filter((n) => n.role == Role.Link && n.label == "Keys")
+    t.expect_eq(entries.map<str>((n) => n.value).join(" "), "#keys #keys-1")
+    let r = entries[1].rect
+    await a.send(Event.PointerButton(Button.Left, true, r.x + 3.0, r.y + 3.0))
+    await a.send(Event.PointerButton(Button.Left, false, r.x + 3.0, r.y + 3.0))
+    t.expect_eq(below_top(a, "Keys"), 10.0)
+    t.expect(a.exists(by.text("The second.")) && !a.exists(by.text("The first.")))
+}
+
+#test
+async fun a_page_opens_at_its_anchor() {
+    var a = page(parts(80), "part-40")
+    t.expect_eq(below_top(a, "Part 40"), 10.0)
+    // once: the reader scrolls away, a message doesn't bring it back
+    await a.scroll(by.id("page"), 0.0, -1000.0)
+    t.expect_eq(below_top(a, "Part 1"), 10.0)
+    a.post(.Count)
+    a.fresh()
+    t.expect_eq(below_top(a, "Part 1"), 10.0)
+    a.post(.Go("part-7"))
+    a.fresh()
+    t.expect_eq(below_top(a, "Part 7"), 10.0)
+    // a heading that isn't there moves nothing
+    a.post(.Go("part-700"))
+    a.fresh()
+    t.expect_eq(below_top(a, "Part 7"), 10.0)
+    // one near the end: as far as the page scrolls
+    a.post(.Go("part-80"))
+    a.fresh()
+    let last = below_top(a, "Part 80")
+    t.expect(last > 10.0 && last < 240.0, f"{last}")
+}
+
+// A program knows the heading before the page's text has arrived.
+#test
+async fun an_anchor_waits_for_the_text() {
+    var a = page("", "part-40")
+    t.expect_eq(a.count(by.role(Role.Text)), 0)
+    a.post(.Show(parts(80)))
+    a.fresh()
+    t.expect_eq(below_top(a, "Part 40"), 10.0)
+}
+
+// ---- a link's look -------------------------------------------------------------
+
+#test
+async fun a_link_looks_as_its_target_says() {
+    var a = page("See [[Home]], [[gone|the old page]] and [a site](https://example.org).")
+    a.fresh()
+    let th = light()
+    var glyphs: [str] = []
+    var lines = 0
+    for n in a.rt.nodes {
+        for op in n.pre {
+            match op {
+                Glyphs(g) => {
+                    let c = if g.color == th.color(.Danger) { "danger" } else if g.color == th.color(.Accent) { "accent" } else { "text" }
+                    glyphs.push(f"{g.text} {c}")
+                }
+                Fill(o, c) => {
+                    if c == th.color(.Danger) && o.rect.height < 3.0 {
+                        lines += 1
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    t.expect(glyphs.contains("Home accent"), glyphs.join(", "))
+    t.expect(glyphs.contains("the old page danger"), glyphs.join(", "))
+    t.expect(glyphs.contains("a site accent"), glyphs.join(", "))
+    // struck through and underlined
+    t.expect_eq(lines, 2)
+}
+
+#test
+async fun a_link_s_tooltip_shows_and_is_its_hint() {
+    var a = page("See [[Home]], [[gone|the old page]] and [a site](https://example.org).")
+    t.expect_eq(a.find(by.label("the old page")).hint, "gone names nothing")
+    t.expect_eq(a.find(by.label("Home")).hint, "")
+    await a.hover(by.label("the old page"))
+    t.expect(a.find(by.label("the old page")).hovered)
+    a.advance(600)
+    t.expect_eq(a.find(by.role(Role.Tooltip)).label, "gone names nothing")
+    await a.hover(by.label("Home"))
+    a.advance(600)
+    t.expect(!a.exists(by.role(Role.Tooltip)))
+    // a link with a tooltip is followed as any other, by its target alone
+    await a.press(by.label("the old page"))
+    await a.press(by.label("a site"))
+    t.expect(a.model().opened == ["gone", "https://example.org"])
+}
+
+// ---- the parse kept ---------------------------------------------------------------
+
+// A page whose parser reads another number each time it is asked: what it
+// shows says when it was asked.
+struct Counted {
+    source: str,
+    n: int,
+    shown: bool,
+}
+
+impl Model<Msg, ()> for Counted {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Show(s) => { self.source = s }
+            Go(_) => { self.shown = !self.shown }
+            _ => { self.n += 1 }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let n = self.n
+        let parse = (s: str) => {
+            var tree = page_tree(s)
+            tree.key = f"parse {n}"
+            return tree
+        }
+        return vstack {
+            text(f"{self.n} messages")
+            if self.shown {
+                view_of(Kind.Rich(RichPart.Page(PageSpec { source: self.source, parse: parse, make: (tree, went, go) => text(tree.key) }), []))
+            }
+        }
+    }
+}
+
+#test
+async fun a_source_is_parsed_once() {
+    var a = ui.test(Counted { source: "a", n: 0, shown: true }, ())
+    a.fresh()
+    a.post(.Count)
+    a.fresh()
+    a.post(.Count)
+    a.fresh()
+    t.expect(a.exists(by.text("2 messages")) && a.exists(by.text("parse 0")), a.tree())
+    // another source is parsed
+    a.post(.Show("b"))
+    a.fresh()
+    t.expect(a.exists(by.text("parse 2")), a.tree())
+    // a page that was gone keeps nothing
+    let kept = a.rt.ui.kept_elements().len()
+    a.post(.Go(""))
+    a.fresh()
+    t.expect_eq(a.rt.ui.kept_elements().len(), kept - 1)
+}
+
+// ---- the rows ------------------------------------------------------------------
+
+// Each line of the text built, with where it stands.
+fun lines_of(app: TestApp<Page, Msg, ()>) -> [str] {
+    var a = app
+    return a.nodes().filter((n) => n.role == Role.Text).map<str>((n) => f"{n.label} {n.rect.y}")
+}
+
+#test
+async fun rows_measured_above_the_view_move_nothing_in_it() {
+    var a = page(parts(80), "part-40")
+    var y = below_top(a, "Part 40")
+    // up by a notch at a time, into rows never built, a third as high as
+    // estimated: what shows moves by the notch alone
+    for i in 0..12 {
+        await a.scroll(by.id("page"), 0.0, -0.25)
+        let now = below_top(a, "Part 40")
+        t.expect_eq(now, y + 10.0)
+        y = now
+    }
+}
+
+// The page `parts(80)` read down to where part 12 is at the top: each row
+// above measured, a third as high as estimated.
+async fun read_down() -> TestApp<Page, Msg, ()> {
+    var a = page(parts(80))
+    for i in 0..60 {
+        if a.exists(by.text("Part 12")) && below_top(a, "Part 12") < 40.0 {
+            break
+        }
+        await a.scroll(by.id("page"), 0.0, 0.5)
+        a.fresh()
+    }
+    return a
+}
+
+#test
+async fun a_resized_page_keeps_its_top_row() {
+    var a = await read_down()
+    await a.send(Event.Resize(200, 240, 1.0))
+    a.fresh()
+    let top = below_top(a, "Part 12")
+    t.expect(a.exists(by.text("Part 12")) && top >= -20.0 && top < 60.0, f"{top}")
+}
+
+// Edited while it is read (an editor beside it): the rows shown stay.
+#test
+async fun another_source_keeps_the_row_at_the_top() {
+    var a = await read_down()
+    let before = below_top(a, "Part 12")
+    a.post(.Show(parts(80) + "A line more.\n"))
+    a.fresh()
+    // (as far into the row at the top, on whole points)
+    let after = below_top(a, "Part 12")
+    t.expect((after - before).abs() <= 1.0, f"{before}, then {after}")
+}
+
+// The last rows higher than estimated: the end is what a page's end shows.
+#test
+async fun the_end_key_shows_the_end() {
+    var sb = StringBuilder()
+    for i in 1..41 {
+        sb.append(f"> {"a quote of many words ".repeat(12)} {i}.\n\n")
+    }
+    var a = page(sb.build())
+    await a.press(by.role(Role.ScrollView))
+    await a.key(.End)
+    let last = a.nodes().filter((n) => n.role == Role.Text)[^1]
+    t.expect(last.label.ends_with(" 40."), last.label)
+    let bottom = a.find(by.id("page")).rect.max_y()
+    t.expect_eq(bottom - last.rect.max_y(), 4.0)
+}

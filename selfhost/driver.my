@@ -102,9 +102,10 @@ pub struct Compiled { asm: str, imports: [(str, [str])], sources: [str], warning
 
 // Type-check `file`, then generate its assembly for `target` (`debug`: with DWARF
 // debug information, MYLA-71, MYLA-66; `checked`: integer overflow traps,
-// D175). A target the compiler doesn't build for yet is refused first. An
+// D175; `quotes`: a runtime error shows its source line, `quote_sources`).
+// A target the compiler doesn't build for yet is refused first. An
 // error comes after the warnings found before it, as they are printed.
-pub fun compile_program(entry: str, given: LoadOptions, debug: bool, checked: bool, target: Target) -> Result<Compiled, str> {
+pub fun compile_program(entry: str, given: LoadOptions, debug: bool, checked: bool, quotes: bool, target: Target) -> Result<Compiled, str> {
     let refused = unsupported(target)
     if refused != "" { return Err("myla: " + refused) }
     let (file, opts) = own_library(entry, given)
@@ -116,6 +117,7 @@ pub fun compile_program(entry: str, given: LoadOptions, debug: bool, checked: bo
     g.set_target(target)
     g.checked = checked
     g.set_sources(ch.prog.spans, ch.prog.next_id)
+    if quotes { g.quote_sources(own_lines(ch.prog)) }
     if debug { g.enable_debug_info(read_gdb_script(opts.stdlib_root)) }
     let asm = g.generate()
     if g.refused.len() > 0 { return Err(after_warnings(warnings, render(type_errors(ch.prog, g.refused)))) }
@@ -125,6 +127,17 @@ pub fun compile_program(entry: str, given: LoadOptions, debug: bool, checked: bo
     }
     for m in ch.prog.manifests { sources.push(m) }
     return Ok(Compiled { asm: asm, imports: g.windows_imports(), sources: sources, warnings: warnings })
+}
+
+// The lines of each file of `prog` but the library's the tools carry.
+fun own_lines(prog: Loaded) -> [str: [str]] {
+    var out: [str: [str]] = [:]
+    for sp in prog.spans {
+        if is_embedded(sp.path) || out.contains(sp.path) { continue }
+        // (a file gone since it was loaded shows no line)
+        if let Ok(text) = read_to_string(sp.path) { out[sp.path] = text.strip_prefix("\u{feff}").unwrap_or(text).lines() }
+    }
+    return out
 }
 
 // The error `e` printed after the warnings `ws`, as one text.
@@ -350,7 +363,7 @@ pub fun harnessed_tests(hf: Harnessed, sel: TestOptions, target: Target) -> Resu
     if hf.entry != hf.file { nopts.overrides[copy_key(hf.entry, hf.opts.stdlib_root, target.copies)] = h.source }
     else { nopts.overrides[hf.file] = h.source }
     // built checked: overflow traps under `myla test`, natively too (D175)
-    let built = match compile_program(hf.entry, nopts, false, true, target) {
+    let built = match compile_program(hf.entry, nopts, false, true, false, target) {
         // (the file's warnings are told already)
         Ok(c) => link_program(c, out, target, Names.Symbols) == 0,
         Err(e) => {
@@ -851,7 +864,7 @@ fun build_step(argv: [str], label: str, target: Target, needs: str) -> bool {
 // (`--checked`, D175). `names`: the names the program carries, `-g`'s debug
 // information among them.
 pub fun cmd_build(file: str, output: str, opts: LoadOptions, names: Names, checked: bool, target: Target) -> int32 {
-    let c = match compile_program(file, opts, names == Names.Debug, checked, target) {
+    let c = match compile_program(file, opts, names == Names.Debug, checked, false, target) {
         Ok(c) => c,
         Err(e) => {
             eprintln(e)

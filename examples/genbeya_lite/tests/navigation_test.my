@@ -162,8 +162,8 @@ async fun back_and_forward_walk_the_places() {
     await t.key(Key.Right, alt)
     await t.key(Key.Right, alt)
     await t.settle()
-    assert(t.model().place() == Place.Wiki("Home") && t.model().sidebar.section == sidebar.Section.Wiki)
+    assert(t.model().place() == Place.Wiki("Home", "") && t.model().sidebar.section == sidebar.Section.Wiki)
     // nothing further ahead
     await t.key(Key.Right, alt)
-    assert(t.model().place() == Place.Wiki("Home"))
+    assert(t.model().place() == Place.Wiki("Home", ""))
 }

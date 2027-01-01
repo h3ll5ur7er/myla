@@ -10,7 +10,7 @@ An attribute is a note to the tools, written as `#name` on the line above a decl
 | --- | --- | --- |
 | `#test(args)[expected]` | a function or method | a test case: called with `args`, it must return `expected` |
 | `#test` | a function without parameters | a test function: it passes when it returns |
-| `#derive(Eq, Hash, Json, Toml)` | a struct or enum | writes these traits ([[Language/Methods-and-traits#derived-traits]]) |
+| `#derive(Eq, Hash, Ord, Json, Toml)` | a struct or enum | writes these traits ([[Language/Methods-and-traits#derived-traits]]) |
 | `#main` | a function without parameters | the program starts here instead of at `main` |
 | `#allow(name)` | a function, method or `impl` | silences a [warning](#warnings-and-allow) |
 | `#track_caller` | a function or method | its errors point at [the line that called it](#track_caller) |
@@ -202,7 +202,7 @@ fun main() {
 // myla 40
 ```
 
-A `const` is a named value for the whole file, or for others with `pub`. Its type is required. It must be a number, `bool`, `char` or `str` that can be computed before the program runs, from literals, other constants and operators. Lists, structs and function calls don't work; write a function that returns the value.
+A `const` is a named value for the whole file, or for others with `pub`. Its type is required. It must be a number, `bool`, `char` or `str` that can be computed before the program runs, from literals, other constants and operators. Lists, structs and function calls don't work; write a function that returns the value. A number that doesn't fit the type, a division by zero and a shift by the type's width or more are errors when the program is checked.
 
 There are no global variables. Pass values as arguments, or keep them in a struct.
 

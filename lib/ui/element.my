@@ -10,6 +10,7 @@ import std.hash as hash
 from .view import View, Kind, Env, ButtonState, Mod, env_inside, view_of, vstack, hstack, text, rectangle, group, for_each, with_env, button, no_action, env
 from .theme import light, Color
 from .richtext import Span
+from .markdown import PageTree
 from .scroll import ScrollWorld, scroll_world
 from .overlay import OverlayWorld, overlay_world
 from std.data.json import Json
@@ -60,11 +61,14 @@ pub struct Matcher {
     // a catalog is made once, when a message of its domain is first shown
     // in its locale, MYLA-1635)
     priv cats: [str: Catalog],
+    // the Markdown pages' trees by their element (lent by the runtime: a
+    // source is parsed once, MYLA-1366)
+    priv pages: [int: PageTree],
 }
 
 pub fun matcher(next: int, marks: Marks) -> Matcher {
     return Matcher { next: next, gone: [], marks: marks, wake: 9223372036854775807, scroll: scroll_world(), overlay: overlay_world(),
-                     slots: [:], slot_queue: None, locals: [:], cats: [:] }
+                     slots: [:], slot_queue: None, locals: [:], cats: [:], pages: [:] }
 }
 
 // The children of a container with groups joined into it: a group's
@@ -139,6 +143,7 @@ fun mod_fp(h: Hasher, m: Mod) -> Hasher {
         Locale(tags) => h.add_u64(25u64).add_str(tags.join(","))
         Messages(d, _) => h.add_u64(26u64).add_str(d)
         Baseline(n) => h.add_u64(27u64).add_i32(n)
+        Bold(on) => h.add_u64(28u64).add_bool(on)
         // no size changes with these
         Animation(_, _) | Transition(_, _) => h
     }
@@ -171,18 +176,16 @@ fun layout_fp(v: View) -> uint64 {
                 Para(sp) => { h = spans_fp(h, sp.spans) }
                 LinkPart(a, b) => { h = h.add_i32(a).add_i32(b) }
                 Rows(rs) => { h = h.add_i32(rs.count).add_str(rs.key).add_i32(rs.spacing) }
+                // the key says what every cell holds, the cells of this row
+                // are its children
                 Cells(t, row) => {
                     h = h.add_str(t.key).add_i32(row).add_i32(t.aligns.len())
                     for a in t.aligns {
                         h = h.add_i32(a)
                     }
-                    for cells in t.cells {
-                        h = h.add_i32(cells.len())
-                        for c in cells {
-                            h = spans_fp(h, c)
-                        }
-                    }
                 }
+                // its size is its child's
+                Page(_) => {}
             }
         }
         _ => {}
@@ -360,7 +363,7 @@ impl Matcher {
                 let label = self.said_made(given_label, inside)
                 v.kind = Kind.Button(label, a, look)
                 let st = ButtonState { label: label, pressed: self.marks.pressed == eid, hovered: self.marks.hovered == eid,
-                                       focused: self.marks.focused == eid, enabled: !inside.disabled }
+                                       focused: self.marks.focused == eid || self.overlay.pick == eid, enabled: !inside.disabled }
                 let f = inside.button_style
                 v = v.with_children([f(st)])
             }

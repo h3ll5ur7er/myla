@@ -74,6 +74,7 @@ async fun main() {
 | `system_frame(yes: bool = true)` | leaves the window's frame in the system's colours instead of the theme's |
 | `title_bar(t: TitleBar)` | who draws the [title bar](#your-own-title-bar): `.System`, `.Drawn` or `.Own` |
 | `font_family(name: str)`, `font_file(path: str)`, `typeface(tf: Typeface)`, `face(f: Font, bold: Option<Font> = None)` | the [font](#fonts) |
+| `named_font(name: str, tf: Typeface)`, `font_folders(folders: [str])` | a font your [theme](#themes) names; where [missing characters and named fonts](#characters-the-font-lacks) are looked for |
 | `motion(m: MotionSetting)` | whether animations run: `.Full`, else each change is at its end at once |
 | `locale(tag: str)`, `messages(domain, make)` | the [language](#translation) |
 | `bridge(f, listening: bool = false)` | an accessibility service of your own |
@@ -347,6 +348,7 @@ view status(ok: bool) {
 | --- | --- |
 | `foreground(c: Color)` | the colour of text and shapes inside |
 | `font(f: Font)` | the size and weight of text inside |
+| `bold(yes: bool = true)` | bold text inside, or with `false` none |
 | `line_limit(n: int)` | at most `n` lines; more is cut with `…` |
 | `background(c: Color)`, `border(c: Color, width: int = 1)` | a colour behind, a line around |
 | `corner_radius(r: int)` | round corners |
@@ -356,7 +358,7 @@ view status(ok: bool) {
 
 **`Color`** names a role, so that it fits light and dark [themes](#themes): `Text`, `SecondaryText`, `Accent`, `OnAccent` (text on the accent colour), `Window`, `Surface` (cards), `Control`, `Border`, `Separator`, `Danger`, `Success`, `Shadow`, `Clear` (nothing). `Rgb(r, g, b)` and `Rgba(r, g, b, a)` are fixed colours, 0 to 255 each.
 
-**`Font`** names a role too: `LargeTitle`, `Title`, `Headline`, `Body`, `Callout`, `Caption`, or `Size(points)`.
+**`Font`** names a role too: `LargeTitle`, `Title`, `Headline`, `Body`, `Callout`, `Caption`, or `Size(points)`. A `Headline` is as large as the `Body` and bold; the others are regular, unless you write `.bold()` or your [theme](#themes) says otherwise.
 
 ### Text with several styles
 
@@ -377,13 +379,68 @@ view hint() {
 }
 ```
 
-The methods of a `Span`: `bold()`, `italic()`, `underline()`, `strike()`, `monospaced()`, `code()`, `font(f: Font)`, `color(c: Color)`, `background(c: Color)`, `link(target: str)`. A click on a link fires `on_link(target)`.
+The methods of a `Span`: `bold()`, `italic()`, `underline()`, `strike()`, `monospaced()`, `code()`, `font(f: Font)`, `color(c: Color)`, `background(c: Color)`, `link(target: str, look: LinkLook)`. A click on a link fires `on_link(target)`.
+
+The look of a link can be left out: it is then in the accent colour. `link_look()` makes one, and its methods change it: `color(c: Color)`, `strike()`, and `tooltip(text)` (a `str` or a message), shown when the pointer rests on the link and read by a screen reader.
+
+```myla
+from ui import View, rich_text, span, link_look
+
+view broken() {
+    body {
+        rich_text([
+            span("See "),
+            span("the old page").link("old", link_look().color(.SecondaryText).strike().tooltip("This page is gone")),
+        ])
+    }
+}
+```
 
 The user can select and copy rich text. `.selectable(false)` switches that off; `.selectable()` on a plain `text` switches it on.
 
 ### Markdown
 
-`markdown(source: str, on_link: (str) -> Action, on_tick: (int) -> Action) -> View` shows a whole page that scrolls: headings, lists, tables, code, quotes, links. A click on a link fires `on_link(target)`; a click on a task box (`- [ ]`) fires `on_tick(line)`, with the number of its line. Both can be left out.
+`markdown(source: str, on_link: (str) -> Action, on_tick: (int) -> Action, link_style: (str) -> LinkLook, anchor: str) -> View` shows a whole page that scrolls: headings, lists, tables, code, quotes, links. Everything but the source can be left out.
+
+- A click on a link fires `on_link(target)`; a click on a task box (`- [ ]`) fires `on_tick(line)`, with the number of its line.
+- A link to a heading of the page scrolls to it by itself, and `on_link` isn't called: `[the keys](#the-keys)`, `[[#The keys]]` and the links of `[TOC]`. The heading's name after `#` is its text in lower case, with `-` for each space and without other punctuation; a second heading with the same text gets `-1`, a third `-2`. `on_link` gets a `#` target that names no heading.
+- `[[target]]` and `[[target|text]]` are links to `target`.
+- `link_style(target)` says how a link looks, as a `LinkLook`.
+- `anchor` is the name of a heading to scroll to, without the `#`, for opening a page at a section. The page goes there each time `anchor` changes, so the reader can scroll away afterwards.
+
+```myla
+import ui
+from ui import by, Model, Context, Job, View, LinkLook, link_look, markdown
+
+struct Guide {
+    opened: str,
+}
+
+fun look(target: str) -> LinkLook {
+    return if target.contains("://") { link_look().tooltip(target) } else { link_look() }
+}
+
+impl Model<str, ()> for Guide {
+    fun update(var self, msg: str, cx: Context<str, ()>) -> [Job] {
+        self.opened = msg
+        return []
+    }
+
+    fun body(self, cx: Context<str, ()>) -> View {
+        let source = "# Guide\n\nSee [the site](https://example.org).\n\n## Keys\n\nEnter saves."
+        return markdown(source, on_link: (target) => cx.send(target), link_style: look, anchor: "keys")
+    }
+}
+
+#main
+async fun main() {
+    var app = ui.test(Guide { opened: "" }, ())
+    await app.press(by.label("the site"))
+    print(app.model().opened)
+}
+// output:
+// https://example.org
+```
 
 `parse_markdown(source: str) -> [Block]` gives the page as data: a `Block` is `Heading(level, inlines)`, `Para(inlines)`, `Code(language, lines)`, `Quote(blocks)`, `List(ordered, start, items)`, `Rule`, `Table(aligns, rows)`, `Html(lines)` or `Toc`; an `Inline` is `Text`, `Emph`, `Strong`, `Strike`, `Code`, `Link` or `Wiki`; an `Item` of a list has `task`, `line` and `blocks`.
 
@@ -391,7 +448,7 @@ The user can select and copy rich text. `.selectable(false)` switches that off; 
 
 `measured_rows(count: int, key: str, estimate: (int, float) -> float, build: (int) -> View, spacing: int = 0) -> View` scrolls through `count` rows of any height and builds only those in sight. `estimate(i, width)` guesses the height of a row that wasn't built yet. A new `key` means "other rows".
 
-To let the user select text across such rows, use, from `ui.richtext`, `document_rows(count, key, estimate, build, doc: DocText)`, which works the same way, and make the paragraphs with `paragraph_at(spans, on_link, row: int, para: int)`. A `DocText` gives the text of each row (`count`, and `paras(i)`: pairs of separator and text). A `TextPos` is a place in such a document (`row`, `para`, `at`), made by `text_pos`; `pos_less` compares two; `doc_between(d, a, b, limit)` gives the text between them.
+To let the user select text across such rows, use, from `ui.richtext`, `document_rows(count, key, estimate, build, doc: DocText, go: [(str, int)])`, which works the same way (`go` can be left out: each entry is a name and a row, and the row is brought to the top each time the name changes), and make the paragraphs with `paragraph_at(spans, on_link, row: int, para: int)`. A `DocText` gives the text of each row (`count`, and `paras(i)`: pairs of separator and text). A `TextPos` is a place in such a document (`row`, `para`, `at`), made by `text_pos`; `pos_less` compares two; `doc_between(d, a, b, limit)` gives the text between them.
 
 ## Buttons and other controls
 
@@ -427,6 +484,8 @@ view settings() {
 | `picker(label, b: Binding<T>, choices: [T], title: (T) -> str)` | one of several choices |
 | `progress(value: float, label = "")` | how much is done, 0.0 to 1.0 |
 | `progress_indeterminate(label = "")` | "busy", when nobody knows how long |
+| `disclosure(title, open: bool = false) { … }` | a title that shows and hides the views in its block |
+| `disclosure_view(label: View, open: Binding<bool>) { … }` | the same with any view as its label; your program says whether it is open |
 
 | Modifier | Does |
 | --- | --- |
@@ -437,7 +496,28 @@ view settings() {
 | `cursor(c: Cursor)` | the shape of the mouse pointer over it |
 | `tooltip(text)` | a hint that appears when the pointer rests on it |
 
-A picker with many choices is better as a menu: `.picker_style(menu_picker)`. To change how a control looks, see [Your own look](#your-own-look).
+A disclosure remembers by itself whether it is open:
+
+```myla
+from ui import View, vstack, text, toggle, disclosure
+
+view advanced() {
+    state logs = false
+
+    body {
+        vstack(alignment: .Leading) {
+            text("Network")
+            disclosure("Advanced") {
+                toggle("Write a log", $logs)
+            }
+        }
+    }
+}
+```
+
+While it is closed the views inside don't exist, so they forget what they kept for themselves.
+
+A picker with many choices is better as a menu: `.picker_style(menu_picker)`. The menu opens over the picker, with the chosen entry where the picker shows it. To change how a control looks, see [Your own look](#your-own-look).
 
 ## Text input
 
@@ -517,6 +597,38 @@ view people(all: [Person]) {
 | `scroll_to(id: str)` | brings the row with this key into sight |
 
 Tab goes from the controls of one row to those of the next, also to rows that aren't in sight yet. Pressing a row of several chosen ones and dragging it leaves all of them chosen, so your program can move them together.
+
+In a list whose rows can be chosen, typing chooses too: the next row whose first text starts with the letters, as in a file manager. Letters typed within a second belong together. Where a row's first text isn't its name, say the name with `.accessibility_label(name)`.
+
+### Lists in sections
+
+`sections` is a list whose rows come in groups, each under a header:
+
+```myla
+from ui import View, sections, section_header, text
+
+struct Mail { id: int, subject: str }
+struct Day { date: str, name: str, mails: [Mail] }
+
+view inbox(days: [Day]) {
+    state chosen = ""
+
+    body {
+        sections(days, (d) => d.date, (d) => d.mails, (m) => m.id, (d) => section_header(d.name)) { (m) =>
+            text(m.subject)
+        }
+        .selection($chosen)
+    }
+}
+```
+
+`sections(groups: [G], id: (G) -> H, items: (G) -> [T], key: (T) -> K, header: (G) -> View, row: (T) -> View) -> View` takes the groups, what names a group, its items, and then what `list` takes, with the header's view before the row's. `section_header(title)` is the usual header; any view will do.
+
+- A header can't be chosen, and the arrow keys and letters pass over it. A group without items shows its header.
+- The header of the group at the top stays there while its rows scroll by, until the next one takes its place. `.sticky_headers(false)` turns that off.
+- The modifiers of a list work. A header is as high as the rows; with `row_height(estimated:)` it has its own height.
+- `.scroll_to("section:" + id)` brings a group's header into sight.
+- `.reorderable_in_sections(on_move: (str, str, int) -> Action, kind: str = "row")` lets the user drag rows from group to group: `on_move(key, section, index)` gives the row, the group's id as text and the place in the group. (`index` of `reorderable` counts through all groups, so it can't tell the end of one from the start of the next.)
 
 ### Grids of many cells
 
@@ -599,10 +711,11 @@ view file_menu() {
 | --- | --- |
 | `menu_button(label) { … }` | a button that opens a menu |
 | `.context_menu() { … }` | a menu for a secondary click on the view (also the menu key, or shift+F10) |
+| `.context_menu_of(() => [ … ])` | the same, its entries made only when it opens: for the rows of a long list. The keys of its entries are shown, but work only if a [shortcut](#keys-and-commands) says so too |
 | `item(title, action: Action)` | an entry; `.checked(yes)` puts a check mark before it, `.disabled()` fades it |
 | `separator()`, `submenu(title) { … }` | a line; an entry that opens another menu |
 
-A menu that is longer than the window scrolls.
+A menu that is longer than the window scrolls. A submenu stays open while the pointer is on its way to it, also across other entries.
 
 ### Dialogs
 
@@ -628,13 +741,43 @@ view asking_delete(delete: Action) {
 | --- | --- |
 | `alert(title, message, is_presented: Binding<bool>) { … }` | a question with buttons, one under the other when they don't fit side by side; without any, an OK |
 | `dialog(is_presented: Binding<bool>) { … }`, `sheet(is_presented: Binding<bool>) { … }` | anything in the middle, or at the top, of the window; nothing else can be used meanwhile |
-| `popover(is_presented: Binding<bool>, placement: Placement = .Below) { … }` | something beside the view; a click elsewhere closes it |
+| `popover(is_presented: Binding<bool>, placement: Placement = .Below, takes_focus: bool = true) { … }` | something beside the view; a click elsewhere closes it |
 
-`alert_button(title, action: Action, role: ButtonRole = .Normal) -> AlertButton`: `Default` is pressed by Enter, `Cancel` by Escape, `Destructive` is red. `Placement` is `Below`, `Above`, `Leading`, `Trailing`, `Center` or `Top`.
+`alert_button(title, action: Action, role: ButtonRole = .Normal) -> AlertButton`: `Default` is pressed by Enter, `Cancel` by Escape, `Destructive` is red. `Placement` is `Below`, `Above`, `Leading`, `Trailing`, `Over` (on the view itself), `Center` or `Top`.
+
+A popover takes the keyboard when it opens. With `takes_focus: false` the text field it belongs to keeps it, so you can offer suggestions while someone types:
+
+```myla
+from ui import View, Binding, text_field, item, vstack
+
+view fruit_field(all: [str]) {
+    state name = ""
+    state shut = false
+
+    body {
+        let found = all.filter((x) => name.len() > 0 && x.starts_with(name))
+        text_field("Fruit", Binding { value: name, set: (s) => action { name = s; shut = false } })
+            .popover(is_presented: Binding { value: found.len() > 0 && !shut, set: (open) => action { shut = !open } }, takes_focus: false) {
+                vstack(spacing: 0) {
+                    for x in found { item(x) { name = x; shut = true } }
+                }
+            }
+    }
+}
+```
+
+Up and Down pick one of the buttons or items in it, Enter takes the one picked, Escape closes it. While none is picked, Enter does what it does in the field. A click elsewhere closes it and also does what it does there.
 
 ### Keys and commands
 
 `.shortcut(chord: str, action: Action)` on any view reacts to keys while the view is there. A chord is written `ctrl+s`, `ctrl+shift+p`, `f2`, `alt+enter`; `cmd+` is the platform's usual one (ctrl on Linux and Windows). A text field keeps the keys it needs itself.
+
+`.focused_shortcut(chord: str, action: Action)` is the same, but the keys work only while the focus is inside the view, and before the same keys of any other view. So a field can have an Escape of its own, also in a dialog, which Escape would close otherwise:
+
+```myla fragment
+text_field("Title", $draft)
+    .focused_shortcut("escape") { editing = false }
+```
 
 A `Command` is something your program can do, with a name and keys. One list of them serves as shortcuts, menu and search:
 
@@ -793,8 +936,9 @@ view board(open: [str], close: (str) -> Action) {
 | `draggable(kind: str, text: str)` | the view can be dragged; `kind` says what sort of thing it is, `text` which one |
 | `drop_target(accepts: (DragPayload) -> bool, on_drop: (DragPayload, DropInfo) -> Action)` | the view takes what `accepts` agrees to |
 | `reorderable(on_move, kind: str = "row")` | on a [list](#lists): its rows can be moved |
+| `reorderable_in_sections(on_move, kind: str = "row")` | on a [list in sections](#lists-in-sections): its rows can be moved, also to another section |
 
-A `DragPayload` has `kind` and `text`. A `DropInfo` has `x` and `y`, where it was dropped, and `index`, the place among the rows of a list in the target (-1 without one). It works from the keyboard too: Space picks up, the arrows choose, Space drops, Escape cancels.
+A `DragPayload` has `kind` and `text`. A `DropInfo` has `x` and `y`, where it was dropped, and `index`, the place among the rows of a list in the target (-1 without one). If that list has sections, `section` is the id of the one it was dropped in and `index` the place there. It works from the keyboard too: Space picks up, the arrows choose, Space drops, Escape cancels.
 
 For a look of your own while dragging, use `drag_source(kind, text, look: (DragState) -> View)` and `drop_zone(accepts, on_drop, look: (DropState) -> View)`. A `DragState` has `dragging`, `lifted` (the picture under the pointer) and `focused`; a `DropState` `active`, `over`, `accepts`, `index` and `payload` (what is being dragged), so that a target can say why it doesn't take it. The usual looks are `dimmed_while_dragged(v, s)` and `ringed_while_over(v, s)`. `drag_payload(kind, text)` makes a payload.
 
@@ -829,14 +973,16 @@ fun main() {
 | --- | --- |
 | `colors: Colors` | a text such as `#b0261c` for each role: `window`, `surface`, `control`, `text`, `secondary_text`, `accent`, `on_accent`, `border`, `separator`, `danger`, `success`, `shadow` |
 | `text: TextStyles` | sizes in points: `large_title`, `title`, `headline`, `body`, `callout`, `caption`; and `line_height`, a percentage |
+| `weight: Weights` | how heavy each of these six is: 400 is regular, and from 600 on it is bold |
+| `family: Families` | the font families `text` and `code` by name, see [Fonts](#fonts); `""` for the window's own |
 | `spacing: Spacing` | `xs`, `s`, `m`, `l`, `xl` |
 | `radius: Radii` | round corners: `control`, `card` |
 | `control: ControlSizes` | `padding_h`, `padding_v`, `min_height`, `field_width` |
 
 | Function or method | Gives |
 | --- | --- |
-| `theme_to_toml(t: Theme) -> str`, `theme_from_toml(text: str) -> Result<Theme, str>` | as TOML, and back; every key must be there |
-| `t.color(c: Color)`, `t.size_of(f: Font) -> int` | what a role is in this theme: a colour of [[Language/Standard-library/Image]], a size |
+| `theme_to_toml(t: Theme) -> str`, `theme_from_toml(text: str) -> Result<Theme, str>` | as TOML, and back; every key must be there, but the tables `[weight]` and `[family]` may be left out |
+| `t.color(c: Color)`, `t.size_of(f: Font) -> int`, `t.weight_of(f: Font) -> int` | what a role is in this theme: a colour of [[Language/Standard-library/Image]], a size, a weight |
 | `hex(s: str)` | the colour of a text such as `#b0261c`; magenta for a mistake |
 
 The window's frame gets the theme's colours where the system allows it (`frame_colors_of(t)` says which). To draw the title bar as well, see [Your own title bar](#your-own-title-bar).
@@ -847,7 +993,9 @@ The window's frame gets the theme's colours where the system allows it (`frame_c
 
 A size that must hold text should come from the font: `e.text_height(f: Font = .Body, lines: int = 1) -> int` and `e.text_width(s: str, f: Font = .Body) -> int` measure it in points.
 
-(Its other fields are for the library: `face`, `faces`, `button_style`, `styles`, `axis`, `hidden`, `now`, `edit`.)
+`e.is_bold(f: Font) -> bool` says whether text of a style is bold there.
+
+(Its other fields are for the library: `face`, `faces`, `code`, `bold`, `button_style`, `styles`, `axis`, `hidden`, `now`, `edit`.)
 
 ## Fonts
 
@@ -861,11 +1009,40 @@ let file = ui.options().font_file("fonts/Mine.ttf")
 
 A name or file that isn't found leaves the font as it was.
 
+A [theme](#themes) can name one family for text and another for code: Markdown's code, `span(…).code()` and `.monospaced()`, and a monospaced editor. `"Myla Mono"` is always there. Other names are fonts that your program brings, or installed ones:
+
+```myla
+import ui
+from ui import light
+
+fun main() {
+    var t = light()
+    t.family.text = "Prose"
+    t.family.code = "Myla Mono"
+    let prose = ui.carried()      // in a real program: the font you bring
+    let o = ui.options().theme(t).named_font("Prose", prose)
+    print(o.theme.family.text)
+}
+// output:
+// Prose
+```
+
+### Characters the font lacks
+
+Myla Mono has no Japanese, Chinese, Korean or Hebrew letters. When a window shows such a character for the first time, the library looks for an installed font that has it, and draws the character with that font from then on. A program that never needs one doesn't look. For Chinese characters the window's [language](#translation) decides whether the Chinese, the Japanese or the Korean form is preferred.
+
+- **On a page** there are no installed fonts. Bring one: `ui.options().typeface(ui.carried().with_fallback([noto]))`, where `noto` is a font of [[Language/Standard-library/Font]]. The same works everywhere, and yours is asked first.
+- **In a test**, and in a window that isn't shown, nothing is looked for, so that it gives the same result on every computer. `font_folders(["tests/fonts"])` names folders to look in.
+- `ui.options().font_folders([])` switches the search off.
+- Only TrueType fonts can be used (`.ttf`, `.ttc`). A character that no font has shows as a box.
+- Hebrew and Arabic are drawn from left to right, so they can't be read as they should.
+
 | Item | Is |
 | --- | --- |
 | `Typeface` | a family: `regular`, `bold`, `italic`, `bold_italic` (each may be missing and is then imitated), `monospaced`, `ligatures` |
 | `typeface(regular, bold = None, italic = None, bold_italic = None, ligatures: [str] = ["calt"]) -> Typeface` | a family from fonts of [[Language/Standard-library/Font]] |
 | `carried() -> Typeface`, `carried_regular()` | the font that comes with the library; keep it, making it takes a moment. `myla_mono()` in `ui.mylamono` is the same |
+| `tf.with_fallback(faces: [Font]) -> Typeface` | the family with other fonts behind it, for the characters it lacks |
 | `file_typeface(path: str) -> Option<Typeface>` | the family in a file (in `ui.app`) |
 | `is_monospaced(f) -> bool` | whether all characters have the same width |
 | `tf.styled(bold: bool, italic: bool) -> Drawn` | the font of a family for a style, and what has to be imitated: `index` (0 regular, 1 bold, 2 italic, 3 bold italic), `strike`, `slant` |
@@ -913,7 +1090,11 @@ view choices() {
 | `picker_style(f)` | `PickerState`: `label`, `options`, `selected`, `choose` (an action for each) | `segmented_picker` (the default), `menu_picker` |
 | `progress_style(f)` | `ProgressState`: `label`, `fraction` (`None` when unknown), `phase` | `bar_progress` |
 | `link_style(f)` | `LinkState`: like a button's | `underlined_link` |
+| `disclosure_style(f)` | `DisclosureState`: like a button's and `open`; it draws the title, not the views under it | `standard_disclosure` |
 | `tab_style(f)` | `TabState`: `title`, `selected`, `hovered`, `pressed`, `focused` | `underlined_tab` |
+| `menu_item_style(f)` | `MenuItemState`: `label`, `shortcut` (its keys as text), `checked`, `checks` (whether entries here keep room for a check mark), `submenu`, `highlighted`, `enabled` | `standard_menu_item` |
+| `palette_row_style(f)` | the same, for a row of the command palette | `standard_menu_item` |
+| `panel_style(f)` | `PanelState`: `content`, `kind` (`PanelKind`: `Popover`, `Dialog`, `Sheet`, `Alert`, `Palette`, `Menu`) | `standard_panel` |
 
 Parts to build styles from:
 
@@ -922,7 +1103,7 @@ Parts to build styles from:
 | `focus_ring(v: View, focused: bool, radius: int)` | room for the ring that shows the focus, and the ring |
 | `faded(v: View, enabled: bool)` | the view, pale when it isn't enabled |
 | `track(fraction: float, filled: View, rest: View, thumb: View)` | the parts of a slider or a progress bar |
-| `mark(shape: MarkShape)` | a sign of lines: `Check`, `Minus`, `Plus`, `Cross`, `Square`, `Squares` |
+| `mark(shape: MarkShape)` | a sign of lines: `Check`, `Minus`, `Plus`, `Cross`, `Square`, `Squares`, `Right`, `Down` |
 
 Modifiers can be put into functions as well: `.through(f: (View) -> View)` applies one in a chain.
 
@@ -1161,7 +1342,8 @@ An action on an element goes to its middle, as a user's pointer would. If the po
 | Method | Does |
 | --- | --- |
 | `size(w: int, h: int)`, `scale(k: float)`, `theme(th: Theme)` | the driver with another window; 320 by 240 points unless you change it |
-| `face(f: Font, bold: Option<Font> = None)`, `font_file(path: str)`, `typeface(tf: Typeface)` | the driver with another [font](#fonts); a missing file fails the test |
+| `face(f: Font, bold: Option<Font> = None)`, `font_file(path: str)`, `typeface(tf: Typeface)` | the driver with another [font](#fonts); a missing file fails the test. `typeface(ui.carried())` tests what your users see |
+| `named_font(name: str, tf: Typeface)`, `font_folders(folders: [str])` | fonts for a theme's names and for [missing characters](#characters-the-font-lacks) |
 | `locale(tag: str)`, `messages(domain, make)`, `lang_tag() -> str` | its language |
 | `picture() -> Image8` | the window as a picture |
 | `expect_picture(path: str)` | compares it with a PNG; `path` starts at the folder of the test's file (`pictures/settings.png`), wherever you run the test from. When they differ, the test fails and writes `….new.png` and `….diff.png`. Run it with `MYLA_PIN_PICTURES=1` to accept the new picture, and with `myla test --native`, which is much faster |
@@ -1289,10 +1471,10 @@ Leave `ui.atspi` and `ui.uia` on in every program other people use: people who d
 | `ui.theme` | `Color`, `Font`, `Theme`, `light`, `dark`, `theme_from_toml`, `theme_to_toml` |
 | `ui.view` | `View`, `Action`, `Env`, `ButtonState`, `Role`, `AccessState`, `AccessAction`, `Live`, `ValueRange`, `Announcement`, `Axis`, `ImageFit`, `no_action`, `text`, `image`, the shapes, `spacer`, `divider`, `empty`, the stacks, `group`, `for_each`, `with_env`, `button`, `button_view`, `prominent`, `plain` |
 | `ui.controls` | the other controls, their states and styles, `label`, `link`, `mark`, `track`, `focus_ring`, `faded` |
-| `ui.scroll`, `ui.list`, `ui.containers` | `scroll_view`, `ScrollAxes`; `list`, `grid`, `grid_list`; `split`, `SplitKeep`, `tabs`, `tab`, `TabItem`, `TabState`, `underlined_tab`, `tree` |
+| `ui.scroll`, `ui.list`, `ui.containers` | `scroll_view`, `ScrollAxes`; `list`, `sections`, `section_header`, `grid`, `grid_list`; `split`, `SplitKeep`, `tabs`, `tab`, `TabItem`, `TabState`, `underlined_tab`, `tree` |
 | `ui.textfield`, `ui.textarea` | `caret_x`, `offset_at`, `BLINK_NS`; `text_editor`, `framed_editor`, `plain_editor`, `TextEditorState` |
-| `ui.richtext`, `ui.markdown` | `Span`, `span`, `rich_text`, `measured_rows`; `markdown`, `parse_markdown`, `Block`, `Inline`, `Item` |
-| `ui.overlay`, `ui.menu` | `Placement`, `ButtonRole`, `AlertButton`, `alert_button`, `TOOLTIP_NS`; `item`, `separator`, `submenu`, `menu_button`, `menu_picker`, `glyph`, `GlyphShape` |
+| `ui.richtext`, `ui.markdown` | `Span`, `span`, `LinkLook`, `link_look`, `rich_text`, `measured_rows`; `markdown`, `parse_markdown`, `Block`, `Inline`, `Item` |
+| `ui.overlay`, `ui.menu` | `Placement`, `ButtonRole`, `AlertButton`, `alert_button`, `TOOLTIP_NS`, `PanelKind`, `PanelState`, `standard_panel`; `item`, `separator`, `submenu`, `menu_button`, `menu_picker`, `glyph`, `GlyphShape`, `MenuItemState`, `standard_menu_item` |
 | `ui.shortcuts`, `ui.palette` | `Chord`, `Command`, `command`, `menu_from`, `parse_chord`, `chord_text`; `fuzzy_score` |
 | `ui.motion` | `Animation`, `Transition`, `Edge`, `MotionSetting`, `with_animation` |
 | `ui.binding`, `ui.local`, `ui.dnd` | `Binding`, `constant`; `local`; the types and functions of drag and drop |

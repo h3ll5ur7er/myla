@@ -5,6 +5,7 @@
 // 100,000 rows are measured_list_bench.my's (natively).
 
 import std.test as t
+import std.task as task
 from std.window import Event, Key, Modifiers, modifiers, no_modifiers
 import ui
 from ui.view import state_bit
@@ -266,6 +267,71 @@ async fun an_insert_above_keeps_what_is_shown() {
     app.rt.model = m
     app.rt.model_dirty = true
     t.expect(first_shown(app) == (eid, y))
+}
+
+struct Feed {
+    items: [Item],
+    // a permit for each key asked for
+    asked: task.Notifier,
+}
+
+impl Model<(), ()> for Feed {
+    fun update(var self, msg: (), cx: Context<(), ()>) -> [Job] {
+        return []
+    }
+
+    fun body(self, cx: Context<(), ()>) -> View {
+        let asked = self.asked
+        return list(self.items, (it) => {
+            asked.notify_one()
+            return it.id
+        }) { (it) => text(it.name).frame(height: height_of(it.id), alignment: .TopLeading) }
+            .row_height(estimated: 30)
+            .id("list")
+    }
+}
+
+// (MYLA-1446)
+#test
+async fun an_insert_above_finds_the_rows_without_every_key() {
+    let asked = task.notifier()
+    var app = ui.test(Feed { items: items(1000), asked: asked }, ()).size(200, 150)
+    await app.scroll(by.id("list"), 0.0, 25.0)
+    app.fresh()
+    let shown = app.nodes().filter((n) => n.role == Role.Row && n.rect.y < 150.0 && n.rect.max_y() > 0.0)
+    while await asked.wait_timeout(0) {}
+    // more than the rows near the view: found by their number
+    var m = app.rt.model
+    for i in 0..100 {
+        m.items.insert(0, Item { id: 5000 + i, name: f"New {i}" })
+    }
+    app.rt.model = m
+    app.rt.model_dirty = true
+    app.fresh()
+    var keys = 0
+    while await asked.wait_timeout(0) {
+        keys += 1
+    }
+    t.expect(keys < 100)
+    let after = app.nodes().filter((n) => n.role == Role.Row)
+    // the same rows where they were, a hundred further down the list
+    for a in shown {
+        for b in after {
+            if a.eid == b.eid {
+                t.expect_eq(b.rect.y, a.rect.y)
+                t.expect_eq(b.index, a.index + 100)
+            }
+        }
+    }
+    // (their elements kept, though none of them is where rows were built)
+    t.expect_eq(shown.filter((a) => after.any((b) => a.eid == b.eid)).len(), shown.len())
+    // up to the top: each row as high as it is, the first at the top
+    await app.scroll(by.id("list"), 0.0, -200.0)
+    app.fresh()
+    let top = app.nodes().filter((n) => n.role == Role.Row)
+    t.expect_eq(top[0].rect.y, 0.0)
+    t.expect_eq(top.map((n) => f"{n.rect.height:.0}").join(" "), top.map((n) => f"{height_of(5100 - n.index)}").join(" "))
+    asked.close()
 }
 
 // ---- drag-reorder -----------------------------------------------------------------

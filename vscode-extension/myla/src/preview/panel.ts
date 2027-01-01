@@ -7,6 +7,7 @@ import * as vscode from "vscode";
 import type { Toolchain, ToolMissing } from "../toolchain.ts";
 import { listPreviews } from "./client.ts";
 import { previewHtml } from "./html.ts";
+import { localesFor } from "./locales.ts";
 import { hasPreviewAttribute, lensesFromListing, scanPreviews, type PreviewLens } from "./lenses.ts";
 import type { FromPage, ThemeChoice, ToolbarState, ToPage } from "./messages.ts";
 import type { ThemeName } from "./protocol.ts";
@@ -45,6 +46,8 @@ class PreviewPanel {
   private session: PreviewSession | undefined;
   private toolbar: ToolbarState;
   private status: SessionStatus = { kind: "idle", hasPicture: false };
+  /** The pointer's shape, for a page made again. */
+  private cursor = "default";
   private readonly deps: PreviewDeps;
   private readonly onDispose: () => void;
 
@@ -103,6 +106,8 @@ class PreviewPanel {
         theme: themeOf(this.toolbar.themeChoice),
         size: this.toolbar.size ?? undefined,
         scale: this.toolbar.scale,
+        locale: this.toolbar.locale,
+        readClipboard: async () => vscode.env.clipboard.readText(),
         resolveCli: this.deps.resolveCli,
         stdlib: this.deps.stdlib(),
         font: this.deps.font(),
@@ -119,6 +124,11 @@ class PreviewPanel {
           this.toolbar.previews = h.previews;
           this.postToolbar();
         },
+        cursor: (cursor) => {
+          this.cursor = cursor;
+          this.post({ type: "cursor", cursor });
+        },
+        copied: (text) => void vscode.env.clipboard.writeText(text),
         log: (line) => this.deps.output.appendLine(line),
       },
     );
@@ -136,6 +146,7 @@ class PreviewPanel {
         }
         this.postToolbar();
         this.post({ type: "status", status: this.status });
+        this.post({ type: "cursor", cursor: this.cursor });
         if (this.session) this.session.refresh();
         else this.start();
         return;
@@ -149,6 +160,11 @@ class PreviewPanel {
       case "theme":
         this.toolbar.themeChoice = m.choice;
         this.session?.setTheme(themeOf(m.choice));
+        this.postToolbar();
+        return;
+      case "locale":
+        this.toolbar.locale = m.locale;
+        this.session?.setLocale(m.locale);
         this.postToolbar();
         return;
       case "size":
@@ -281,6 +297,8 @@ export function registerPreview(context: vscode.ExtensionContext, deps: PreviewD
     previews: [],
     preview,
     themeChoice: config().get<ThemeChoice>("theme", "follow"),
+    locale: "",
+    locales: localesFor(file, deps.stdlib()),
     scale: 0, // the page's display decides, at "ready"
     size: null,
     ownSize: { width: 400, height: 300 },
@@ -333,7 +351,7 @@ export function registerPreview(context: vscode.ExtensionContext, deps: PreviewD
           panel.dispose();
           return;
         }
-        adopt(panel, { ...initialState(state.file, state.preview), themeChoice: state.themeChoice, scale: state.scale, size: state.size });
+        adopt(panel, { ...initialState(state.file, state.preview), themeChoice: state.themeChoice, locale: state.locale ?? "", scale: state.scale, size: state.size });
       },
     }),
     vscode.languages.registerCodeLensProvider({ language: "myla", scheme: "file" }, lenses),

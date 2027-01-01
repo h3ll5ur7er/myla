@@ -7,11 +7,12 @@ debounce), and its memory stays flat over hundreds of checks. They run against
 the cached tool build; `TestOneServer` holds the one scripts/bootstrap.sh
 makes (build/myla-lsp, by `gen_main`) to the same code (MYLA-2411).
 
-Where a test compares the server with the Python lexer or checker, their answers
-are recorded (`tests/burn/_golden.py`, MYLA-219).
+What the members in the examples resolve to is pinned (`tests/burn/_expected.py`,
+MYLA-1111).
 """
 from __future__ import annotations
 
+import glob
 import json
 import re
 import os
@@ -23,7 +24,7 @@ import unittest
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
-from ._golden import answered_or_recorded, golden, recorded_examples
+from ._expected import expected, missing_message, stray
 from ._native import CAN_BUILD_NATIVE, SKIP_REASON, linux_only, shown
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
@@ -152,7 +153,7 @@ class RobustnessScenarios(LspRequestHelpers):
         self.assertIn("get", labels)
 
     def test_completion_triggers_on_a_dot(self):
-        self.assertEqual(self.capabilities["completionProvider"].get("triggerCharacters"), ["."])
+        self.assertEqual(self.capabilities["completionProvider"].get("triggerCharacters"), [".", "#"])
 
     def test_added_workspace_folders_are_searched(self):
         self.assertTrue(self.capabilities["workspace"]["workspaceFolders"]["changeNotifications"])
@@ -1272,6 +1273,170 @@ class TypeScenarios(LspRequestHelpers):
         uri = self.open("import std.simd as simd\nfun main() {\n    var xs = [1]\n    xs.store(0, 1)\n}\n", "simds.my")
         self.assertIn("/std/simd.my", self.defn(uri, 3, 8)["uri"])
 
+    def hovers(self, uri, text):
+        """What hover shows at each name a `^` in a comment below it points
+        at, where the comment gives it: `// ^ let r: Rect`."""
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            m = re.match(r"\s*//\s*\^ (.*)", line)
+            if not m:
+                code = i
+            else:
+                with self.subTest(line=code, name=lines[code].strip()):
+                    self.assertEqual(self.hover(uri, code, line.index("^")), m.group(1))
+
+    def test_a_type_is_what_its_declaration_s_file_means(self):
+        # MYLA-2580: a type's name was looked up in the file that reads the
+        # signature, which may have none, or another type of that name
+        round_ = self.write("round.my", "pub struct Rect { radius: int }\nimpl Rect {\n    fun big(self) -> bool { return self.radius > 9 }\n}\n")
+        self.write("flat.my", "pub struct Rect { width: int }\nimpl Rect {\n    fun big(self) -> bool { return self.width > 9 }\n}\n")
+        lib = self.write("lib.my", "from .round import Rect\nimport .round as rd\npub enum Ev {\n    Key(Rect)\n    Focus\n}\n"
+                                   "pub struct Box<T> { rect: Rect, tag: T, other: rd.Rect }\n"
+                                   "pub fun rect() -> Rect { return Rect { radius: 1 } }\n"
+                                   "pub fun take() -> [Ev] { return [] }\n"
+                                   "pub fun boxed<T>(tag: T) -> Box<T> { return Box { rect: rect(), tag: tag, other: rect() } }\n"
+                                   "pub fun send(e: Ev) -> int { return 1 }\n")
+        text = ("from .flat import Rect\n"
+                "from .lib import rect, take, boxed, send\n"
+                "enum Other { Key(int) }\n"
+                "enum Third { Key(int) }\n"
+                "fun main() {\n"
+                "    let r = rect()\n"
+                "    //  ^ let r: Rect\n"
+                "    print(r.radius)\n"
+                "    //      ^ radius: int\n"
+                "    let b = boxed(\"x\")\n"
+                "    //  ^ let b: Box<str>\n"
+                "    let o = b.other.big()\n"
+                "    //  ^ let o: bool\n"
+                "    let mine = Rect { width: 1 }\n"
+                "    print(mine.big())\n"
+                "    for e in take() {\n"
+                "        match e {\n"
+                "            Key(k) => print(k.radius)\n"
+                "            Focus => print(send(.Focus))\n"
+                "        }\n"
+                "    }\n"
+                "}\n")
+        uri = self.open(text)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        self.hovers(uri, text)
+        lines = text.splitlines()
+        for line, what, path, at in ((7, "radius", round_, rng(0, 18, 24)), (11, "other", lib, rng(6, 40, 45)), (11, "big", round_, rng(2, 8, 11)),
+                                     (14, "big", self.root + "/flat.my", rng(2, 8, 11)), (17, "Key", lib, rng(3, 4, 7)),
+                                     (17, "radius", round_, rng(0, 18, 24)), (18, "Focus", lib, rng(4, 4, 9)), (18, ".Focus", lib, rng(4, 4, 9))):
+            with self.subTest(line=line, what=what):
+                self.assertEqual(self.defn(uri, line, lines[line].index(what) + what.count(".")), {"uri": _uri(path), "range": at})
+
+    def test_values_typed_by_their_context(self):
+        # MYLA-1291: a lambda's parameters by the function type the call
+        # expects, the variables of a loop over pairs, an `if`'s and a
+        # `match`'s value, a generic call's result by what its lambda gives
+        text = ("import std.iter as iter\n"
+                "struct Card { size: int, name: str, tags: [str] }\n"
+                "struct Pair<A, B> { left: A, right: B }\n"
+                "fun with<T, U>(x: T, f: (T) -> U) -> U { return f(x) }\n"
+                "fun cards() -> [Card] { return [] }\n"
+                "fun main() {\n"
+                "    let by_name: [str: [Card]] = [:]\n"
+                "    let sizes = cards().filter((c) => c.name != \"\").map((d) => d.size as int64)\n"
+                "    //                          ^ c: Card\n"
+                "    //                                                   ^ d: Card\n"
+                "    //  ^ let sizes: [int64]\n"
+                "    let sorted = cards().sorted_by((a, b) => a.size < b.size)\n"
+                "    //                                         ^ size: int\n"
+                "    for (key, group) in by_name.items() {\n"
+                "    //        ^ let group: [Card]\n"
+                "        for (i, card) in group.enumerate() {\n"
+                "        //      ^ let card: Card\n"
+                "            print(card.name)\n"
+                "            //         ^ name: str\n"
+                "        }\n"
+                "    }\n"
+                "    for (i, name) in cards().iter() |> iter.map((e) => e.name) |> iter.enumerate() {\n"
+                "    //                                           ^ e: Card\n"
+                "    //      ^ let name: str\n"
+                "        print(name.len() + i)\n"
+                "    }\n"
+                "    let one = if sizes.len() > 1 { cards()[0] } else { sorted[0] }\n"
+                "    //  ^ let one: Card\n"
+                "    let found = match cards().find((c) => c.size > 1) {\n"
+                "    //  ^ let found: [str]\n"
+                "        None => []\n"
+                "        Some(c) => {\n"
+                "            let tags = c.tags\n"
+                "            tags\n"
+                "        }\n"
+                "    }\n"
+                "    let deep = with(one, (o) => {\n"
+                "    //  ^ let deep: Pair<str, Card>\n"
+                "        if o.size > 1 { return Pair { left: \"\", right: o } }\n"
+                "        return Pair { left: o.name, right: o }\n"
+                "    })\n"
+                "    print(deep.right.name)\n"
+                "    //               ^ name: str\n"
+                "    let first = Some(one).map((c) => c.tags)\n"
+                "    //  ^ let first: Option<[str]>\n"
+                "    let total = cards().fold(0i64, (sum, c) => sum + c.size as int64)\n"
+                "    //  ^ let total: int64\n"
+                "    let names = [for c in cards() { c.name }]\n"
+                "    //  ^ let names: [str]\n"
+                "    let twice = [1.5, 2.5].map((x) => 2.0f32)\n"
+                "    //  ^ let twice: [float32]\n"
+                "    print(f\"{found.len()} {first.is_some()} {total} {names.len()} {twice.len()}\")\n"
+                "}\n")
+        uri = self.open(text)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        self.hovers(uri, text)
+
+    def test_types_that_grow_and_impls_of_themselves(self):
+        # a type's text doubles with each line here, and the impl's `next`
+        # asks for its own item: the server says nothing of them and goes on
+        # (20 lines: the checker, which runs after the server's own look,
+        # doubles its time with each and never ended with 60, MYLA-2630)
+        text = ("struct I { n: int }\nimpl<I: Iterator<T>, T> Iterator<T> for I {\n    fun next(var self) -> Option<T> { return None }\n}\n"
+                "fun main() {\n    let a0 = (1, 2)\n" + "".join(f"    let a{k + 1} = (a{k}, a{k})\n" for k in range(20))
+                + "    let it = I { n: 1 }\n    for x in it { print(x) }\n    let last = a20.0\n    let small = a1.0\n}\n")
+        uri = self.open(text)
+        lines = text.splitlines()
+        self.assertEqual(self.hover(uri, len(lines) - 2, 8), "let small: (int, int)")
+        self.assertEqual(self.hover(uri, len(lines) - 3, 8), "let last")
+
+    def test_completion_in_an_attribute(self):
+        # MYLA-1296: the names the checker knows, and nothing else
+        self.assertIn("#", self.capabilities["completionProvider"]["triggerCharacters"])
+        text = "\n#main\nfun start() {\n    print(1)\n}\n"
+        uri = self.open(text)
+        for typed, expected in (("#", ["allow", "derive", "main", "preview", "test", "track_caller"]),
+                                ("#pre", ["allow", "derive", "main", "preview", "test", "track_caller"]),
+                                ("#derive(Eq, ", ["Eq", "Hash", "Json", "Ord", "Toml"]),
+                                ("#allow(", ["early_defer", "primitive", "reentrancy", "unused_result"])):
+            with self.subTest(typed=typed):
+                self.change(uri, typed + text)
+                self.assertEqual(self.labels(uri, 0, len(typed)), expected)
+        items = self.at("textDocument/completion", uri, 0, 1)["items"]
+        self.assertIn("#test(args)[expected]", [i["detail"] for i in items if i["label"] == "test"][0])
+        # a `#` typed in a comment brings up nothing
+        self.change(uri, text + "// #")
+        typed = self.at("textDocument/completion", uri, 5, 4, context={"triggerKind": 2, "triggerCharacter": "#"})
+        self.assertEqual(typed["items"], [])
+
+    def test_completion_on_a_lambda_s_parameter(self):
+        text = ("struct Card { size: int, name: str }\nstruct Other { owner: str }\nfun main() {\n    let cards = [Card { size: 1, name: \"\" }]\n"
+                "    print(cards.any((c) => c.size > 1))\n}\n")
+        uri = self.open(text)
+        self.change(uri, text.replace("c.size > 1", "c."))
+        self.assertEqual(self.labels(uri, 4, 29), ["name", "size"])
+
+    def test_a_return_inside_a_lambda_is_the_lambda_s(self):
+        # `.Low` in the lambda is a Level's, not the function's Pitch
+        text = ("enum Pitch { Low, High }\nenum Level { Low, High }\nfun level(f: (int) -> Level) -> int { return 1 }\n"
+                "fun main_pitch() -> Pitch {\n    let n = level((x) => { return .Low })\n    return .Low\n}\n")
+        uri = self.open(text)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        self.assertEqual(self.defn(uri, 4, 36), {"uri": uri, "range": rng(1, 13, 16)})
+        self.assertEqual(self.defn(uri, 5, 12), {"uri": uri, "range": rng(0, 13, 16)})
+
     def test_references_to_a_field_skip_other_types(self):
         uri = self.open(TYPED)
         found = self.at("textDocument/references", uri, 0, 11, context={"includeDeclaration": False})
@@ -1316,6 +1481,24 @@ class TypeScenarios(LspRequestHelpers):
         self.assertEqual(impl[-1]["children"][0]["detail"], "fun show(self) -> str")
         self.assertEqual(self.hover(uri, 0, 8), "pub fun first<T: Eq>(xs: [T]) -> T")
         self.assertEqual(self.hover(uri, 3, 11), "pub struct Box<T>")
+
+    def test_a_parameter_s_default_is_in_its_signature(self):
+        # MYLA-1090: as the source writes it, on one line
+        text = ("const TWO: int = 2\n"
+                "pub fun area(n: int, k: int = TWO, sep: str = \", )\", up: bool = 1 < 2) -> int {\n    return n * k\n}\n"
+                "struct P { x: int }\nimpl P {\n    fun at(\n        self,\n        by: (int, int) = (1, 2),   // where, = here\n"
+                "        url: str = \"a//b\",\n    ) -> P {\n        return self\n    }\n}\n"
+                "fun main() {\n    print(area(1))\n    let p = P { x: 1 }.at()\n    print(p.x)\n}\n")
+        uri = self.open(text)
+        self.assertEqual(self.client.diagnostics(1), {uri: []})
+        area = "pub fun area(n: int, k: int = TWO, sep: str = \", )\", up: bool = 1 < 2) -> int"
+        self.assertEqual(self.hover(uri, 1, 9), area)
+        self.assertEqual(self.hover(uri, 15, 11), area)
+        self.assertEqual(self.hover(uri, 6, 9), 'fun at(self, by: (int, int) = (1, 2), url: str = "a//b") -> P')
+        self.assertEqual(self.hover(uri, 16, 8), "let p: P")
+        help = self.at("textDocument/signatureHelp", uri, 15, 15)
+        self.assertEqual([p["label"] for p in help["signatures"][0]["parameters"]],
+                         ["n: int", "k: int = TWO", "sep: str = \", )\"", "up: bool = 1 < 2"])
 
     def test_literals_and_index_results_are_typed(self):
         # MYLA-710's follow-up (the review of 2026-11-17): a float literal's
@@ -1508,64 +1691,27 @@ def _identifiers(path: str) -> list[tuple[str, int, int, bool]]:
             for k, (kind, lexeme, ln, col) in enumerate(toks) if kind == "IDENT"]
 
 
-@golden("lsp.members")
-def _checked_members(path: str) -> list[tuple[int, int, str, str, int, int | None]]:
-    """The member accesses `x.f` and `x.m(…)` of the file `path` where the
-    Python checker gives `x` a struct or enum type that declares the member:
-    (1-based line and column of the member's token, its name, "field" or
-    "method", and the 0-based line and column of its declaration, the column
-    None for a method)."""
-    import dataclasses
-    from myla.lexer import tokenize
-    from myla.parser import parse
-    from myla.tokens import TokenKind
-    from myla.types import EnumType, StructType, check
-    from myla import ast
-    with open(path, encoding="utf-8") as fh:
-        text = fh.read()
-    program = parse(tokenize(text))
-    check(program)
-    toks = tokenize(text)
-    # where each struct's fields and each type's methods are declared (1-based)
-    fields, methods = {}, {}
-    for d in program.decls:
-        if isinstance(d, ast.StructDecl):
-            for f in d.fields:
-                fields[(d.name, f.name)] = (f.line, f.column)
-        if isinstance(d, ast.ImplDecl) and isinstance(d.target, ast.TypeRef):
-            for m in d.methods:
-                methods[(d.target.name, m.name)] = m.line
-    accesses = []
+def _repo_path(path: str) -> str:
+    """A path as `lsp --resolve` prints it, below the repository, with `/`."""
+    return path[len(shown(_REPO)) + 1:]
 
-    def walk(node):
-        if isinstance(node, ast.FieldAccess):
-            accesses.append(node)
-        if dataclasses.is_dataclass(node):
-            for f in dataclasses.fields(node):
-                walk(getattr(node, f.name))
-        elif isinstance(node, list):
-            for x in node:
-                walk(x)
-    walk(program.decls)
-    lines = text.splitlines()
-    out = []
-    for node in accesses:
-        t = getattr(node.target, "resolved_type", None)
-        if not isinstance(t, (StructType, EnumType)) or not lines[node.line - 1].isascii():
-            continue
-        # the member's token: the first `.name` from the access on
-        k = next((i for i, tk in enumerate(toks) if (tk.line, tk.column) >= (node.line, node.column)
-                  and tk.kind == TokenKind.IDENT and tk.lexeme == node.field_name
-                  and toks[i - 1].kind == TokenKind.DOT), None)
-        if k is None:
-            continue
-        key = (t.name, node.field_name)
-        if key in fields:
-            out.append((toks[k].line, toks[k].column, node.field_name, "field",
-                        fields[key][0] - 1, fields[key][1] - 1))
-        elif key in methods:
-            out.append((toks[k].line, toks[k].column, node.field_name, "method", methods[key] - 1, None))
-    return out
+
+def _after_a_dot(line: str, column: int) -> bool:
+    """Whether the UTF-16 column `column` of `line` follows a `.`."""
+    return column > 0 and line.encode("utf-16-le")[2 * column - 2:2 * column] == b".\0"
+
+
+def _owner_and_line(path: str, line: int) -> str:
+    """What stands at `line` (0-based) of the source `path`, after the
+    declaration it is in: `impl Vec2: fun norm(self) -> int`. Not the
+    line's number, which any edit above it moves."""
+    with open(path, encoding="utf-8") as fh:
+        source = fh.read().splitlines()
+    text = source[line].strip()
+    for k in range(line, -1, -1):
+        if re.match(r"(pub )?(impl|struct|enum|trait|actor|view)\b", source[k]):
+            return text if k == line else f"{source[k].rstrip(' {')}: {text}"
+    return text
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -1616,6 +1762,8 @@ class TestResolutionCorpus(unittest.TestCase):
             parts = line.split()
             l, rest = parts[1].split(":")
             pos = (int(l), int(rest.split("-")[0]))
+            if parts[0] == "unresolved":
+                continue
             if parts[0] == "def":
                 (members if parts[2] in ("field", "method") else declared).add(parts[3])
                 defs.add(pos)
@@ -1707,40 +1855,47 @@ class TestResolutionCorpus(unittest.TestCase):
             self.assertFalse([line for line in lines if line.split()[-1] == "_"], lines)
             self._resolves(path, lines)
 
-    def test_members_agree_with_the_checker(self) -> None:
-        """Where the server resolves `x.f` or `x.m(…)` in an example, it is the
-        field or method of the type the Python checker gives `x` (step 6)."""
-        files = recorded_examples()
-        out = subprocess.run([myla_tool("tools/lsp/main.my", "lsp"), "--stdlib", STDLIB_ROOT, "--resolve",
-                              *files], capture_output=True, text=True, check=True).stdout
-        uses = {}
-        for line in out.splitlines():
-            if line.startswith("file "):
-                current = line[5:]
-            elif line.startswith("use "):
-                parts = line.split()
-                l, rest = parts[1].split(":")
-                dl, dc = parts[5].split(":")
-                uses[(current, int(l), int(rest.split("-")[0]))] = (parts[4], int(dl), int(dc))
-        checked = resolved = 0
+    def test_the_examples_members(self) -> None:
+        """What each `x.f` and `x.m(…)` of an example resolves to, by its
+        pinned file (`expected/members/`, MYLA-1111): the declaration, its
+        type and its file; `?` where the server can't tell (the compiler's own
+        methods, as `xs.len()`, are declared nowhere and left out). A gain or a loss
+        of the resolver is a line of that file's diff."""
+        files = sorted(glob.glob(os.path.join(_REPO, "examples", "*.my")))
+        sections = self._resolve(*files)
         for path in files:
-            # an example D175 rewrote is asked about as recorded: its lines
-            # are where they were
-            for line, column, member, kind, decl_line, decl_column in answered_or_recorded(path, _checked_members)[0]:
-                checked += 1
-                found = uses.get((shown(path), line - 1, column - 1))
-                if found is None:
-                    continue
-                resolved += 1
-                with self.subTest(file=os.path.basename(path), line=line, member=member):
-                    self.assertEqual(found[0], shown(path))
-                    if kind == "field":
-                        self.assertEqual((found[1], found[2]), (decl_line, decl_column))
-                    else:
-                        self.assertEqual(found[1], decl_line)
-        self.assertGreater(checked, 60)
-        self.assertGreater(resolved, checked * 0.9, f"{resolved} of {checked} resolved")
-        print(f"members: {resolved} of {checked} resolved", file=sys.stderr)
+            with self.subTest(file=os.path.basename(path)):
+                self.assertNotIn("unparsed", sections[shown(path)])
+                got = self._members(path, sections[shown(path)])
+                want = expected("members", path, got)
+                self.assertIsNotNone(want, missing_message("members", path))
+                self.assertEqual(got.splitlines(), want.splitlines())
+        self.assertEqual(stray("members"), [])
+
+    def _members(self, path: str, lines: list[str]) -> str:
+        """The pin of `path`'s members, from `lsp --resolve`'s `lines` for
+        it: each line of the source that has some, and below it each one's
+        name and declaration. No line numbers, so that an edit of the example
+        changes only what it touches."""
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read().splitlines()
+        found = {}
+        for line in lines:
+            parts = line.split()
+            if parts[0] == "def":
+                continue
+            at, start = (int(n) for n in parts[1].split("-")[0].split(":"))
+            if parts[0] == "unresolved":
+                found[(at, start)] = (parts[2], "?")
+            elif _after_a_dot(source[at], start) and not re.match(r"(pub )?(from|import) ", source[at]):
+                where, line_there = _repo_path(parts[4]), int(parts[5].split(":")[0])
+                target = f"module {where}" if parts[-1] == "module" else f"{_owner_and_line(os.path.join(_REPO, where), line_there)}  ({where})"
+                found[(at, start)] = (parts[2], target)
+        out = []
+        for at in sorted({at for at, _ in found}):
+            out.append(source[at].strip())
+            out.extend(f"    {name}  {target}" for (line, _), (name, target) in sorted(found.items()) if line == at)
+        return "\n".join(out)
 
 
 LEGEND_TYPES = ["namespace", "type", "enum", "interface", "struct", "typeParameter", "parameter", "variable",
@@ -2042,9 +2197,9 @@ class TestMylaLspCalls(LspRequestHelpers, unittest.TestCase):
         line = self.TEXT.splitlines()[5]
         help = self.at("textDocument/signatureHelp", uri, 5, len(line) - 1)
         self.assertEqual(help["signatures"][0]["label"],
-                         "fun slider(value: float, lo: float, to: float, step: float) -> float")
+                         "fun slider(value: float, lo: float = 0.0, to: float = 1.0, step: float = 0.0) -> float")
         self.assertEqual([p["label"] for p in help["signatures"][0]["parameters"]],
-                         ["value: float", "lo: float", "to: float", "step: float"])
+                         ["value: float", "lo: float = 0.0", "to: float = 1.0", "step: float = 0.0"])
         self.assertEqual(help["activeParameter"], 2)
         # a named argument is its parameter's
         help = self.at("textDocument/signatureHelp", uri, 5, line.index("1.0"))
@@ -2262,6 +2417,41 @@ class TestMylaLspRenameAcid(RenameAcidScenarios, unittest.TestCase):
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+class TestCommandLine(unittest.TestCase):
+    """What `myla-lsp` says when it isn't started as a server (MYLA-2605): it
+    waited on standard input whatever it was given."""
+
+    def run_lsp(self, *args: str) -> subprocess.CompletedProcess:
+        # (the input stays open: a server would wait on it)
+        r, w = os.pipe()
+        try:
+            return subprocess.run([myla_tool("tools/lsp/main.my", "lsp"), *args], stdin=r, capture_output=True, text=True, timeout=30)
+        finally:
+            os.close(r)
+            os.close(w)
+
+    def test_version(self) -> None:
+        with open(os.path.join(STDLIB_ROOT, "std", "myla.toml"), encoding="utf-8") as fh:
+            version = re.search(r'^version = "(.*)"', fh.read(), re.M).group(1)
+        got = self.run_lsp("--version")
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (0, f"myla-lsp {version}\n", ""))
+
+    def test_help(self) -> None:
+        got = self.run_lsp("--help")
+        self.assertEqual((got.returncode, got.stderr), (0, ""))
+        for option in ("--stdlib <dir>", "--resolve <file>", "--version", "--help"):
+            self.assertIn(option, got.stdout)
+
+    def test_what_it_does_not_know(self) -> None:
+        for args, says in ((["--verison"], "myla-lsp: unknown option '--verison'"), (["file.my"], "myla-lsp: unexpected argument 'file.my'"),
+                           (["--stdlib"], "myla-lsp: '--stdlib' needs a directory"), (["--resolve"], "myla-lsp: '--resolve' needs a file")):
+            with self.subTest(args=args):
+                got = self.run_lsp(*args)
+                self.assertEqual((got.returncode, got.stdout), (2, ""))
+                self.assertEqual(got.stderr.splitlines()[0], says)
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
 class TestOneServer(unittest.TestCase):
     def test_the_compiler_and_the_one_it_builds_write_the_same_server(self) -> None:
         """The scenarios run once, against the cached tool build: the server
@@ -2277,10 +2467,12 @@ class TestOneServer(unittest.TestCase):
 
 class TestOwnTests(unittest.TestCase):
     def test_the_server_s_own_tests_pass(self) -> None:
-        # server.my imports every other module of tools/lsp (and std.data.json, std.num)
-        proc = subprocess.run([selfhost_tool("main"), "test", os.path.join(_REPO, "tools", "lsp", "server.my"),
-                               "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
+        # (each module named: `myla test` runs the cases of the files it is
+        # given, not those of the modules they import)
+        files = sorted(glob.glob(os.path.join(_REPO, "tools", "lsp", "*.my")))
+        proc = subprocess.run([selfhost_tool("main"), "test", *files, "--stdlib", STDLIB_ROOT], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(f" passed in {len(files)} files.", proc.stdout)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,3 @@
+(enum "E" [(variant "A" []) (variant "B" [(tref "int" []) (tref "bool" [])])] [(attr "derive" [(name "Eq") (name "Ord")] nil)] [] false)
+(struct "P" [(field "n" (tref "int" [])) (field "xs" (ltype (tref "int" [])))] [(attr "derive" [(name "Eq") (name "Ord")] nil)] [] false)
+(fun "main" [] nil (block []) [] [] nil false)

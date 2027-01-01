@@ -227,7 +227,7 @@ no_front_matter = Le fichier n’a pas de front matter
 a_task_needs_a_title = Une tâche doit avoir un titre
 
 link_file = { $file } est un fichier : une version ultérieure ouvrira les fichiers
-link_heading = Un titre de cette page : l’aperçu ne sait pas encore y aller
+link_heading = Cette page n’a pas ce titre
 link_nothing = [[{ $target }]] ne désigne ni tâche, ni page, ni fichier
 link_outside = { $target } est hors du dépôt : l’application ne peut pas ouvrir de navigateur
 

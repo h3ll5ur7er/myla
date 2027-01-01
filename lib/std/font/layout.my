@@ -365,6 +365,16 @@ struct Layouter {
     has_word: bool,
 }
 
+// The hyphen's glyph that `last`, a line's last item, shows for the soft
+// hyphen `c` at byte `off`; -1 for none.
+#test(Item { off: 4, glyph: 7, x: 0.0, stop: true }, '\u{AD}', 4)[7]
+#test(Item { off: 4, glyph: -1, x: 0.0, stop: true }, '\u{AD}', 4)[-1]
+#test(Item { off: 4, glyph: 7, x: 0.0, stop: true }, 'a', 4)[-1]
+#test(Item { off: 4, glyph: 7, x: 0.0, stop: true }, '\u{AD}', 9)[-1]
+fun hyphen_kept(last: Item, c: char, off: int) -> int {
+    return if c == '\u{AD}' && last.off == off { last.glyph } else { -1 }
+}
+
 impl Layouter {
     // The kerning of a pair of glyph codes in pixels: 0 across faces.
     fun kern(self, a: int, b: int) -> float64 {
@@ -613,8 +623,11 @@ impl Layouter {
             tf.push(-1)
         }
         var j = tn - 1
+        // (a hyphen that a soft one shows at the line's end stays there)
+        let next = if k + 1 < self.recs.len() { self.recs[k + 1].first } else { self.items.len() }
+        let hyphen = if tn > 0 && next > self.recs[k].first { hyphen_kept(self.items[next - 1], cs[t1 - 1], offs[t1 - 1]) } else { -1 }
         while j >= 0 {
-            let g = self.cut_glyph(cs[t0 + j])
+            let g = if j == tn - 1 && hyphen >= 0 { hyphen } else { self.cut_glyph(cs[t0 + j]) }
             if g < 0 {
                 tw[j] = tw[j + 1]
                 tf[j] = tf[j + 1]
@@ -700,7 +713,7 @@ impl Layouter {
             prev = g
         }
         for i in ts..t1 {
-            let g = self.cut_glyph(cs[i])
+            let g = if i == t1 - 1 && hyphen >= 0 { hyphen } else { self.cut_glyph(cs[i]) }
             pen += self.kern_or_none(prev, g)
             items.push(Item { off: offs[i], glyph: g, x: pen, stop: i == ts || self.cluster[i] })
             pen += self.adv(g)
@@ -993,7 +1006,23 @@ fun char_offsets(cs: [char], total: int) -> [int] {
 #test(tiny(), "AB A", 10.0f32, layout_options())[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1, face: 0 }, Placed { glyph: 2, x: 22.0f32, y: 8.0f32, offset: 3, face: 0 }], width: 32.0f32, height: 10.0f32, lines: 1, px: 10.0f32, text_lines: [TextLine { start: 0, end: 4, baseline: 8.0f32, x: 0.0f32, advance: 32.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 22.0f32, line: 0 }, CaretStop { offset: 4, x: 32.0f32, line: 0 }], ascent: 8.0f32, descent: 2.0f32, truncated: false }] // kerned: A B is -50 units
 #test(tiny(), "AB A", 10.0f32, layout_options().with_max_width(25.0f32))[TextLayout { glyphs: [Placed { glyph: 2, x: 0.0f32, y: 8.0f32, offset: 0, face: 0 }, Placed { glyph: 3, x: 9.5f32, y: 8.0f32, offset: 1, face: 0 }, Placed { glyph: 2, x: 0.0f32, y: 19.0f32, offset: 3, face: 0 }], width: 19.5f32, height: 21.0f32, lines: 2, px: 10.0f32, text_lines: [TextLine { start: 0, end: 3, baseline: 8.0f32, x: 0.0f32, advance: 22.0f32 }, TextLine { start: 3, end: 4, baseline: 19.0f32, x: 0.0f32, advance: 10.0f32 }], stops: [CaretStop { offset: 0, x: 0.0f32, line: 0 }, CaretStop { offset: 1, x: 9.5f32, line: 0 }, CaretStop { offset: 2, x: 19.5f32, line: 0 }, CaretStop { offset: 3, x: 0.0f32, line: 1 }, CaretStop { offset: 4, x: 10.0f32, line: 1 }], ascent: 8.0f32, descent: 2.0f32, truncated: false }] // wrapped
 pub fun layout(f: Font, text: str, px: float32, opts: LayoutOptions = layout_options()) -> TextLayout {
-    return layout_faces([f], text, px, opts)
+    return layout_faces(f.faces(), text, px, opts)
+}
+
+// The characters of `text` that show as a box: those that neither `f` nor a
+// font behind it (`with_fallback`) has, each once.
+#test(tiny(), "ZAbZ")[['Z', 'b']]
+#test(tiny(), "A B\t\n\u{200E}")[[]]
+#test(tiny(), "A\u{301}")[['\u{301}']]
+pub fun lacking(f: Font, text: str) -> [char] {
+    var out: [char] = []
+    let faces = f.faces()
+    for c in composed(faces, text.chars()) {
+        if !hidden(c) && !is_space(c) && !out.contains(c) && faces.all((g) => g.glyph(c) == 0) {
+            out.push(c)
+        }
+    }
+    return out
 }
 
 // `text` laid out with the faces of a font set: each character's glyph

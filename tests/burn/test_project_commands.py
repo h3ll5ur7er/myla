@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import shutil
 import subprocess
 import unittest
 
@@ -255,14 +256,61 @@ class TestPathDependency(_Layout):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("has no program", proc.stderr)
 
-    def test_file_mode_reads_no_manifest(self):
-        proc = self.run_in(self.app, "run", "src/main.my")
+    def test_a_file_is_loaded_with_its_project(self):
+        # MYLA-1325: every command that takes a file finds the packages and
+        # `src/` as the project's commands do, from any directory
+        nested = os.path.join("src", "util", "caller.my")
+        _write(os.path.join(self.app, nested),
+               # (one module by both of its names: with a whole path beside a
+               # root from the working directory it was two)
+               "import geo\nimport util.strings as strings\nfrom .strings import shout\n\n#test(2)[\"4!\"]\n"
+               "fun area(n: int) -> str {\n    return if n > 0 { shout(f\"{geo.area(n, n)}\") } else { strings.shout(\"\") }\n}\n\n"
+               "fun main() {\n    print(area(3))\n}\n")
+        checks = os.path.join("tests", "area_test.my")
+        _write(os.path.join(self.app, checks), "import util.strings as strings\n\n#test\nfun shouts() {\n"
+               "    assert(strings.shout(\"x\") == \"x!\", \"one mark\")\n}\n")
+        self.addCleanup(os.remove, os.path.join(self.app, nested))
+        self.addCleanup(os.remove, os.path.join(self.app, checks))
+        away = os.path.dirname(self.app)
+        for command, file, cwd, want in [
+            ("run", "src/main.my", self.app, "12\n20\nhi!\nsrc/main.my\n"),
+            ("interp", "src/main.my", self.app, "12\n20\nhi!\nsrc/main.my\n"),
+            ("run", nested, self.app, "9!\n"),
+            ("interp", "app/src/util/caller.my", away, "9!\n"),
+            ("check", nested, self.app, "ok\n"),
+            ("check", os.path.join(self.app, nested), away, "ok\n"),
+            ("test", nested, self.app, "PASS  area #1\n\n1/1 passed.\n"),
+            ("test", checks, self.app, "PASS  shouts\n\n1/1 passed.\n"),
+        ]:
+            with self.subTest(command=command, file=file):
+                proc = self.run_in(cwd, command, file)
+                self.assertEqual((proc.stdout, proc.stderr, proc.returncode), (want, "", 0))
+        # several files, each with its own project (the second is geo's)
+        proc = self.run_in(away, "test", "app/src/util/caller.my", "geo/src/geo.my")
+        self.assertEqual((proc.stdout, proc.stderr, proc.returncode),
+                         ("== app/src/util/caller.my\nPASS  area #1\n== geo/src/geo.my\nPASS  area #1\n"
+                          "\n2/2 passed in 2 files.\n", "", 0))
+        out = os.path.join(self.app, "caller" + EXE)
+        self.addCleanup(lambda: os.path.exists(out) and os.remove(out))
+        proc = self.run_in(self.app, "build", nested, "-o", out)
+        self.assertEqual((proc.stderr, proc.returncode), ("", 0))
+        self.assertEqual(subprocess.run([out], capture_output=True, text=True).stdout, "9!\n")
+
+    def test_root_leaves_the_project_aside(self):
+        # `--root` says all: the packages come from the flags alone
+        proc = self.run_in(self.app, "run", "src/main.my", "--root", "src")
         self.assertEqual(proc.returncode, 1)
         self.assertIn("cannot resolve import 'geo'", proc.stderr)
-        proc = self.run_in(self.app, "run", "src/main.my", "--package", "geo=" + os.path.join(self.geo, "src"))
+        proc = self.run_in(self.app, "run", "src/main.my", "--root", "src", "--package", "geo=" + os.path.join(self.geo, "src"))
         self.assertEqual(proc.stdout, "12\n20\nhi!\nsrc/main.my\n")
-        proc = self.run_in(self.app, "check", "src/util/strings.my")
-        self.assertEqual((proc.stdout, proc.returncode), ("ok\n", 0))
+
+    def test_a_file_beside_src_resolves_from_its_own_directory(self):
+        # a script of the project: its packages, and its own directory's modules
+        _write(os.path.join(self.app, "scripts", "once.my"), "import geo\nimport part\n\nfun main() {\n    print(geo.area(2, part.two()))\n}\n")
+        _write(os.path.join(self.app, "scripts", "part.my"), "pub fun two() -> int {\n    return 2\n}\n")
+        self.addCleanup(shutil.rmtree, os.path.join(self.app, "scripts"))
+        proc = self.run_in(self.app, "interp", "scripts/once.my")
+        self.assertEqual((proc.stdout, proc.stderr, proc.returncode), ("4\n", "", 0))
 
 
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
@@ -290,6 +338,10 @@ class TestProjectErrors(_Layout):
         self.assertEqual(proc.returncode, 1)
         self.assertTrue(proc.stderr.startswith("manifest error: "), proc.stderr)
         self.assertIn("version", proc.stderr)
+        # and for a file of the project, whose imports can't be told
+        proc = self.run_in(root, "check", "src/main.my")
+        self.assertEqual((proc.stdout, proc.returncode), ("", 1))
+        self.assertTrue(proc.stderr.startswith("manifest error: "), proc.stderr)
 
     def test_compile_errors_name_the_file(self):
         root = self.project("broken", {

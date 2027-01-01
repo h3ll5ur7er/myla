@@ -55,7 +55,7 @@ impl Model<GMsg, ()> for Gallery {
             }
         }
         .padding(16)
-        .frame(width: 280, alignment: .TopLeading)
+        .frame(width: 330, alignment: .TopLeading)
         .background(.Surface)
         .corner_radius(10)
         .shadow()
@@ -67,7 +67,7 @@ fun gallery() -> Gallery {
 }
 
 fun shot(th: Theme, k: float, name: str) {
-    var app = ui.test(gallery(), ()).size(312, 250).scale(k).theme(th)
+    var app = ui.test(gallery(), ()).typeface(ui.carried()).size(362, 256).scale(k).theme(th)
     app.expect_picture(f"pictures/{name}.png")
 }
 
@@ -93,7 +93,7 @@ fun gallery_dark_2x() {
 
 #test
 async fun focused_and_typed_2x() {
-    var app = ui.test(gallery(), ()).size(312, 250).scale(2.0)
+    var app = ui.test(gallery(), ()).typeface(ui.carried()).size(362, 256).scale(2.0)
     await app.type_into(by.label("Your name"), "Ada")
     await app.press(by.label("Press"))
     await app.key(ui_tab())
@@ -108,7 +108,7 @@ import std.window as std_window
 
 #test
 async fun settle_runs_the_jobs() {
-    var app = ui.test(gallery(), ())
+    var app = ui.test(gallery(), ()).typeface(ui.carried())
     await app.press(by.label("Load"))
     // the job waits until the test lets it run
     t.expect_eq(app.model().loaded, 0)

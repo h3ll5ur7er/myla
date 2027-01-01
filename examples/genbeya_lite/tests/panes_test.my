@@ -1,0 +1,48 @@
+// The dividers' places kept between runs (core/panes.my): one dragged in
+// one window is where the next window has it.
+
+import std.fs as fs
+import std.path as path
+import std.test as test
+import ui
+from ui import by, TestApp
+from core.store import load_board
+from app.model import App, Msg, app_of
+from views.shell import SIDEBAR_WIDTH, PANE_WIDTH
+from .fixture import fixture_root
+
+// A window on the fixture whose dividers are kept in `file`.
+fun app(file: str) -> TestApp<App, Msg, ()> {
+    var a = app_of(load_board(fixture_root()).expect("board"))
+    a.remember_panes(file)
+    return ui.test(a, ()).size(1600, 900)
+}
+
+#test
+async fun a_dragged_divider_is_there_in_the_next_run() {
+    let file = path.join(test.temp_dir(), "config/genbeya_lite/panes.json")
+    var t = app(file)
+    assert(t.model().sidebar_at == SIDEBAR_WIDTH as float && !fs.exists(file), "the first run: the defaults, nothing written")
+    let x = SIDEBAR_WIDTH as float
+    await t.pointer_drag(x, 450.0, x + 60.0, 450.0)
+    let at = t.model().sidebar_at
+    assert(at > x + 50.0, f"dragged to {at}")
+    await t.settle()
+    let next = app(file)
+    assert(next.model().sidebar_at == at, f"{next.model().sidebar_at} in the next run, {at} in this")
+    assert(next.model().pane_at == PANE_WIDTH as float, "the other divider's too")
+}
+
+#test
+async fun a_pane_widened_for_its_source_is_kept_as_it_was() {
+    let file = path.join(test.temp_dir(), "panes.json")
+    var t = app(file)
+    await t.press(by.id("card-tasks/Board/DEMO-4.md"))
+    await t.press(by.id("mode"))
+    await t.press(by.label("Both"))
+    assert(t.model().pane_at > PANE_WIDTH as float, "widened")
+    let x = SIDEBAR_WIDTH as float
+    await t.pointer_drag(x, 450.0, x + 60.0, 450.0)
+    await t.settle()
+    assert(app(file).model().pane_at == PANE_WIDTH as float, "the widened pane isn't the user's")
+}

@@ -32,8 +32,8 @@ from .layout import Engine, Node, Handler
 from .element import Matcher
 from .events import Interaction, hit, find
 from .controls import Part, part
-from .scroll import ScrollState, ScrollAxes, fresh_state, clamped
-from .list import ListSpec, info_of, insertion_at, row_top
+from .scroll import ScrollWorld, ScrollState, ScrollAxes, fresh_state, clamped
+from .list import ListSpec, SECTION, info_of, insertion_at, row_top, is_head, place_in
 from .app import Model
 from .test import TestApp
 from .by import Query
@@ -54,12 +54,15 @@ pub fun drag_payload(kind: str, text: str) -> DragPayload {
 
 // Where a drop landed: the point inside the target, in points from its
 // top left, and for a target with a list inside, the index a row would
-// take there (0 to the count; -1 for none).
+// take there (0 to the count; -1 for none). In a list of `sections`, the
+// section's id (its text) and the index in that section; `section` is ""
+// for any other list.
 #derive(Eq)
 pub struct DropInfo {
     x: float,
     y: float,
     index: int,
+    section: str,
 }
 
 // A draggable's state, for its look: being dragged (the source left
@@ -111,10 +114,11 @@ pub fun dnd_tag(d: DndKind) -> str {
 }
 
 // A list's reordering (`.reorderable`; internal): the rows' payload kind
-// and the action that moves a row (its key) to an index.
+// and the action that moves a row (its key) to a place: a section's id (""
+// without sections), the index there, and the index among all the items.
 pub struct Reorder {
     priv kind: str,
-    priv on_move: (str, int) -> Action,
+    priv on_move: (str, str, int, int) -> Action,
 }
 
 // ---- views --------------------------------------------------------------
@@ -165,17 +169,25 @@ impl View {
     // On a list: the user can drag its rows. `on_move(key, index)` says which
     // row goes to which place.
     fun reorderable(self, on_move: (str, int) -> Action, kind: str = "row") -> View {
-        var v = self
-        match self.kind {
-            List(s, rows) => {
-                var t = s
-                t.reorder = Some(Reorder { kind: kind, on_move: on_move })
-                v.kind = Kind.List(t, rows)
-            }
-            _ => {}
-        }
-        return v
+        return with_reorder(self, Reorder { kind: kind, on_move: (k: str, s: str, i: int, all: int) => on_move(k, all) })
     }
+
+    // On `sections`: the user can drag the rows, from one section to another
+    // too. `on_move(key, section, index)` says which row goes to which place
+    // of which section (its id's text).
+    fun reorderable_in_sections(self, on_move: (str, str, int) -> Action, kind: str = "row") -> View {
+        return with_reorder(self, Reorder { kind: kind, on_move: (k: str, s: str, i: int, all: int) => on_move(k, s, i) })
+    }
+}
+
+fun with_reorder(v: View, r: Reorder) -> View {
+    var out = v
+    if let List(s, rows) = v.kind {
+        var t = s
+        t.reorder = Some(r)
+        out.kind = Kind.List(t, rows)
+    }
+    return out
 }
 
 // A row's look: as a draggable's, and lifted on the surface colour with a
@@ -311,7 +323,7 @@ impl Matcher {
                     Target(t) => {
                         let f = t.look
                         let over = w.active && w.over == eid
-                        return v.with_children([f(DropState { active: w.active, over: over, accepts: over && w.accepted, index: if over { w.index } else { -1 },
+                        return v.with_children([f(DropState { active: w.active, over: over, accepts: over && w.accepted, index: if over { self.scroll.drop_place(w.over_list, w.index).1 } else { -1 },
                                                               payload: if w.active { Some(w.payload) } else { None } })])
                     }
                 }
@@ -333,6 +345,27 @@ pub fun insertion_index(st: ScrollState, h: float, count: int, y: float) -> int 
     let rel = y - st.view.y + st.y
     let i = (rel / h + 0.5).floor() as int
     return i.clamp(0, count)
+}
+
+// The first place for a row in a list with the sections' headers `heads`.
+#test([])[0]
+#test([0, 2])[1] // below the first header
+fun least_index(heads: [int]) -> int {
+    return if heads.len() > 0 { 1 } else { 0 }
+}
+
+impl ScrollWorld {
+    // The place in the list `list` that a row dropped before its row `index`
+    // takes, as a program is told: the section ("" without), the index.
+    priv fun drop_place(self, list: int, index: int) -> (str, int) {
+        if let Some(info) = self.lists.get(list) {
+            if index > 0 && info.heads.len() > 0 {
+                let (s, i) = place_in(info.heads, index)
+                return (info.key_at(info.heads[s])[SECTION.len():], i)
+            }
+        }
+        return ("", index)
+    }
 }
 
 impl Engine {
@@ -383,16 +416,27 @@ impl Engine {
     // row would go and scrolls while the pointer is near its top or bottom
     // edge (on the frame clock). The list's state and the gap's index (-1:
     // none).
-    priv fun list_drag(var self, eid: int, spec: ListSpec, given: ScrollState, cur: Rect, k: float, now: int64) -> (ScrollState, int) {
+    priv fun list_drag(var self, eid: int, spec: ListSpec, given: ScrollState, cur: Rect, e: Env) -> (ScrollState, int) {
         var st = given
+        let k = e.scale
+        let now = e.now
         if let Some(ro) = spec.reorder {
             let find = spec.find
             let kind = ro.kind
             let on_move = ro.on_move
             let accepts = (p: DragPayload) => p.kind == kind && find(p.text) >= 0
+            let heads = spec.heads
             let on_drop = (p: DragPayload, at: DropInfo) => {
                 let was = find(p.text)
-                return on_move(p.text, if was >= 0 && at.index > was { at.index - 1 } else { at.index })
+                if heads.len() == 0 {
+                    let to = if was >= 0 && at.index > was { at.index - 1 } else { at.index }
+                    return on_move(p.text, "", to, to)
+                }
+                // the row itself taken out of the count of those before it
+                let (home, old) = place_in(heads, was)
+                let (into, _) = place_in(heads, find(SECTION + at.section) + 1)
+                let to = if home == into && at.index > old { at.index - 1 } else { at.index }
+                return on_move(p.text, at.section, to, heads[into] - into + to - (if home < into { 1 } else { 0 }))
             }
             self.scroll.dnd.next_targets[eid] = TargetInfo { accepts: accepts, on_drop: on_drop, list: eid }
         }
@@ -426,7 +470,7 @@ impl Engine {
             // (a grid has no place for a row between its own)
             return (st, -1)
         }
-        let gap = if w.keyboard { w.index.clamp(0, spec.count) } else { insertion_at(self.scroll, eid, info_of(spec), st, w.py) }
+        let gap = if w.keyboard { w.index.clamp(least_index(spec.heads), spec.count) } else { insertion_at(self.scroll, eid, info_of(spec, e), st, w.py) }
         self.scroll.dnd.index = gap
         return (st, gap)
     }
@@ -770,7 +814,8 @@ impl Interaction {
         }
         let r = nodes[i].rect
         let f = t.on_drop
-        return [f(w.payload, DropInfo { x: x - r.x, y: y - r.y, index: w.index })]
+        let (section, index) = self.scroll.drop_place(w.over_list, w.index)
+        return [f(w.payload, DropInfo { x: x - r.x, y: y - r.y, index: index, section: section })]
     }
 
     // A key during a drag, or Space on a focused draggable (or on a
@@ -896,7 +941,10 @@ impl Interaction {
         self.scroll.dnd.over = eid
         self.scroll.dnd.accepted = f(w.payload)
         self.scroll.dnd.over_list = t.list
-        self.scroll.dnd.index = if t.list > 0 { index.max(0) } else { -1 }
+        self.scroll.dnd.index = -1
+        if let Some(info) = self.scroll.lists.get(t.list) {
+            self.scroll.dnd.index = index.max(least_index(info.heads))
+        }
         self.changed = true
     }
 
@@ -911,7 +959,7 @@ impl Interaction {
         let vertical = key == Key.Up || key == Key.Down
         if vertical && w.over_list > 0 {
             if let Some(info) = self.scroll.lists.get(w.over_list) {
-                let to = (w.index + (if key == Key.Up { -1 } else { 1 })).clamp(0, info.count)
+                let to = (w.index + (if key == Key.Up { -1 } else { 1 })).clamp(least_index(info.heads), info.count)
                 self.scroll.dnd.index = to
                 self.changed = true
                 return
@@ -984,7 +1032,9 @@ impl<S: Model<M, D>, M, D> TestApp<S, M, D> {
                     if let Some(info) = sw.lists.get(n.eid) {
                         found = true
                         x = st.view.center().x
-                        y = (st.view.y + row_top(sw, n.eid, info, index) - st.y).clamp(st.view.y + 1.0, st.view.max_y() - 1.0)
+                        // (just above a header: over it is the place after it)
+                        let up = if is_head(info.heads, index) { 1.0 } else { 0.0 }
+                        y = (st.view.y + row_top(sw, n.eid, info, index) - st.y - up).clamp(st.view.y + 1.0, st.view.max_y() - 1.0)
                     }
                 }
             }

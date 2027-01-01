@@ -62,13 +62,15 @@ These look internal and are public:
 
 | Public | Who imports it |
 | --- | --- |
-| `std.platform` | programs, for `TARGET` ([[Language/Targets]]); lib/ui; the toolchain, which takes `heap_huge_pages` and `own_job` from it |
+| `std.platform` | programs, for `TARGET` ([[Language/Targets]]); lib/ui; the toolchain, which takes `heap_huge_pages`, `own_job` and `become_program` from it |
 | `std.window.com`, `std.window.mirror` | lib/ui's accessibility bridges on Windows and in a page: another package than std |
 | `std.system_error`, `std.path_windows`, `std.slice`, `std.fmt`, `std.hash` | they are in the reference for programs |
 | `std.locale.*` | programs, whose `myla i18n gen` writes the imports ([[MYLA-2003]]) |
 | `ui.atspi`, `ui.uia`, `ui.mirror`, `ui.host`, `ui.paint`, … | `tests/ui` ([[MYLA-2006]]) |
 
 A module of std that moved keeps no second path: `moved_module` knows the old name (the locales' by their `locale_`, the others by the table `moved_into_folders`), and `resolve` refuses it with the new one where the library in use has it there (`cannot import 'std.locale_de_ch': the module is now 'std.locale.de_ch'`); for a locale with a note about `myla i18n gen`, whose modules import most of them ([[MYLA-2003]]). `std.locale` itself is a folder without a root module: what all locales share (`Locale`, `LocaleData`) is std.i18n's, and a module that passed on all nine would load them all.
+
+A folder's root module has the folder's path and no second one (D987, [[MYLA-2171]]): an import that ends in the folder's name twice (`std.image.image`, a package's `geo.geo`, `.shapes.shapes`) is `cannot import 'std.image.image': the module's path is 'std.image'` (`one_path`), where the shorter path leads to the same file, and the language server's completion leaves it out.
 
 The modules of one kind lie in folders ([[MYLA-2005]]): `std.image` (the picture formats, `imageio`, `imgproc`; its root module is `std/image/image.my`), `std.data` (`json`, `toml`, `yaml`, `xml`, `csv`, `ini`), `std.collections` (`btree`, `deque`, `heap`, `bitset`, `cache`, `graph`, `grid`, `unionfind`) and `std.linalg` (`vector`, `matrix`, `quaternion`, their float32 twins, `algebra`), the last three without a root. A module's id has its folder (`std$data$json`), which the checker's derives name (`serial_prefix`). A module that moves later takes a row of `moved_into_folders`; `test_modules` holds the table to the folders.
 

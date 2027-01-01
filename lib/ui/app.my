@@ -15,11 +15,11 @@ from std.window import Window, Event, Waker, FrameColors, TextInput
 from std.image import Image8
 from .theme import Theme, Color, light
 from .view import action_of, View, Action, Env, Live, Announcement, env_for, empty
-from .fonts import Typeface, typeface, carried
+from .fonts import Typeface, FontBook, font_book, family_among, typeface, carried
 from .element import Element, matcher, no_element
 from .layout import Node, Engine, engine, NEVER
 from .overlay import overlay_world
-from .paint import Painter, painter_for
+from .paint import Painter, painter_of
 from .events import Interaction, interaction, semantics_of
 from .binding import Binding
 from .local import merged, is_local_tag
@@ -230,6 +230,10 @@ pub struct Options {
     faces: Option<Typeface>,
     font_path: str,
     family: Option<str>,
+    // the families themes name that the program brings (`named_font`), and
+    // where else to look (`font_folders`)
+    priv named: [(str, Typeface)],
+    priv folders: Option<[str]>,
     // Leaves the window's frame in the system's colours instead of the
     // theme's.
     system_frame: bool,
@@ -251,7 +255,7 @@ pub struct Options {
 
 pub fun options() -> Options {
     return Options { title: "Myla", width: 480, height: 320, theme: light(), face: None, bold_face: None, faces: None, font_path: "",
-                     family: None, system_frame: false, bridges: [], locales: None, catalogs: [], said_title: None, bar: system_bar(), motion: MotionSetting.System }
+                     family: None, named: [], folders: None, system_frame: false, bridges: [], locales: None, catalogs: [], said_title: None, bar: system_bar(), motion: MotionSetting.System }
 }
 
 impl Options {
@@ -379,6 +383,29 @@ impl Options {
         o.family = Some(name)
         return o
     }
+
+    // A family your program brings, under the name by which a theme asks for
+    // it (`theme.family`).
+    fun named_font(self, name: str, tf: Typeface) -> Options {
+        var o = self
+        o.named.push((name, tf))
+        return o
+    }
+
+    // The folders where the window looks for the families its theme names,
+    // and for a font with a character that its own lacks: Japanese or Hebrew,
+    // say. Without this they are the system's font folders, or none for a
+    // window that isn't shown; `[]` for none.
+    fun font_folders(self, folders: [str]) -> Options {
+        var o = self
+        o.folders = Some(folders)
+        return o
+    }
+
+    // Where a run in the window `w` looks for fonts.
+    priv fun folders_for(self, w: Window) -> [str] {
+        return self.folders.unwrap_or(if w.is_headless() { [] } else { font.system_dirs() })
+    }
 }
 
 // The faces a run draws with: those given, the file named, the system's
@@ -397,7 +424,7 @@ pub fun typeface_of(o: Options) -> Typeface {
         }
     }
     if let Some(name) = o.family {
-        if let Some(t) = family_typeface(name) {
+        if let Some(t) = family_among(font.scan(font.system_dirs()), name) {
             return t
         }
     }
@@ -439,38 +466,6 @@ pub fun file_typeface(path: str) -> Option<Typeface> {
     return Some(typeface(Some(regular), bold, italic, bold_italic))
 }
 
-// The faces of the system's family `name` ("" its sans serif): its face
-// nearest weight 400, upright, its face nearest 700 when that is 600 or
-// more, and the italic ones where it has them.
-fun family_typeface(name: str) -> Option<Typeface> {
-    let faces = font.scan(font.system_dirs())
-    let Some(info) = font.find_in(faces, name, 400, false) else {
-        return None
-    }
-    let Some(regular) = parse_face(info.path, info.index) else {
-        return None
-    }
-    let bold = family_face(faces, info.family, true, false)
-    let italic = family_face(faces, info.family, false, true)
-    let bold_italic = family_face(faces, info.family, true, true)
-    return Some(typeface(Some(regular), bold, italic, bold_italic))
-}
-
-// The family's face of a style, None when the nearest isn't one.
-fun family_face(faces: [font.FaceInfo], family: str, bold: bool, italic: bool) -> Option<font.Font> {
-    let Some(i) = font.find_in(faces, family, if bold { 700 } else { 400 }, italic) else {
-        return None
-    }
-    return if (i.weight >= 600) == bold && i.italic == italic { parse_face(i.path, i.index) } else { None }
-}
-
-fun parse_face(path: str, index: int) -> Option<font.Font> {
-    let Ok(bytes) = fs.read_bytes(path) else {
-        return None
-    }
-    return font.parse(bytes, index).ok()
-}
-
 // The most times a frame is laid out until its lists show all they can.
 const PASSES: int = 6
 
@@ -481,6 +476,8 @@ pub struct Runtime<S, M, D> {
     model: S,
     cx: Context<M, D>,
     priv env: Env,
+    // the families drawn with, and where more fonts are found
+    priv book: FontBook,
     priv body: View,
     priv have_body: bool,
     element: Element,
@@ -556,11 +553,12 @@ pub fun runtime<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, face: Opt
 // A runtime whose text is drawn with the faces `tf`.
 pub fun runtime_with<S: Model<M, D>, M, D>(model: S, deps: D, theme: Theme, tf: Typeface, width: int, height: int, scale: float) -> Runtime<S, M, D> {
     let inbox: task.Channel<Input<M>> = task.unbounded()
-    let e = env_for(theme, scale, tf)
-    return Runtime { model: model, cx: Context { inbox: inbox, deps: deps, waker: None, relay: None, lang: e.lang }, env: e, body: empty(),
+    let book = font_book(tf)
+    let e = env_for(theme, scale, book.families[0])
+    return Runtime { model: model, cx: Context { inbox: inbox, deps: deps, waker: None, relay: None, lang: e.lang }, env: e, book: book, body: empty(),
                      have_body: false, element: no_element(), next_eid: 0, engine: engine(), nodes: [], shown: [], tells: [], motion: motion(), moving: false,
                      step: false, ui: interaction(),
-                     painter: painter_for(width, height, scale, tf, theme.color(Color.Window)), width: width, height: height,
+                     painter: painter_of(width, height, scale, book.families, theme.color(Color.Window)), width: width, height: height,
                      model_dirty: true, look_dirty: true, full: true, damage: [], pending: [], running: [:], keyed: [:],
                      next_job: 0, rebuilds: 0, bodies: 0, frames: 0, clock: 0i64, wake: NEVER, tree_wake: NEVER, blits: [], title: None, tint: false,
                      hearing: false, said: [], lives: [:], hub: no_hub(), bridges: [], keep_said: false, cats: [:], said_title: None, bar: None, ground: theme, closing: false }
@@ -590,6 +588,54 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
         self.motion.reduced = yes
         self.env.reduce_motion = yes
         self.look_dirty = true
+    }
+
+    // The families `named` for the themes, and the folders where families and
+    // characters are looked for (`Options.font_folders`).
+    fun use_fonts(var self, named: [(str, Typeface)], folders: [str]) {
+        self.book = font_book(self.env.families[0], named: named, folders: folders)
+        self.fonts_changed()
+    }
+
+    // The window's theme is `t` from now on.
+    fun set_theme(var self, t: Theme) {
+        self.env.theme = t
+        self.env = self.env.with_families(self.env.families)
+        self.renew_painter()
+    }
+
+    priv fun renew_painter(var self) {
+        self.painter = painter_of(self.width, self.height, self.env.scale, self.env.families, self.env.theme.color(Color.Window))
+        self.full = true
+        self.look_dirty = true
+    }
+
+    // The book's fonts are others: what was measured, laid out and drawn
+    // with the ones before is forgotten.
+    priv fun fonts_changed(var self) {
+        self.env = self.env.with_families(self.book.families)
+        self.ui.scroll.text.forget_fonts()
+        self.engine.forget_sizes()
+        self.renew_painter()
+    }
+
+    // The fonts the last layout missed looked for: whether there are more
+    // now, so that it is to be done again.
+    priv fun find_fonts(var self) -> bool {
+        let names = self.ui.scroll.text.unknown
+        let cs = self.ui.scroll.text.missing
+        if names.len() == 0 && cs.len() == 0 {
+            return false
+        }
+        self.ui.scroll.text.unknown = []
+        self.ui.scroll.text.missing = []
+        // both, whatever the first finds
+        let families = self.book.find_families(names)
+        let characters = self.book.find_characters(cs, self.env.lang.tags)
+        if families || characters {
+            self.fonts_changed()
+        }
+        return families || characters
     }
 
     // Whether the tree is behind the model or the looks.
@@ -709,7 +755,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
                 self.width = w
                 self.height = h
                 self.env.scale = s
-                self.painter = painter_for(w, h, s, self.env.faces, self.env.theme.color(Color.Window))
+                self.painter = painter_of(w, h, s, self.env.families, self.env.theme.color(Color.Window))
                 self.full = true
                 self.look_dirty = true
             }
@@ -931,6 +977,8 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             m.overlay = self.ui.overlay // lane O
             m.slots = self.ui.slots
             m.slot_queue = self.ui.slot_queue
+            m.pages = self.ui.pages
+            self.ui.pages = [:]
             m.cats = self.cats
             self.cats = [:]
             let (rv, el) = m.resolve(shown, self.env, self.element)
@@ -949,6 +997,8 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             m.overlay = overlay_world()
             m.slots = [:]
             self.ui.locals = m.locals
+            self.ui.pages = m.pages
+            m.pages = [:]
             // what gone elements kept goes with them (D392)
             self.ui.forget(m.gone)
             // the engine and the worlds it changes taken out while it lays
@@ -971,6 +1021,10 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
             self.ui.take_overlay(g.overlay) // lane O
             self.tree_wake = m.wake.min(g.wake)
             passes = if g.scroll.again { passes + 1 } else { PASSES }
+            if self.find_fonts() {
+                // once more: each name and character is looked for once
+                passes = passes.min(PASSES - 1)
+            }
         }
         // `cx.text` speaks the language of the window's root view
         self.cx.lang = env_inside(self.body, self.env).lang.with_made(self.cats)
@@ -1173,6 +1227,7 @@ impl<S: Model<M, D>, M, D> Runtime<S, M, D> {
 pub async fun run_on<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window) -> (S, Window) {
     let (w0, h0) = win.size()
     var rt: Runtime<S, M, D> = runtime_with(model, deps, o.theme, typeface_of(o), w0, h0, win.scale())
+    rt.use_fonts(o.named, o.folders_for(win))
     rt.speak(o)
     rt.reduce_motion(motion_reduced(o.motion, win))
     // every post wakes the window's wait (MYLA-1190)
@@ -1442,6 +1497,7 @@ pub async fun run_with<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, firs
 pub async fun run_titled<S: Model<M, D>, M, D>(model: S, deps: D, o: Options, first: [M], win: Window, title: (S) -> str) -> (S, Window) {
     let (w0, h0) = win.size()
     var rt: Runtime<S, M, D> = runtime_with(model, deps, o.theme, typeface_of(o), w0, h0, win.scale())
+    rt.use_fonts(o.named, o.folders_for(win))
     rt.speak(o)
     rt.reduce_motion(motion_reduced(o.motion, win))
     rt.said_title = None

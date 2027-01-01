@@ -66,6 +66,20 @@ pub fun code_points(line: str) -> int32 {
     return n
 }
 
+// The code points of `line` from the column `start` up to `end` (from 1, as
+// the compiler counts them).
+#test("let ü = 1", 5, 6)["ü"]
+#test("ab", 2, 9)["b"]
+pub fun columns(line: str, start: int32, end: int32) -> str {
+    var sb = StringBuilder()
+    var col = 0
+    for i in 0..line.len() {
+        if line[i] < 128u8 || line[i] >= 192u8 { col += 1 }
+        if col >= start && col < end { sb.append_byte(line[i]) }
+    }
+    return sb.build()
+}
+
 // A 0-based UTF-16 (line, character) for the compiler's 1-based (line, col),
 // clamped to the document; the start of the document when it's empty.
 pub struct Pos { line: int32, character: int32 }

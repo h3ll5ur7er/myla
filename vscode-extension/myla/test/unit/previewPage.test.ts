@@ -98,7 +98,7 @@ test("VS Code keeps its keys: Ctrl/Cmd chords and F1; the preview gets the rest"
     key("w", "KeyW", { metaKey: true }),
     key("Tab", "Tab", { ctrlKey: true }),
     key("`", "Backquote", { ctrlKey: true }),
-    key("c", "KeyC", { ctrlKey: true }),
+    key("C", "KeyC", { ctrlKey: true, shiftKey: true }),
     key("v", "KeyV", { metaKey: true }),
     key("F1", "F1"),
   ];
@@ -110,6 +110,9 @@ test("VS Code keeps its keys: Ctrl/Cmd chords and F1; the preview gets the rest"
     key("Escape", "Escape"),
     key("F5", "F5"),
     key("a", "KeyA", { ctrlKey: true }),
+    key("c", "KeyC", { ctrlKey: true }),
+    key("x", "KeyX", { ctrlKey: true }),
+    key("v", "KeyV", { ctrlKey: true }),
     key("z", "KeyZ", { metaKey: true }),
     key("ArrowLeft", "ArrowLeft", { ctrlKey: true }),
     key("Backspace", "Backspace", { altKey: true }),

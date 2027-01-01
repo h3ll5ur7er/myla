@@ -52,7 +52,8 @@ pub fun menu_scroll(content: View) -> View {
 
 // What a scroll view keeps across frames, by element (internal): its
 // offset in points, the size of its content and its viewport at the last
-// layout, the target last brought into view and the focus last seen.
+// layout, whether it shows bars, the target last brought into view and the
+// focus last seen.
 #derive(Eq)
 pub struct ScrollState {
     priv x: float,
@@ -60,6 +61,7 @@ pub struct ScrollState {
     content: Size,
     priv view: Rect,
     priv axes: ScrollAxes,
+    priv bars: bool,
     priv target: str,
     priv focus_seen: int,
     priv picked: str,
@@ -99,12 +101,18 @@ pub struct ScrollWorld {
     // the row (its list, its index) of a selection of several a press is on:
     // picked alone at the release, unless a drag took the selection
     priv picking: Option<(int, int)>,
+    // the letters typed on a list to find a row, when, and on which
+    // (ui/list.my)
+    priv typed: str,
+    priv typed_at: int64,
+    priv typed_in: int,
 }
 
 pub fun scroll_world() -> ScrollWorld {
     return ScrollWorld { states: [:], px: -1.0, py: -1.0, drag: 0, drag_y: true, grab: 0.0, grab_offset: 0.0, hot: [],
                          lists: [:], picks: [:], mods: no_modifiers(), again: false, text: text_world(), dnd: drag_world(), panes: pane_world(),
-                         heights: [:], seek: None, by_press: false, picking: None }
+                         heights: [:], seek: None, by_press: false, picking: None,
+                         typed: "", typed_at: 0i64, typed_in: 0 }
 }
 
 // A scroll view's node's handler: its element and offset (internal).
@@ -150,7 +158,8 @@ const MIN_THUMB: float = 24.0
 
 // Content that scrolls: its children one under another (`.Horizontal`: side
 // by side), at their own size, seen through the space the view is offered.
-// `bars: false` hides the scroll bars.
+// `bars: false` leaves the scroll bars out; with them, a press at the edge
+// where one is drawn is the bar's.
 pub fun scroll_view(axes: ScrollAxes = ScrollAxes.Vertical, bars: bool = true, spacing: int = 8, children: [View] = []) -> View {
     let content = if axes == ScrollAxes.Horizontal {
         hstack(spacing: spacing, alignment: VAlign.Top, children: children)
@@ -214,7 +223,7 @@ fun content_proposal(a: ScrollAxes, w: Option<float>, h: Option<float>) -> Propo
 }
 
 pub fun fresh_state(a: ScrollAxes) -> ScrollState {
-    return ScrollState { x: 0.0, y: 0.0, content: size(0.0, 0.0), view: rect(0.0, 0.0, 0.0, 0.0), axes: a, target: "", focus_seen: 0, picked: "" }
+    return ScrollState { x: 0.0, y: 0.0, content: size(0.0, 0.0), view: rect(0.0, 0.0, 0.0, 0.0), axes: a, bars: true, target: "", focus_seen: 0, picked: "" }
 }
 
 // `x` within 0 and `most`, on the device's pixels at `k` (never past
@@ -321,6 +330,7 @@ impl Engine {
         let eid = v.eid
         var st = self.scroll.states.get(eid).unwrap_or(fresh_state(spec.axes))
         st.axes = spec.axes
+        st.bars = spec.bars
         st.view = cur
         st.content = size(cur.width, cur.height)
         let inner = clip.intersect(cur)
@@ -339,7 +349,10 @@ impl Engine {
                 want = self.rect_where(start, (n) => n.id == target)
             }
             st.target = target
-            let f = self.focused
+            // what the keys reach: the one picked in a popover that leaves the
+            // focus outside, else the focus
+            let p = self.overlay.pick
+            let f = if p > 0 && self.rect_where(start, (n) => n.eid == p).is_some() { p } else { self.focused }
             if f > 0 && f != st.focus_seen && f != eid {
                 if let Some(r) = self.rect_where(start, (n) => n.eid == f) {
                     want = Some(r)
@@ -497,6 +510,9 @@ impl ScrollWorld {
             let Some(st) = self.states.get(nodes[i].eid) else {
                 continue
             }
+            if !st.bars {
+                continue
+            }
             for vertical in [true, false] {
                 let along = if vertical { scrolls_y(st.axes) } else { scrolls_x(st.axes) }
                 if !along {
@@ -628,6 +644,10 @@ impl Interaction {
                 if let Some(acts) = self.list_key(info.eid, key, mods.shift, k) {
                     return Some(acts)
                 }
+                if key == Key.Char(' ') && self.finding(info.eid) {
+                    // a space in the name typed, not a page
+                    return Some(none)
+                }
                 let Some((dx, dy)) = key_step(st, key, mods.shift) else {
                     return None
                 }
@@ -636,6 +656,7 @@ impl Interaction {
                 }
                 return Some(none)
             }
+            Text(s) => { return self.list_text(nodes, s, k) }
             Focus(false) => {
                 self.scroll.drag = 0
                 return None

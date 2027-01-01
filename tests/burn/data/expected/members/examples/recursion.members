@@ -1,0 +1,109 @@
+#test(List.Cons(1, List.Cons(2, List.Cons(3, List.Nil))))[6]
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Nil  enum List: Nil  (examples/recursion.my)
+#test(List.Nil)[0]
+    Nil  enum List: Nil  (examples/recursion.my)
+List.Cons(h, t) => h + sum(t),
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+List.Nil        => 0,
+    Nil  enum List: Nil  (examples/recursion.my)
+#test(List.Cons(1, List.Cons(2, List.Nil)))[2]
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Nil  enum List: Nil  (examples/recursion.my)
+#test(List.Nil)[0]
+    Nil  enum List: Nil  (examples/recursion.my)
+List.Cons(_, t) => 1 + length(t),
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+List.Nil        => 0,
+    Nil  enum List: Nil  (examples/recursion.my)
+#test(List.Cons(2, List.Cons(5, List.Nil)))[List.Cons(4, List.Cons(10, List.Nil))]
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Nil  enum List: Nil  (examples/recursion.my)
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Nil  enum List: Nil  (examples/recursion.my)
+#test(List.Nil)[List.Nil]
+    Nil  enum List: Nil  (examples/recursion.my)
+    Nil  enum List: Nil  (examples/recursion.my)
+List.Cons(h, t) => List.Cons(h * 2, map_double(t)),
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+List.Nil        => List.Nil,
+    Nil  enum List: Nil  (examples/recursion.my)
+    Nil  enum List: Nil  (examples/recursion.my)
+#test(Tree.Node(Tree.Leaf(3), Tree.Leaf(4)))[7]
+    Node  enum Tree: Node(Tree, Tree)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+#test(Tree.Leaf(9))[9]
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+Tree.Leaf(n)    => n,
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+Tree.Node(l, r) => total(l) + total(r),
+    Node  enum Tree: Node(Tree, Tree)  (examples/recursion.my)
+#test(Tree.Node(Tree.Leaf(4), Tree.Leaf(4)))["balanced pair"]
+    Node  enum Tree: Node(Tree, Tree)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+#test(Tree.Node(Tree.Leaf(4), Tree.Leaf(5)))["pair"]
+    Node  enum Tree: Node(Tree, Tree)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+#test(Tree.Node(Tree.Node(Tree.Leaf(1), Tree.Leaf(2)), Tree.Leaf(7)))["branch"]
+    Node  enum Tree: Node(Tree, Tree)  (examples/recursion.my)
+    Node  enum Tree: Node(Tree, Tree)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+#test(Tree.Leaf(1))["leaf"]
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+Tree.Node(Tree.Leaf(a), Tree.Leaf(b)) if a == b => "balanced pair",
+    Node  enum Tree: Node(Tree, Tree)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+Tree.Node(Tree.Leaf(_), Tree.Leaf(_))           => "pair",
+    Node  enum Tree: Node(Tree, Tree)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+Tree.Node(_, _)                                  => "branch",
+    Node  enum Tree: Node(Tree, Tree)  (examples/recursion.my)
+Tree.Leaf(_)                                     => "leaf",
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+var acc = List.Nil
+    Nil  enum List: Nil  (examples/recursion.my)
+acc = List.Cons(i, acc)
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+#test(List.Cons(1, List.Nil), List.Cons(2, List.Cons(3, List.Nil)))[6]
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Nil  enum List: Nil  (examples/recursion.my)
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Nil  enum List: Nil  (examples/recursion.my)
+#test(List.Nil, List.Cons(7, List.Nil))[7]
+    Nil  enum List: Nil  (examples/recursion.my)
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Nil  enum List: Nil  (examples/recursion.my)
+List.Cons(h, t) => sum(List.Cons(h, t)) + sum(b),
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+List.Nil        => sum(b),
+    Nil  enum List: Nil  (examples/recursion.my)
+let xs = List.Cons(1, List.Cons(2, List.Cons(3, List.Nil)))
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Cons  enum List: Cons(int, List)  (examples/recursion.my)
+    Nil  enum List: Nil  (examples/recursion.my)
+let t = Tree.Node(Tree.Node(Tree.Leaf(1), Tree.Leaf(2)), Tree.Leaf(7))
+    Node  enum Tree: Node(Tree, Tree)  (examples/recursion.my)
+    Node  enum Tree: Node(Tree, Tree)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+print(shape(Tree.Node(Tree.Leaf(4), Tree.Leaf(4))))  // balanced pair
+    Node  enum Tree: Node(Tree, Tree)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)
+    Leaf  enum Tree: Leaf(int)  (examples/recursion.my)

@@ -47,6 +47,7 @@ from collections.abc import Callable
 
 from ._native import CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON, Program, native_build, wine, wine_server, write_program
 from ._tools import STDLIB_ROOT, selfhost_tool
+from . import test_window_x11
 from .test_window import MISFITS, MISFITS_OUT, xvfb_display
 
 QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
@@ -165,7 +166,8 @@ async fun main() {
                        border: Some(image.rgb(80u8, 80u8, 90u8)))
     w.set_frame_colors(false)
     for c in [Cursor.Arrow, Cursor.Text, Cursor.Hand, Cursor.ResizeHorizontal, Cursor.ResizeVertical, Cursor.ResizeTopLeft,
-              Cursor.ResizeTopRight, Cursor.Move, Cursor.NotAllowed, Cursor.Wait, Cursor.Progress, Cursor.Crosshair, Cursor.Text] {
+              Cursor.ResizeTopRight, Cursor.Move, Cursor.NotAllowed, Cursor.Wait, Cursor.Progress, Cursor.Crosshair, Cursor.Hidden,
+              Cursor.Text] {
         w.set_cursor(c)
     }
     print(f"cursor text {w.cursor() == Cursor.Text}")
@@ -187,6 +189,33 @@ CLIP_OUT = """cursor text true
 1048576 bytes 2420661961 'line 0 of th' true
 6 bytes 294059985 'picked' / 1048576 bytes 2420661961 'line 0 of th'
 error: the window is closed
+"""
+# A window whose pointer is a picture, then none, then the picture again; a line
+# read after each.
+POINTER_PROGRAM = """import std.window as window
+import std.image as image
+from std.image import Layout
+from std.io import stdin
+from std.window import Cursor, CursorImage, Event
+
+#main
+async fun main() {
+    var w = window.open("pointer", 300, 300).expect("no window")
+    var img = image.new<uint8>(32, 32, Layout.Rgba, 0u8)
+    for y in 0..32 {
+        for x in 0..16 {
+            img.data[(y * 32 + x) * 4] = 200u8
+            img.data[(y * 32 + x) * 4 + 3] = 255u8
+        }
+    }
+    var lines = stdin()
+    for clear in [false, true, false] {
+        w.set_cursor(if clear { Cursor.Hidden } else { Cursor.Picture(CursorImage { image: img, x: 7, y: 9 }) })
+        print(f"shown {clear}")
+        let line = lines.read_line()
+    }
+    w.close()
+}
 """
 CLIP_KEPT = "29 bytes 1223305016 'from another'\n"
 
@@ -615,6 +644,42 @@ class UnderWine(unittest.TestCase):
             self.assertEqual(subprocess.run([*wine(), mover], env=self.env, timeout=120, **QUIET).returncode, 0)
 
         check_origin(self, [*wine(), exe], self.env, move)
+
+    def test_no_pointer_and_one_of_the_programs_own(self):
+        exe = self.build("pointer", POINTER_PROGRAM)
+        proc = subprocess.Popen([*wine(), exe], env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+        try:
+            x = test_window_x11.Client(int(self.env["DISPLAY"][1:]))
+            try:
+                for clear in (False, True, False):
+                    self.assertEqual(proc.stdout.readline(), f"shown {str(clear).lower()}\n")
+                    # (Wine asks for the shape when the pointer moves)
+                    end = time.monotonic() + 20
+                    at = 100
+                    while True:
+                        at = 210 - at
+                        w, h, px, py, pixels = x.pointer(x.root, at, at)
+                        if clear and set(pixels) == {0} or not clear and 0xffc80000 in pixels or time.monotonic() > end:
+                            break
+                        time.sleep(0.1)
+                    if clear:
+                        self.assertEqual(set(pixels), {0})
+                    else:
+                        self.assertEqual((w, h, px, py), (32, 32, 7, 9))
+                        # half red, half clear, each row the same
+                        self.assertEqual(pixels[:32], (0xffc80000,) * 16 + (0,) * 16)
+                        self.assertEqual(pixels[:32] * 32, pixels)
+                    proc.stdin.write("\n")
+                    proc.stdin.flush()
+            finally:
+                x.s.close()
+            self.assertEqual((proc.stdout.read(), proc.wait(30)), ("", 0))
+        finally:
+            proc.kill()
+            proc.wait(10)
+            proc.stdin.close()
+            proc.stdout.close()
 
     def test_a_picture_whose_list_is_of_another_length(self):
         with open(MISFITS, encoding="utf-8") as fh:

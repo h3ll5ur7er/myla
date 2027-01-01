@@ -1,0 +1,13 @@
+type error: cannot derive Ord for enum 'E': payload #1 of variant 'B' has type 'bool', which isn't Ord
+  --> examples/errors/type_derive_ord_field_not_ord.my:6:1
+  |
+6 | enum E { A, B(int, bool) }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+type error: cannot derive Ord for struct 'P': field 'xs' has type '[int32]', which isn't Ord
+  --> examples/errors/type_derive_ord_field_not_ord.my:8:1
+  |
+8 | struct P { n: int, xs: [int] }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 2 previous errors

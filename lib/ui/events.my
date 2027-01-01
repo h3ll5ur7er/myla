@@ -11,7 +11,7 @@ from .view import action_of, no_action, Action, Role, Axis, AccessState, AccessA
 from .layout import Node, Handler, FieldState
 from .view import Env
 from .element import Marks, no_marks
-from .controls import hides_inside, CLICKS_TAG, CURSOR_TAG, FOCUS_TAG, HOOK_TAG
+from .controls import hides_inside, CLICKS_TAG, CURSOR_TAG, FOCUS_TAG, HOOK_TAG, DISCLOSURE_TAG
 from .scroll import ScrollWorld, scroll_world, MENU_SCROLL_TAG
 import std.task as task
 from .overlay import OverlayWorld, overlay_world, EDIT_MENU_TAG
@@ -19,6 +19,7 @@ from .textfield import dots, printable
 from .textarea import bounded
 from std.data.json import Json
 from .local import SlotQueue, is_local_tag, is_view_tag
+from .markdown import PageTree
 from std.i18n import Message
 from .titlebar import FrameWorld, frame_world, edge_cursor, is_window_button, MOVES_TAG, WINDOW_BUTTON_TAG, MAXIMIZE_TAG
 
@@ -58,6 +59,8 @@ pub struct Interaction {
     slots: [int: Json],
     priv slot_queue: SlotQueue,
     priv locals: [int: Json],
+    // the Markdown pages' trees by their element (ui/richtext.my)
+    priv pages: [int: PageTree],
     // the window's own frame, where the program draws it (ui/titlebar.my)
     frame: FrameWorld,
     // the field or the editor an input method composes in (0: none)
@@ -67,7 +70,7 @@ pub struct Interaction {
 pub fun interaction() -> Interaction {
     return Interaction { marks: no_marks(), capture: 0, fields: [:], changed: false, now: 0i64, shift: false, scroll: scroll_world(), overlay: overlay_world(),
                          clicks: 0, click_at: 0i64, click_x: 0.0, click_y: 0.0, by: 1, by_lo: 0, by_hi: 0,
-                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow, slots: [:], slot_queue: None, locals: [:], frame: frame_world(), composer: 0 }.with_edits()
+                         copy_out: None, paste_into: 0, cursor: Cursor.Arrow, slots: [:], slot_queue: None, locals: [:], pages: [:], frame: frame_world(), composer: 0 }.with_edits()
 }
 
 // The editing commands a text view takes, for a program's menu or palette
@@ -169,7 +172,7 @@ impl Interaction {
             .concat(t.can.keys()).concat(t.cursors.keys()).concat(s.panes.splits.keys()).concat(s.panes.grips.keys())
             .concat(s.panes.trees.keys()).concat(s.panes.expanded.keys()).concat(s.dnd.sources.keys())
             .concat(s.dnd.targets.keys()).concat(self.overlay.open.keys()).concat(self.overlay.triggers.keys())
-            .concat(self.slots.keys())
+            .concat(self.slots.keys()).concat(self.pages.keys())
     }
 
     priv fun forget(var self, gone: [int]) {
@@ -218,6 +221,9 @@ impl Interaction {
             }
             if self.slots.contains(k) {
                 self.slots.remove(k)
+            }
+            if self.pages.contains(k) {
+                self.pages.remove(k)
             }
         }
     }
@@ -597,7 +603,16 @@ impl Interaction {
             Key(_, _, true) | Text(_) => { self.clicks = 0 }
             _ => {}
         }
-        let acts = self.dispatch(nodes, e, k)
+        var acts = self.dispatch(nodes, e, k)
+        if self.overlay.keep >= 0 {
+            // a press in a popover that leaves the focus where it is
+            self.mark(self.marks.pressed, self.marks.hovered, self.overlay.keep)
+            self.overlay.keep = -1
+        }
+        if self.overlay.before.len() > 0 {
+            acts = self.overlay.before.concat(acts)
+            self.overlay.before = []
+        }
         match e {
             // (typed where it was composed)
             Text(_) => { self.composer = 0 }
@@ -924,7 +939,7 @@ impl Interaction {
     // the focus (the caret stays), so that its context menu's commands act
     // on it; on a page of rich text, the page takes it.
     priv fun focus_for_menu(var self, nodes: [Node], x: float, y: float) {
-        if self.overlay.layers.len() > 0 {
+        if self.top_layer() >= 0 {
             return
         }
         let h = hit(nodes, x, y)
@@ -946,7 +961,7 @@ impl Interaction {
     // points that what the pointer hits is inside of (or around), none
     // while a layer (a menu, a dialog) is open.
     priv fun double_click_at(self, nodes: [Node], x: float, y: float) -> [Action] {
-        if self.overlay.layers.len() > 0 {
+        if self.top_layer() >= 0 {
             return []
         }
         let h = hit(nodes, x, y)
@@ -1323,11 +1338,13 @@ pub fun semantics_with(nodes: [Node], marks: Marks, sel: (Node) -> Picked) -> [S
         if n.tag == CLICKS_TAG || n.tag == CURSOR_TAG || n.tag == FOCUS_TAG || n.tag == HOOK_TAG || n.tag == MENU_SCROLL_TAG || n.tag == EDIT_MENU_TAG || n.tag == MOVES_TAG || n.tag == WINDOW_BUTTON_TAG || n.tag == MAXIMIZE_TAG || is_local_tag(n.tag) {
             // `.on_double_click`'s wrapper, a text's own menu and a slot
             // (`local`) aren't elements of their own here: an id set on
-            // them is their first child's (the view they wrap)
+            // them is their first child's (the view they wrap), through
+            // any of them inside
             depth_of[i] = d - 1
             owner[i] = up
-            if n.id.len() > 0 {
-                carried[i + 1] = n.id
+            let given = if n.id.len() > 0 { n.id } else { carried.get_or(i, "") }
+            if given.len() > 0 {
+                carried[i + 1] = given
             }
             if around.len() > 0 {
                 told[i] = around
@@ -1386,7 +1403,9 @@ fun actions_of(n: Node, bits: int, inside: bool) -> int {
     match n.handler {
         Tap(_) => {
             out = out | action_bit(AccessAction.Press)
-            if expandable && n.role == Role.Button {
+            if expandable && n.tag == DISCLOSURE_TAG {
+                out = out | action_bit(if expanded { AccessAction.Collapse } else { AccessAction.Expand })
+            } else if expandable && n.role == Role.Button {
                 // a menu's button
                 out = out | action_bit(AccessAction.ShowMenu)
             }
@@ -1399,7 +1418,11 @@ fun actions_of(n: Node, bits: int, inside: bool) -> int {
                 out = out | action_bit(AccessAction.Increment) | action_bit(AccessAction.Decrement)
             }
         }
-        Row(_) => { out = out | action_bit(AccessAction.Select) }
+        Row(r) => {
+            if !r.head {
+                out = out | action_bit(AccessAction.Select)
+            }
+        }
         _ => {}
     }
     if expandable && n.role != Role.Button {

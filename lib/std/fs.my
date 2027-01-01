@@ -14,6 +14,7 @@
 from .io import Read, Write, Seek, SeekFrom, Pollable, AsyncRead, Close, buffered, buffered_writer, copy
 import .bytes as bytes_m // `from_str`, `to_str`: a `File`'s bytes
 import .platform.path_style as style // `WINDOWS` (D215)
+from .platform import TARGET // no user's directories on wasm32
 
 // `IoError` and its functions are std.ioerror's (MYLA-432), re-exported
 // here, where programs have always imported them.
@@ -889,6 +890,59 @@ fun spelled(root: str, done: [str], win: bool) -> str {
         first = false
     }
     return sb.build()
+}
+
+// --- The user's directories -----------------------------------------------------
+
+// The directory where the user's programs keep their settings, each in a
+// directory of its own name below it: `$XDG_CONFIG_HOME`, else `~/.config`;
+// on Windows `%APPDATA%`. It may not exist yet (`make_dir_all`). `None` where
+// the environment names none, and on wasm32, which has no user.
+pub fun config_dir() -> Option<str> {
+    return user_dir("XDG_CONFIG_HOME", ".config", "APPDATA")
+}
+
+// The directory where the user's programs keep what they can make again, each
+// in a directory of its own name below it: `$XDG_CACHE_HOME`, else
+// `~/.cache`; on Windows `%LOCALAPPDATA%`. It may not exist yet
+// (`make_dir_all`), and may be emptied while the program isn't running.
+// `None` as for `config_dir`.
+pub fun cache_dir() -> Option<str> {
+    return user_dir("XDG_CACHE_HOME", ".cache", "LOCALAPPDATA")
+}
+
+// The directory the variable `xdg` names, or `below` in the home directory;
+// on Windows the one `windows` names.
+fun user_dir(xdg: str, below: str, windows: str) -> Option<str> {
+    if TARGET == "wasm32-wasi" {
+        return None
+    }
+    if style.WINDOWS {
+        let dir = __getenv(windows)
+        return if dir == "" { None } else { Some(root_of(dir, true)) }
+    }
+    return user_dir_of(__getenv(xdg), __getenv("HOME"), below)
+}
+
+// `user_dir` on Linux, of the variables' values. A relative path in either
+// says nothing, as the working directory is no place for a user's files
+// (XDG's rule for its variables).
+#test("/x/conf", "/home/u", ".config")[Some("/x/conf")]
+#test("/x/conf/", "/home/u", ".config")[Some("/x/conf")]
+#test("", "/home/u", ".config")[Some("/home/u/.config")]
+#test("conf", "/home/u/", ".cache")[Some("/home/u/.cache")]
+#test("", "/", ".cache")[Some("/.cache")]
+#test("", "", ".config")[None]
+#test("", "u", ".config")[None]
+fun user_dir_of(xdg: str, home: str, below: str) -> Option<str> {
+    if xdg.starts_with("/") {
+        return Some(root_of(xdg, false))
+    }
+    if !home.starts_with("/") {
+        return None
+    }
+    let root = root_of(home, false)
+    return Some(if root == "/" { "/" + below } else { root + "/" + below })
 }
 
 // --- Temporary files and directories (MYLA-339) ---------------------------------

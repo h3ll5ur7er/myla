@@ -1,0 +1,17 @@
+await task.yield()
+    yield  pub async fun yield() {  (lib/std/task.my)
+if words[at].starts_with("'") { become await inside(words, at, quoted) }
+    starts_with  impl str: fun starts_with(self, prefix: str) -> bool {  (lib/std/str.my)
+if words[at].ends_with("'") { become await outside(words, at + 1, quoted + 1) }
+    ends_with  impl str: fun ends_with(self, suffix: str) -> bool {  (lib/std/str.my)
+if self.seen >= n { return self.seen }
+    seen  actor Tally: seen: int,  (examples/async_tail_calls.my)
+    seen  actor Tally: seen: int,  (examples/async_tail_calls.my)
+self.seen += 1
+    seen  actor Tally: seen: int,  (examples/async_tail_calls.my)
+become await self.count_to(n)
+    count_to  impl Tally: async fun count_to(var self, n: int) -> int {  (examples/async_tail_calls.my)
+async let a = t.count_to(500)
+    count_to  impl Tally: async fun count_to(var self, n: int) -> int {  (examples/async_tail_calls.my)
+async let b = t.count_to(1000)
+    count_to  impl Tally: async fun count_to(var self, n: int) -> int {  (examples/async_tail_calls.my)

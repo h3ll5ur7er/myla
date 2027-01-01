@@ -1,0 +1,61 @@
+#test(2, 4, 0)[image.rgb(230u8, 50u8, 40u8)]
+    rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+#test(2, 0, 0)[image.rgb(120u8, 180u8, 255u8)]
+    rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+let colours = [image.rgb(120u8, 180u8, 255u8), image.rgb(60u8, 140u8, 60u8), image.rgb(40u8, 100u8, 40u8), image.rgb(230u8, 50u8, 40u8)]
+    rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+    rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+    rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+    rgb  impl<S: Sample> Pixels<S>: pub fun rgb(r: uint8, g: uint8, b: uint8) -> Color {  (lib/std/image/image.my)
+var img = image.new(W, H, Layout.Rgba, 255u8)
+    new  impl Format for ImageError: pub fun new<S: Sample>(width: int, height: int, layout: Layout, fill: S) -> Image<S> {  (lib/std/image/image.my)
+    Rgba  pub enum Layout: Rgba  (lib/std/image/image.my)
+for y in 0..H {
+    H  const H: int = 8  (examples/gif_animation.my)
+for x in 0..W {
+    W  const W: int = 20  (examples/gif_animation.my)
+img.set_color(x, y, colour(x, y, t))
+    set_color  impl<S: Sample> Image<S>: fun set_color(var self, x: int, y: int, c: Color) {  (lib/std/image/image.my)
+frames.push(Frame { image: img, x: 0, y: 0, delay_ms: 120, disposal: Disposal.Unspecified })
+    Unspecified  pub enum Disposal: Unspecified  (lib/std/image/gif.my)
+let a = Animation { width: W, height: H, loops: 0, background: image.rgba(0u8, 0u8, 0u8, 0u8), frames: frames }
+    rgba  impl<S: Sample> Pixels<S>: pub fun rgba(r: uint8, g: uint8, b: uint8, a: uint8) -> Color {  (lib/std/image/image.my)
+let file = gif.encode_all(a, false)
+    encode_all  impl Canvas: pub fun encode_all(a: Animation, dither: bool = true) -> [uint8] {  (lib/std/image/gif.my)
+print(f"{file.len()} bytes, {a.frames.len()} frames of {W}x{H}")
+    frames  pub struct Animation: frames: [Frame],  (lib/std/image/gif.my)
+match gif.decode_all(file, image.MAX_PIXELS) {
+    decode_all  impl Reader: pub fun decode_all(b: [uint8], max_pixels: int64 = image.MAX_PIXELS) -> Result<Animation, ImageError> {  (lib/std/image/gif.my)
+    MAX_PIXELS  pub const MAX_PIXELS: int64 = 0x10000000  (lib/std/image/image.my)
+print(f"loops {back.loops} (0: forever)")
+    loops  pub struct Animation: loops: int,  (lib/std/image/gif.my)
+for f in back.frames {
+    frames  pub struct Animation: frames: [Frame],  (lib/std/image/gif.my)
+print(f"frame at ({f.x}, {f.y}), {f.image.width}x{f.image.height}, {f.delay_ms} ms, {f.disposal}")
+    x  pub struct Frame: x: int,  (lib/std/image/gif.my)
+    y  pub struct Frame: y: int,  (lib/std/image/gif.my)
+    image  pub struct Frame: image: Image8,  (lib/std/image/gif.my)
+    width  pub struct Image<S>: width: int,  (lib/std/image/image.my)
+    image  pub struct Frame: image: Image8,  (lib/std/image/gif.my)
+    height  pub struct Image<S>: height: int,  (lib/std/image/image.my)
+    delay_ms  pub struct Frame: delay_ms: int,  (lib/std/image/gif.my)
+    disposal  pub struct Frame: disposal: Disposal,  (lib/std/image/gif.my)
+let shown = gif.composite(back)
+    composite  impl Reader: pub fun composite(a: Animation) -> [Image8] {  (lib/std/image/gif.my)
+print(f"shown as made: {shown == gif.composite(a)}")
+    composite  impl Reader: pub fun composite(a: Animation) -> [Image8] {  (lib/std/image/gif.my)
+for y in 0..H {
+    H  const H: int = 8  (examples/gif_animation.my)
+for x in 0..W {
+    W  const W: int = 20  (examples/gif_animation.my)
+let c = last.color_at(x, y)
+    color_at  impl<S: Sample> Image<S>: fun color_at(self, x: int, y: int) -> Color {  (lib/std/image/image.my)
+sb.append(f"{glyph(c.r as int, c.g as int)}", 0, 1)
+    r  pub struct Color: r: uint8,  (lib/std/image/image.my)
+    g  pub struct Color: g: uint8,  (lib/std/image/image.my)
+match gif.info(file) {
+    info  impl Reader: pub fun info(b: [uint8]) -> Result<ImageInfo, ImageError> {  (lib/std/image/gif.my)
+Ok(i) => print(f"info: {i.width}x{i.height}, {i.frames} frames")
+    width  pub struct ImageInfo: width: int,  (lib/std/image/image.my)
+    height  pub struct ImageInfo: height: int,  (lib/std/image/image.my)
+    frames  pub struct ImageInfo: frames: int,  (lib/std/image/image.my)

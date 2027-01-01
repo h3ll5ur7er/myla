@@ -1,9 +1,10 @@
 // Menus (docs/Architecture/UI.md, "Overlays"): a menu is a layer
 // (ui/overlay.my) whose being open is the framework's state by element, as
 // hover and focus are: `menu_button(label) { … }` opens it from a button,
-// `.context_menu { … }` from a secondary click or the menu key, at the
-// pointer; `picker_style(menu_picker)` makes a picker a button that opens a
-// menu of its choices. Its items are views: `item` (with `.checked`,
+// `.context_menu() { … }` from a secondary click or the menu key, at the
+// pointer (`.context_menu_of(f)`: its items made only then);
+// `picker_style(menu_picker)` makes a picker a button that opens a menu of
+// its choices. Its items are views: `item` (with `.checked`,
 // `.disabled`, `.shortcut`), `separator`, and `submenu`, a menu beside its
 // item. The arrows, Home and End move through the items, Enter and Space
 // fire one, Right and Left open and close a submenu, Escape closes, letters
@@ -17,10 +18,10 @@ from .view import View, Kind, Env, Role, Action, view_of, vstack, hstack, text, 
 from .layout import Engine, Op, Handler
 from .element import Matcher
 from .events import Interaction, EditPort, EditCommand, edit_bit, edit_action
-from .controls import PickerState, Part, part, focus_ring, faded, lines_bounds
+from .controls import PickerState, Part, part, focus_ring, faded, lines_bounds, Styles, styled
 from .scroll import menu_scroll
 from .overlay import LayerSpec, LayerKind, Placement, panel
-from .shortcuts import Shortcut, shortcut_title, parse_chord, shortcut_words
+from .shortcuts import Shortcut, shortcut_of, shortcut_words
 from .lang import Labelled, Label
 from .view import labelled
 import .messages as words
@@ -36,11 +37,18 @@ pub struct MenuSpec {
     // the framework's own context menu of a text (Cut, Copy, Paste, Select
     // all): a program's `.context_menu` around it replaces it
     priv fallback: bool,
+    // the title of the item that goes over the anchor's title and is
+    // highlighted as the menu opens (a picker's choice; "": the menu goes
+    // below its anchor)
+    priv chosen: str,
+    // makes the items when the menu opens, instead of them as the content
+    priv make: Option<() -> [View]>,
 }
 
 // An item's settings (internal): its title and action, its shortcut's
 // text, whether it is checked, whether it opens a submenu and whether that
-// is open, or it is a palette's row picked (it stays highlighted).
+// is open, or it is a palette's row picked (it stays highlighted), whether
+// it is a palette's row.
 pub struct ItemSpec {
     priv title: str,
     priv action: Action,
@@ -48,6 +56,22 @@ pub struct ItemSpec {
     priv checked: bool,
     priv sub: bool,
     priv lit: bool,
+    priv row: bool,
+}
+
+// What a menu item's style is given, and a row's of the command palette:
+// `label` is the title, `shortcut` its keys as they are shown ("" for none);
+// `checks` says whether the items around it may have a check mark, so that
+// all of them keep its room: those of a menu do. `submenu` is an item that
+// opens one.
+pub struct MenuItemState {
+    label: View,
+    shortcut: str,
+    checked: bool,
+    checks: bool,
+    submenu: bool,
+    highlighted: bool,
+    enabled: bool,
 }
 
 // A small drawn shape: a chevron down (a menu button's), right (a
@@ -71,12 +95,20 @@ const MENU_KEY_WINDOWS: int = 93
 // Letters typed within this long find an item together, ns.
 pub const TYPE_AHEAD_NS: int64 = 1000000000
 
+// How long the pointer may rest on an item it crosses on its way to a
+// submenu before the item is taken instead, ns.
+pub const HEADING_NS: int64 = 300000000
+
+pub fun opened_by_pointer() -> Opened {
+    return Opened { by_key: false, at: point(0.0, 0.0) }
+}
+
 // ---- views ----------------------------------------------------------------
 
 // A menu item: its title (a `str` or a message), and the action it fires
 // (then every menu closes).
 pub fun item<L: Labelled>(title: L, action: Action) -> View {
-    return labelled(title, (s: str) => view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: s, action: action, chord: "", checked: false, sub: false, lit: false }), [])))
+    return labelled(title, (s: str) => view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: s, action: action, chord: "", checked: false, sub: false, lit: false, row: false }), [])))
 }
 
 // The framework's context menu of a text view around `v`: Cut, Copy, Paste
@@ -106,9 +138,13 @@ pub fun separator() -> View {
     return divider().padding(h: 8, v: 4)
 }
 
+// Set in the environment of a menu's items: an item elsewhere (a popover's)
+// keeps no room for a check mark.
+const IN_MENU: str = "ui.in_menu"
+
 // The items in a menu's panel.
 fun menu_panel(items: [View]) -> View {
-    return panel(menu_scroll(vstack(spacing: 0, alignment: .Leading, children: items)).padding(4).frame(min_width: 160))
+    return panel(menu_scroll(vstack(spacing: 0, alignment: .Leading, children: items)).padding(4).frame(min_width: 160).environment(IN_MENU, "on"), .Menu)
 }
 
 // A small shape drawn with lines in the foreground colour.
@@ -123,7 +159,7 @@ pub fun menu_button<L: Labelled>(label: L, items: [View] = []) -> View {
         text(label)
         glyph(GlyphShape.ChevronDown).frame(width: 8, height: 8)
     }, no_action())
-    return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: false, keys: keys_of_items(items), fallback: false }), [anchor, menu_panel(items)]))
+    return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: false, keys: keys_of_items(items), fallback: false, chosen: "", make: None }), [anchor, menu_panel(items)]))
 }
 
 // An item that opens a menu of `items` beside it.
@@ -132,22 +168,48 @@ pub fun submenu<L: Labelled>(title: L, items: [View] = []) -> View {
 }
 
 fun submenu_of(title: str, items: [View]) -> View {
-    let anchor = view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: title, action: no_action(), chord: "", checked: false, sub: true, lit: false }), []))
-    return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: true, keys: keys_of_items(items), fallback: false }), [anchor, menu_panel(items)]))
+    let anchor = view_of(Kind.Layer(LayerSpec.Item(ItemSpec { title: title, action: no_action(), chord: "", checked: false, sub: true, lit: false, row: false }), []))
+    return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: true, keys: keys_of_items(items), fallback: false, chosen: "", make: None }), [anchor, menu_panel(items)]))
 }
 
 impl View {
     // A menu of `items` opened at the pointer by a secondary click on the
     // view, or by the menu key (or shift+F10) while the focus is inside it.
     fun context_menu(self, items: [View] = []) -> View {
-        return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: true, sub: false, keys: keys_of_items(items), fallback: false }), [self, menu_panel(items)]))
+        return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: true, sub: false, keys: keys_of_items(items), fallback: false, chosen: "", make: None }), [self, menu_panel(items)]))
+    }
+
+    // A context menu whose items `items()` makes when it opens, for a view
+    // there are many of (a list's rows): nothing is built while it is closed.
+    // So its items' shortcuts are shown beside them but do nothing by
+    // themselves: a `.shortcut` or `.commands` makes keys work.
+    fun context_menu_of(self, items: () -> [View]) -> View {
+        return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: true, sub: false, keys: [], fallback: false, chosen: "", make: Some(items) }), [self]))
     }
 
     // The framework's context menu of a text view (internal): its items'
     // shortcuts are shown, not registered (the view takes the keys itself),
     // and a program's own `.context_menu` around the view replaces it.
     fun edit_context_menu(self, items: [View]) -> View {
-        return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: true, sub: false, keys: [], fallback: true }), [self, menu_panel(items)]))
+        return view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: true, sub: false, keys: [], fallback: true, chosen: "", make: None }), [self, menu_panel(items)]))
+    }
+
+    // How the items of menus and popovers inside the view look.
+    fun menu_item_style(self, f: (MenuItemState) -> View) -> View {
+        return styled(self, (s: Styles) => {
+            var o = s
+            o.menu_item = Some(f)
+            return o
+        })
+    }
+
+    // How the command palette's rows look.
+    fun palette_row_style(self, f: (MenuItemState) -> View) -> View {
+        return styled(self, (s: Styles) => {
+            var o = s
+            o.palette_row = Some(f)
+            return o
+        })
     }
 
     // On a menu item: a check mark before its title while `yes`.
@@ -197,7 +259,7 @@ pub fun menu_picker(s: PickerState) -> View {
             items.push(item(s.options[i], s.choose[i]).checked(i == s.selected))
         }
         let anchor = focus_ring(face, s.focused, r).on_tap(no_action())
-        let m = view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: false, keys: [], fallback: false }), [anchor, menu_panel(items)]))
+        let m = view_of(Kind.Layer(LayerSpec.Menu(MenuSpec { context: false, sub: false, keys: [], fallback: false, chosen: chosen, make: None }), [anchor, menu_panel(items)]))
         let shown = s.label.text_content().len() > 0
         return faded(hstack(spacing: 8) {
             if shown {
@@ -211,30 +273,30 @@ pub fun menu_picker(s: PickerState) -> View {
     })
 }
 
-// An item's look: a check mark's column, the title, the shortcut (as
-// `keys` names it, in the window's language), a submenu's chevron; on the
-// accent colour while highlighted.
-fun item_look(s: ItemSpec, keys: str, lit: bool, enabled: bool) -> View {
-    let fg = if lit && enabled { Color.OnAccent } else if enabled { Color.Text } else { Color.SecondaryText }
+// The usual look of a menu item: a check mark or its room, the title, the
+// shortcut at the right, a submenu's chevron; on the accent colour while
+// highlighted.
+pub fun standard_menu_item(s: MenuItemState) -> View {
+    let on = s.highlighted && s.enabled
     return hstack(spacing: 6) {
         if s.checked {
             glyph(GlyphShape.Check).frame(width: 10, height: 10)
-        } else {
+        } else if s.checks {
             empty().frame(width: 10, height: 10)
         }
-        text(s.title)
+        s.label
         spacer(min: 16)
-        if s.chord.len() > 0 {
-            text(keys).foreground(if lit && enabled { Color.OnAccent } else { Color.SecondaryText })
+        if s.shortcut.len() > 0 {
+            text(s.shortcut).foreground(if on { Color.OnAccent } else { Color.SecondaryText })
         }
-        if s.sub {
+        if s.submenu {
             glyph(GlyphShape.ChevronRight).frame(width: 8, height: 8)
         }
     }
     .padding(h: 8, v: 4)
     .frame(max_width: INFINITY, alignment: .Leading)
-    .foreground(fg)
-    .background(if lit && enabled { Color.Accent } else { Color.Clear })
+    .foreground(if on { Color.OnAccent } else if s.enabled { Color.Text } else { Color.SecondaryText })
+    .background(if on { Color.Accent } else { Color.Clear })
     .corner_radius(4)
 }
 
@@ -255,10 +317,13 @@ impl Matcher {
                     v.id = ""
                     v = v.with_children(kids)
                 }
-                if !self.overlay.open.contains(eid) && kids.len() > 1 {
+                if !self.overlay.open.contains(eid) {
                     // closed: its items' shortcuts (in its spec) stand in
                     // for them
-                    return v.with_children([kids[0]])
+                    return if kids.len() > 1 { v.with_children([kids[0]]) } else { v }
+                }
+                if let Some(make) = m.make {
+                    return v.with_children([kids[0], menu_panel(make())])
                 }
                 // a submenu's item stays highlighted while it is open
                 if m.sub && kids.len() > 1 {
@@ -274,7 +339,11 @@ impl Matcher {
             }
             Item(s) => {
                 let keys = if s.chord.len() > 0 { self.shortcut_text(s.chord, e) } else { "" }
-                return v.with_children([item_look(s, keys, self.marks.focused == eid || s.lit, !e.disabled)])
+                let draw = (if s.row { e.styles.palette_row } else { e.styles.menu_item }).unwrap_or(standard_menu_item)
+                return v.with_children([draw(MenuItemState { label: text(s.title), shortcut: keys, checked: s.checked,
+                                                             checks: s.checked || (!s.row && e.values.contains(IN_MENU)), submenu: s.sub,
+                                                             highlighted: self.marks.focused == eid || self.overlay.pick == eid || s.lit,
+                                                             enabled: !e.disabled })])
             }
             _ => { return v }
         }
@@ -313,7 +382,7 @@ fun keys_of_items(items: [View]) -> [Shortcut] {
         match v.kind {
             Layer(LayerSpec.Item(it), _) => {
                 if it.chord.len() > 0 && !it.sub {
-                    out.push(Shortcut { text: it.chord, chord: parse_chord(it.chord), action: it.action })
+                    out.push(shortcut_of(it.chord, it.action))
                 }
             }
             Layer(LayerSpec.Menu(m), _) => { out.extend(m.keys) }
@@ -370,7 +439,7 @@ impl Engine {
                         }
                     }
                     if here {
-                        self.register_keys(m.keys, e, depth + 1)
+                        self.register_keys(m.keys, e, depth + 1, v.eid)
                     }
                 }
                 if kids.len() > 1 {
@@ -378,8 +447,8 @@ impl Engine {
                     // a submenu's items line up with its item; a context
                     // menu opens at the pointer
                     let a = if m.sub { r.moved(0.0, -4.0) } else if m.context { rect(o.at.x, o.at.y, 0.0, 0.0) } else { r }
-                    self.queue_layer(v.eid, LayerKind.Menu, kids[1], e, a, if m.sub { Placement.Trailing } else { Placement.Below },
-                                     false, None, None, None, if o.by_key { "" } else { "-" })
+                    self.queue_layer(v.eid, LayerKind.Menu, kids[1], e, a, if m.sub { Placement.Trailing } else if m.chosen.len() > 0 { Placement.Over } else { Placement.Below },
+                                     false, None, None, None, if m.chosen.len() > 0 { m.chosen } else if o.by_key { "" } else { "-" })
                 }
                 return part(Role.Group, "", "", Handler.Inert, false)
             }
@@ -433,15 +502,50 @@ pub fun is_menu_key(k: Key, shift: bool) -> bool {
 #test(["Copy", "Cut", "Paste"], "pa", -1)[2]
 #test(["Copy", "Cut", "Paste"], "x", -1)[-1]
 pub fun type_ahead(titles: [str], typed: str, after: int) -> int {
-    let n = titles.len()
+    return type_ahead_in(titles.len(), (i: int) => titles[i], typed, after)
+}
+
+// `type_ahead` among `n` titles made as they are asked for (a list's rows):
+// none after the one found is.
+pub fun type_ahead_in(n: int, title: (int) -> str, typed: str, after: int) -> int {
     let want = typed.to_lower()
     for j in 1..n + 1 {
         let i = (after + j + n) % n
-        if titles[i].to_lower().starts_with(want) {
+        if title(i).to_lower().starts_with(want) {
             return i
         }
     }
     return -1
+}
+
+#test
+fun a_search_makes_no_title_after_the_one_it_finds() {
+    let title = (i: int) => if i < 3 { ["Alder", "Birch", "Cedar"][i] } else { panic(f"title {i} made") }
+    assert(type_ahead_in(100000, title, "c", -1) == 2)
+}
+
+// How far behind where the pointer left the item its way is counted from, and
+// so how much it may stray at once.
+const HEADING_SLACK: float = 4.0
+
+// Whether the pointer, now at `at`, is on its way from `left` to the menu in
+// `r`: in the triangle between `left` and the menu's nearer side.
+#test(point(50.0, 10.0), point(75.0, 30.0), rect(100.0, 0.0, 80.0, 100.0))[true]
+#test(point(50.0, 10.0), point(75.0, 70.0), rect(100.0, 0.0, 80.0, 100.0))[false] // steeper than to its corner
+#test(point(50.0, 10.0), point(50.0, 30.0), rect(100.0, 0.0, 80.0, 100.0))[false] // straight down
+#test(point(50.0, 10.0), point(40.0, 12.0), rect(100.0, 0.0, 80.0, 100.0))[false] // away
+#test(point(150.0, 10.0), point(125.0, 30.0), rect(20.0, 0.0, 80.0, 100.0))[true] // one on the left
+#test(point(50.0, 10.0), point(75.0, 10.0), rect(20.0, 0.0, 80.0, 100.0))[false] // over it already
+pub fun heads_for(left: Point, at: Point, r: Rect) -> bool {
+    let right = left.x <= r.x
+    if !right && left.x < r.max_x() {
+        return false
+    }
+    let side = if right { r.x } else { r.max_x() }
+    let start = if right { left.x - HEADING_SLACK } else { left.x + HEADING_SLACK }
+    let part = (at.x - start) / (side - start)
+    let gone = (at.x - left.x) / (side - start)
+    return gone > 0.0 && part <= 1.0 && at.y >= left.y + (r.y - left.y) * part && at.y <= left.y + (r.max_y() - left.y) * part
 }
 
 impl Interaction {
@@ -449,6 +553,8 @@ impl Interaction {
     // focused), a context menu at `at`.
     priv fun open_menu(var self, eid: int, by_key: bool, at: Point) {
         self.overlay.open[eid] = Opened { by_key: by_key, at: at }
+        self.overlay.left_at = point(self.overlay.px, self.overlay.py)
+        self.overlay.toward = 0
         self.overlay.typed = ""
         self.changed = true
     }

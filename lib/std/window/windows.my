@@ -540,6 +540,16 @@ impl Win {
         return os.window_set_cursor(self.rec, id)
     }
 
+    // The picture `rgba`, `width` by `height` pixels, shown there as the
+    // pointer; it points with (`x`, `y`). 0, or minus a cause.
+    #test(Win { rec: 0, fd: 0 }, [1u8, 2u8, 3u8, 4u8], 1, 1, 0, 0)[-os.BAD_HANDLE] // closed
+    fun set_cursor_picture(self, rgba: [uint8], width: int, height: int, x: int, y: int) -> int64 {
+        if self.rec == 0 {
+            return -os.BAD_HANDLE
+        }
+        return os.window_set_cursor_picture(self.rec, rgba, width as int64, height as int64, x as int64, y as int64)
+    }
+
     // Where text is typed, and what about it (`window_text_input`'s bits):
     // the input method composes there, and what it composes comes as
     // records from now on.

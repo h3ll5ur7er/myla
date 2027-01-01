@@ -506,6 +506,80 @@ class AgainstAFake(_Program):
         self.assertEqual(self.cursor(c)[1:3], (12, 16))
         self.quit(c, out)
 
+    def test_no_pointer_and_one_of_the_programs_own(self) -> None:
+        for shapes in (True, False):
+            with self.subTest(shapes=shapes):
+                offers = GLOBALS if shapes else self.without("wp_cursor_shape_manager_v1")
+                c, out = self.open("more", offers=offers, scale=2, env={"XCURSOR_PATH": "/nonexistent"})
+                c.pointer("enter", serial := c.next_serial(), c.surface(), 60.0, 10.0)
+                c.focus()
+                c.told("wp_cursor_shape_device_v1.set_shape" if shapes else "wl_pointer.set_cursor")
+                c.key(F[1])
+                self.assertEqual(c.told("wl_pointer.set_cursor"), [serial, 0, 0, 0])
+                made = []
+                for f, red in ((F[2], 100), (F[3], 150)):
+                    c.key(f)
+                    got = c.told("wl_pointer.set_cursor")
+                    self.assertEqual((got[0], got[2:]), (serial, [2, 1]), "its point, in points")
+                    pool, w, h, _, _ = self.cursor(c)
+                    self.assertEqual((w, h, pool[:48], pool[48:96]), (6, 4, bytes([0, 0, red, 255]) * 12, bytes(48)))
+                    made.append(next(a[0] for n, a in reversed(c.log) if n == "wl_surface.attach"))
+                # the first one's buffer went
+                c.until(lambda: made[0] in c.gone, "the first picture's end")
+                self.assertNotIn(made[1], c.gone)
+                c.key(F[4])
+                c.told("wp_cursor_shape_device_v1.set_shape" if shapes else "wl_pointer.set_cursor")
+                self.quit(c, out)
+
+    def test_an_answer_that_came_while_the_program_was_busy(self) -> None:
+        c, out = self.open("more", env={"MYLA_THREADS": "1"})
+        c.objects[0xff000001] = "wl_data_offer"
+        device = c.find("wl_data_device")
+        c.send(device, "data_offer", 0xff000001)
+        c.send(0xff000001, "offer", "text/plain")
+        c.send(device, "selection", 0xff000001)
+        c.focus()
+        c.key(F[7])
+        _, fd = c.told("wl_data_offer.receive")
+        time.sleep(2.9)
+        os.write(fd, b"late")
+        os.close(fd)
+        self.says(c, out, "clipboard 'late'")
+        self.quit(c, out)
+
+    def test_the_clipboards_formats(self) -> None:
+        c, out = self.open("more")
+        c.focus()
+        device = c.find("wl_data_device")
+        c.objects[0xff000001] = "wl_data_offer"
+        c.send(device, "data_offer", 0xff000001)
+        for t in ("text/html", "STRING", "image/png", "text/plain", "SAVE_TARGETS"):
+            c.send(0xff000001, "offer", t)
+        c.send(device, "selection", 0xff000001)
+        c.key(F[6])
+        self.says(c, out, "formats text/html text/plain image/png")
+        for kind, data, line in [("image/png", bytes([0, 200, 10]), "image/png 00c80a"), ("text/html", b"", "text/html ")]:
+            mime, fd = c.told("wl_data_offer.receive")
+            self.assertEqual(mime, kind)
+            os.write(fd, data)
+            os.close(fd)
+            self.says(c, out, line)
+        # the window's own
+        c.key(F[5])
+        source, _ = c.told("wl_data_device.set_selection")
+        self.assertEqual([a[0] for n, a in c.log if n == "wl_data_source.offer"],
+                         ["image/png", "text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"])
+        for kind, want in [("image/png", bytes([1, 0, 255])), ("TEXT", "ö".encode()), ("text/html", b"")]:
+            r, w = os.pipe()
+            c.send(source, "send", kind, w)
+            os.close(w)
+            c.pump(0.2)
+            self.assertEqual(os.read(r, 100), want)
+            os.close(r)
+        c.key(F[6])
+        self.says(c, out, "formats image/png text/plain", "image/png 0100ff", "text/html none")
+        self.quit(c, out)
+
     def test_the_clipboard(self) -> None:
         for primary in (False, True):
             with self.subTest(primary=primary):
@@ -752,10 +826,17 @@ class LibUi(AgainstAFake):
                 self.assertEqual(c.size, (242 * scale, 222 * scale), "a line around it and a bar of 40")
                 shown = {b[1:3] for b in c.buffers.values()}
                 self.assertEqual(shown, {(242 * scale, 222 * scale)}, "from its first picture on")
-                rows = range(41 * scale, 221 * scale)
-                inside = b"".join(c.picture[(y * w + scale) * 4:(y * w + scale + 240 * scale) * 4] for y in rows)
-                # (a soft edge may round otherwise at another place)
-                self.assertLessEqual(max(abs(a - b) for a, b in zip(inside, body, strict=True)), 1, "the body is the one without the bar")
+                # the same picture, a pixel lower or higher where its middle
+                # falls between two (a soft edge may round otherwise too)
+                row = 240 * scale * 4
+                inside = [c.picture[(y * w + scale) * 4:(y * w + scale) * 4 + row] for y in range(41 * scale, 221 * scale)]
+                plain = [body[y * row:(y + 1) * row] for y in range(180 * scale)]
+
+                def apart(by: int) -> int:
+                    pairs = zip(inside[max(by, 0):len(inside) + min(by, 0)], plain[max(-by, 0):len(plain) - max(by, 0)], strict=True)
+                    return max(abs(a - b) for one, other in pairs for a, b in zip(one, other, strict=True))
+
+                self.assertLessEqual(min(apart(by) for by in (0, 1, -1)), 1, "the body is the one without the bar")
 
     def test_a_size_the_compositor_chose_holds_with_it(self) -> None:
         for states in (b"", MAXIMIZED):

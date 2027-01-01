@@ -424,6 +424,7 @@ impl Engine {
         let kept = self.fields.get(field).unwrap_or(new_field_state(""))
         var st = kept.shown()
         let px = t.size_of(e.font) as float
+        let style = e.drawn()
         let line = self.text_size("Mg", e, None)
         let ty = (((r.y + ((r.height - line.height) / 2.0).max(0.0)) * k).round()) / k
         st.scale = k
@@ -433,8 +434,9 @@ impl Engine {
         if secure {
             st.dot = (px * 0.62).round()
         } else {
-            match e.face {
+            match self.scroll.text.face_of(e.faces, style.index) {
                 Some(face) => {
+                    self.scroll.text.note(e.faces, face, st.text)
                     let opts = font.layout_options().with_line_height((t.text.line_height as float32) / 100.0f32)
                     st.layout = Some(font.layout(face, st.text, (px * k) as float32, opts))
                 }
@@ -480,7 +482,8 @@ impl Engine {
         if st.text.len() == 0 {
             if placeholder.len() > 0 {
                 let ps = self.text_size(placeholder, e, None)
-                ops.push(Op.Text(TextRun { text: placeholder, px: px, rect: rect(x0, ty, ps.width, ps.height), color: t.color(Color.SecondaryText), wrap: 1000000000.0, lines: 1 }))
+                ops.push(Op.Text(TextRun { text: placeholder, px: px, rect: rect(x0, ty, ps.width, ps.height), color: t.color(Color.SecondaryText), wrap: 1000000000.0, lines: 1,
+                                               face: e.faces.number_of(style.index), strike: style.strike }))
             }
         } else if secure {
             let d = (st.dot * 0.58).round()
@@ -490,7 +493,8 @@ impl Engine {
                 ops.push(Op.Fill(Outline { rect: rect(dx, ty + (line.height - d) / 2.0, d, d), radius: d / 2.0, oval: true }, ink))
             }
         } else {
-            ops.push(Op.Text(TextRun { text: st.text, px: px, rect: rect(x0, ty, width, line.height), color: ink, wrap: 1000000000.0, lines: 1 }))
+            ops.push(Op.Text(TextRun { text: st.text, px: px, rect: rect(x0, ty, width, line.height), color: ink, wrap: 1000000000.0, lines: 1,
+                                           face: e.faces.number_of(style.index), strike: style.strike }))
             if let Some(c) = kept.pre {
                 // what is composed underlined, the part being converted more
                 let lo = kept.anchor.min(kept.caret)

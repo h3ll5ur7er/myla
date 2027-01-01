@@ -238,7 +238,7 @@ async fun passes_the_accessibility_audit() {
 #main
 async fun main() {
     let args = process.args()
-    let o = options().title("Timer").size(320, 240).font_file("tests/burn/data/images/fonts/MylaTestSans.ttf")
+    let o = options().title("Timer").size(320, 240)
     if args.len() > 1 && args[1] == "show" {
         match await run_with(timer(10), SystemClock {}, o, []) {
             Ok(t) => print(f"ended at {clock_text(t.left_ms)}")

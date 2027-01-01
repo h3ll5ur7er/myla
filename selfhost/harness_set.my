@@ -213,7 +213,7 @@ impl HarnessSet {
         o.overrides[entry] = set_source(imports, is_async)
         // (names that start with `__myla_`, D399)
         o.generated = true
-        match compile_program(entry, o, false, true, target) {
+        match compile_program(entry, o, false, true, false, target) {
             Ok(c) => {
                 match make_dir_all(self.dir) {
                     Ok(()) => {},

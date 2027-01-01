@@ -1652,11 +1652,6 @@ INT 212 43 "400" int=400 end=212:46
 COMMA 212 46 "," end=212:47
 INT 212 48 "300" int=300 end=212:51
 RPAREN 212 51 ")" end=212:52
-DOT 212 52 "." end=212:53
-IDENT 212 53 "font_file" end=212:62
-LPAREN 212 62 "(" end=212:63
-STRING 212 63 "tests/burn/data/images/fonts/MylaTestSans.ttf" end=212:110
-RPAREN 212 110 ")" end=212:111
 NEWLINE 213 1 "\\n" end=213:1
 IF 213 5 "if" end=213:7
 IDENT 213 8 "args" end=213:12

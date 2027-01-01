@@ -56,14 +56,20 @@ SIZES = {
     # 81 KB what a form, a list and a drag lacked (2026-12-23, MYLA-1220 to
     # MYLA-1378, MYLA-1716): Enter and the focus heard, the close button
     # asked, Tab into rows not built, grids of cells, baselines, long menus
-    (TODO, "x86_64-linux"): 3_220_912,
+    (TODO, "x86_64-linux"): 3_339_648,
     # (5,410,448 before temporaries had registers, MYLA-1021)
-    (TODO, "aarch64-linux"): 3_001_448,
+    # 36 KB on each target the fonts found for missing characters, a text's
+    # weight and a theme's families (MYLA-1649, MYLA-1412, MYLA-1415), 21 KB
+    # lists in sections, letters typed on a list and the disclosure (MYLA-1356,
+    # MYLA-1444, MYLA-1445, MYLA-1490); the rest since the measurement before
+    # is the menus, Markdown and local time of the same round (2026-12-31;
+    # all four targets measured again at its end, 2027-01-01)
+    (TODO, "aarch64-linux"): 3_192_608,
     # 71 KB of it the UI Automation bridge (MYLA-1591): ui.uia 53 KB,
     # std.window.com 6 KB, the runtime's stubs 1 KB, what they use of std
-    (TODO, "x86_64-windows"): 2_757_120,
+    (TODO, "x86_64-windows"): 2_844_160,
     # (3,519,998 before functions had nested loops and locals, MYLA-2296)
-    (TODO, "wasm32-wasi"): 2_831_144,
+    (TODO, "wasm32-wasi"): 2_976_640,
 }
 MARGIN = 1.05
 TOOLS = {"x86_64-linux": ("as", "ld"), "aarch64-linux": ("clang", "ld.lld"), "wasm32-wasi": ("clang", "wasm-ld"),

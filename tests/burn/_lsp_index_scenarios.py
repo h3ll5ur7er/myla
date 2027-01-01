@@ -393,10 +393,33 @@ class RenameScenarios(IndexHelpers):
     def test_a_member_with_accesses_of_unknown_type_is_refused(self):
         self.write("t.my", "pub struct P { size: int }\npub fun all() -> [P] {\n    return [P { size: 1 }]\n}\n")
         uri = self.open("from .t import P, all\nfun main() {\n    let p = P { size: 2 }\n"
-                        "    for q in all().sorted_by((a, b) => a.size < b.size) {\n        print(q.size + p.size)\n    }\n}\n")
+                        "    for q in all().sorted_by((a, b) => a.size < b.size) {\n        print(q.size + p.size)\n    }\n"
+                        "    print(nowhere(p).size)\n}\n")
         message = self.rename(uri, 2, 16, "len")
         self.assertIsInstance(message, str)
-        self.assertIn("size", message)
+        self.assertIn("'size' at", message)
+        self.assertIn("doc.my:7 ", message)
+
+    def test_a_field_reached_through_a_lambda_s_parameter(self):
+        # MYLA-1291: such an access refused the rename
+        self.write("t.my", "pub struct P { size: int }\npub fun all() -> [P] {\n    return [P { size: 1 }]\n}\n")
+        uri = self.open("from .t import all\nfun main() {\n"
+                        "    for (i, q) in all().sorted_by((a, b) => a.size < b.size).enumerate() {\n        print(q.size + i)\n    }\n}\n", "use.my")
+        self.assertEqual(self.rename(uri, 3, 16, "length"),
+                         {"t.my": [(0, 15, 19, "length"), (2, 16, 20, "length")],
+                          "use.my": [(2, 46, 50, "length"), (2, 55, 59, "length"), (3, 16, 20, "length")]})
+
+    def test_a_variant_s_pattern_of_unknown_type_refuses(self):
+        # MYLA-2580: two enums in scope have a `Key`, and nothing tells which
+        # one `nowhere()` gives: renaming either would leave the pattern
+        self.write("ev.my", "pub enum Ev {\n    Key(int)\n    Focus\n}\npub enum Other { Key(int) }\n")
+        uri = self.open("from .ev import Ev, Other\nfun main() {\n    let e = Ev.Key(1)\n"
+                        "    match nowhere() {\n        Key(k) => print(k)\n        _ => {}\n    }\n}\n", "use.my")
+        message = self.rename(uri, 2, 16, "Press")
+        self.assertIsInstance(message, str)
+        self.assertIn("whose type the server can't tell", message)
+        self.assertIn("'Key' at", message)
+        self.assertIn("use.my:5 ", message)
 
 
 class WorkspaceSymbolScenarios(IndexHelpers):

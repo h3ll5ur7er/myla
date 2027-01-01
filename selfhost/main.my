@@ -1,6 +1,7 @@
 // main.my -- the unified `myla` command-line tool (self-hosting).
 //
-// With a file, the commands mirror the Python `myla` CLI:
+// With a file (loaded with its project, where a `myla.toml` lies above it:
+// `file_options`, MYLA-1325):
 //
 //   myla run   <file.my> [options] [args...]          build a program and run it (run_cmd.my)
 //   myla interp <file.my> [options] [args...]         interpret a program
@@ -24,7 +25,7 @@
 // The options, before or after the file: `--stdlib <dir>`, `--package
 // name=dir` (repeatable), a dependency whose modules `import name…` finds in
 // `dir` (MYLA-92), or `--package dir`, named by its myla.toml or its folder
-// (D400, MYLA-1503), and `--root <dir>`, the project root (D162: `myla test`
+// (D400, MYLA-1503), and `--root <dir>`, the root of the file's imports, its project left aside (D162: `myla test`
 // runs a project's test programs through this tool with it), and `--feature
 // ui.automation=false` (D520). `run` and `interp` pass the other arguments after the file to the
 // program (its argv is the file, then those), as the Python `myla run` did.
@@ -46,9 +47,9 @@ from .test_files import cmd_test_files
 from .run_cmd import cmd_run, user_cache_root
 from .preview_cmd import cmd_preview
 from .interp import TestOptions, all_tests, DEFAULT_TIMEOUT
-from .project import dir_package, program_name
+from .project import dir_package
 from .i18n_cmd import cmd_i18n
-from .project_cmd import project_build, project_run, project_interp, project_test, project_check, project_clean, project_new, project_fetch, ends_with
+from .project_cmd import project_build, project_run, project_interp, project_test, project_check, project_clean, project_new, project_fetch, file_options, ends_with
 
 // The usage text, a line each (MYLA-178: `--help` prints it on stdout).
 fun usage_lines() -> [str] {
@@ -91,8 +92,8 @@ fun usage_lines() -> [str] {
         "                        its myla.toml ([package] name, its modules in its src/) or else by its folder",
         "  --feature <name=bool> a part of a package put in or left out, as ui.automation=false (repeatable; a project's myla.toml",
         "                        sets them in [features], this flag wins)",
-        "  --root <dir>          with a file: the project root its absolute imports resolve in (default: the file's directory;",
-        "                        what `myla test` gives the test programs of tests/)",
+        "  --root <dir>          with a file: the root its absolute imports resolve in, and nothing taken from a project",
+        "                        (default: src/ for a file of a project's src/ or tests/, else the file's directory)",
     ]
 }
 
@@ -238,10 +239,20 @@ fun parse_command_line(argv: [str]) -> Result<CommandLine, CliError> {
         }
     }
     if cl.output == "" { cl.output = if cl.target.exe_suffix == "" { "a.out" } else { "a" + cl.target.exe_suffix } }
-    // the program's package's name, which a message about its `priv`
-    // members names (D400); none needed to build it
-    if cl.file != "" { cl.opts.program = program_name(cl.file, cl.opts.root) }
     return Ok(cl)
+}
+
+// The load options of the file `file` (`file_options`); the process ends
+// with the message of a project that doesn't load.
+fun options_of(file: str, given: LoadOptions) -> LoadOptions {
+    return match file_options(file, given) {
+        Ok(o) => o,
+        Err(msg) => {
+            eprintln(msg)
+            exit(1)
+            given
+        },
+    }
 }
 
 fun main() {
@@ -298,6 +309,8 @@ fun main() {
     }
     if cmd == "clean" { exit(project_clean(cl.deps)) }
     if cmd == "fetch" { exit(project_fetch(cl.update)) }
+    let given = cl.opts
+    if cl.file != "" { cl.opts = options_of(cl.file, given) }
     if cmd == "preview" {
         // a file's previews (MYLA-1264); a project has no command of them
         if cl.file == "" {
@@ -335,9 +348,9 @@ fun main() {
     }
     if cmd == "test" {
         if cl.more.len() > 0 {
-            var files = [cl.file]
-            for f in cl.more { files.push(f) }
-            exit(cmd_test_files(files, cl.opts, cl.tests, cl.native, cl.target))
+            var files = [(cl.file, cl.opts)]
+            for f in cl.more { files.push((f, options_of(f, given))) }
+            exit(cmd_test_files(files, cl.tests, cl.native, cl.target))
         }
         if cl.native && !cl.tests.list { exit(cmd_test_native(cl.file, cl.opts, cl.tests, cl.target)) }
         exit(cmd_test(cl.file, cl.opts, cl.tests))

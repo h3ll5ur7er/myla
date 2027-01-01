@@ -25,9 +25,9 @@ pub struct GlyphCache {
     priv used: [(int, int, uint32, int): int64],
 }
 
-// An empty cache for `f`, unbounded.
+// An empty cache for `f` and the fonts behind it, unbounded.
 pub fun glyph_cache(f: Font) -> GlyphCache {
-    return GlyphCache { font: f, fonts: [f], cache: [:], limit: 0, size: 0, tick: 0, used: [:] }
+    return GlyphCache { font: f, fonts: f.faces(), cache: [:], limit: 0, size: 0, tick: 0, used: [:] }
 }
 
 // An empty cache for the faces of a font set (its first face must be

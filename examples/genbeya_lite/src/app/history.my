@@ -12,8 +12,9 @@ from std.i18n import Message
 pub enum Place {
     // the board, with the task in that file open ("" for none)
     Board(str)
-    // the wiki's page at that path below the wiki root
-    Wiki(str)
+    // the wiki's page at that path below the wiki root, at one of its
+    // headings ("": its top)
+    Wiki(str, str)
     // a search for that text
     Search(str)
 }
@@ -70,7 +71,7 @@ impl History {
 pub fun place_message(p: Place) -> Message {
     return match p {
         Board(key) => if key.len() > 0 { msg.place_board_task(key.split("/")[^1].strip_suffix(".md").unwrap_or(key)) } else { msg.board() }
-        Wiki(page) => msg.place_wiki(page)
+        Wiki(page, _) => msg.place_wiki(page)
         Search(q) => msg.place_search(q)
     }
 }
@@ -78,7 +79,7 @@ pub fun place_message(p: Place) -> Message {
 // A place in the reference's words.
 #test(Place.Board(""))["Board"]
 #test(Place.Board("tasks/X-1.md"))["Board, X-1"]
-#test(Place.Wiki("Guide/Keys"))["Wiki, Guide/Keys"]
+#test(Place.Wiki("Guide/Keys", ""))["Wiki, Guide/Keys"]
 #test(Place.Search("drag"))["Search “drag”"]
 fun place_words(p: Place) -> str {
     return msg.catalog(msg.REFERENCE).text(place_message(p))
@@ -88,7 +89,7 @@ fun place_words(p: Place) -> str {
 fun back_and_forward_walk_the_places_left() {
     let a = Place.Board("")
     let b = Place.Board("tasks/X-1.md")
-    let c = Place.Wiki("Home")
+    let c = Place.Wiki("Home", "")
     // a → b → c
     let h = no_history().left(a).left(b)
     assert(h.back == [a, b] && h.ahead.len() == 0)

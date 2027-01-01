@@ -1,0 +1,208 @@
+// Characters the window's font lacks (MYLA-1649): looked for in the fonts of
+// some folders, found once, and drawn wherever text is. The folder here holds
+// the test font with its euro sign moved to a character that neither it nor
+// the carried font has, so what a found `日` must look like is known: the
+// euro sign.
+
+import std.font as font
+import std.fs as fs
+import std.image as image
+import ui
+from ui import by, Model, Context, Job, View, Typeface, vstack, text, text_field, text_editor, rich_text, span, list, light
+from ui.fonts import font_book, carried, carried_regular, typeface
+from ui.test import TEST_FONT
+
+enum Msg {
+    Typed(str)
+}
+
+// What a page shows its text in.
+#derive(Eq)
+enum In {
+    Plain
+    Bold
+    Spans
+    Mono
+    Field
+    Editor
+    Code
+}
+
+struct Page {
+    kind: In,
+    s: str,
+}
+
+impl Model<Msg, ()> for Page {
+    fun update(var self, msg: Msg, cx: Context<Msg, ()>) -> [Job] {
+        match msg {
+            Typed(s) => { self.s = s }
+        }
+        return []
+    }
+
+    fun body(self, cx: Context<Msg, ()>) -> View {
+        let s = self.s
+        return match self.kind {
+            Plain => text(s)
+            Bold => text(s).bold()
+            Spans => rich_text([span("a "), span(s).bold(), span(s).italic()])
+            Mono => rich_text([span("a "), span(s).monospaced()])
+            Field => text_field("Name", cx.bind(s, Msg.Typed)).id("in")
+            Editor => text_editor(cx.bind(s, Msg.Typed)).id("in")
+            Code => text_editor(cx.bind(s, Msg.Typed)).monospaced().id("in")
+        }
+    }
+}
+
+fun u16(b: [uint8], at: int) -> int {
+    return (b[at] as int) * 256 + (b[at + 1] as int)
+}
+
+// The test font with the sign of `was` as that of `c` instead: the segment of
+// its character map that holds only `was` (format 4) moved. `was` must be the
+// last before the map's end, as the euro sign is, and `c` after it.
+fun moved(b: [uint8], was: char, c: char) -> [uint8] {
+    var out = b
+    for i in 0..u16(b, 4) {
+        let r = 12 + 16 * i
+        if b[r] != 'c' || b[r + 1] != 'm' || b[r + 2] != 'a' || b[r + 3] != 'p' {
+            continue
+        }
+        let cmap = u16(b, r + 8) * 65536 + u16(b, r + 10)
+        var done: [int] = []
+        for k in 0..u16(b, cmap + 2) {
+            let sub = cmap + u16(b, cmap + 4 + 8 * k + 6)
+            if done.contains(sub) || u16(b, sub) != 4 {
+                continue
+            }
+            done.push(sub)
+            let segs = u16(b, sub + 6) / 2
+            let at = sub + 14 + 2 * (segs - 2)
+            assert(u16(b, at) == was as int)
+            let delta = (u16(b, at + 2 + 4 * segs) + (was as int) - (c as int) + 65536) % 65536
+            for (o, v) in [(at, c as int), (at + 2 + 2 * segs, c as int), (at + 2 + 4 * segs, delta)] {
+                out[o] = (v / 256) as uint8
+                out[o + 1] = (v % 256) as uint8
+            }
+        }
+    }
+    return out
+}
+
+// A folder with that font.
+fun folder(c: char) -> str {
+    let dir = fs.make_temp_dir().expect("a folder")
+    let b = moved(fs.read_bytes(TEST_FONT).expect("the test font"), '€', c)
+    assert(font.parse(b).expect("a font").glyph(c) != 0)
+    assert(fs.write_bytes(f"{dir}/moved.ttf", b).is_ok())
+    return dir
+}
+
+fun shown(kind: In, s: str, folders: [str]) -> image.Image<uint8> {
+    var a = ui.test(Page { kind: kind, s: s }, ()).font_folders(folders).size(200, 60).scale(2.0)
+    return a.picture()
+}
+
+#test
+fun a_missing_character_is_drawn_from_another_font() {
+    let dir = folder('日')
+    for kind in [In.Plain, .Bold, .Spans, .Mono, .Field, .Editor, .Code] {
+        let box = shown(kind, "x 日 y", [])
+        let found = shown(kind, "x 日 y", [dir])
+        // (a monospaced text gives a wide character two cells)
+        if kind == In.Mono || kind == In.Code {
+            assert(found.data != box.data)
+        } else {
+            assert(found.data == shown(kind, "x € y", []).data, "not the other font's sign")
+            assert(found.data != box.data)
+        }
+    }
+    assert(fs.remove_dir_all(dir).is_ok())
+}
+
+// What is typed with an input method: the first text the window ever shows
+// that needs another font.
+#test
+async fun a_character_typed_is_looked_for_then() {
+    let dir = folder('日')
+    let blank = Page { kind: In.Field, s: "" }
+    var a = ui.test(blank, ()).font_folders([dir]).size(200, 60)
+    var b = ui.test(blank, ()).size(200, 60)
+    await a.press(by.id("in"))
+    await b.press(by.id("in"))
+    let empty = a.picture()
+    assert(empty.data == b.picture().data)
+    await a.compose("日")
+    await b.compose("€")
+    assert(a.picture().data == b.picture().data && a.picture().data != empty.data)
+    await a.commit("日")
+    await b.commit("€")
+    assert(a.picture().data == b.picture().data && a.model().s == "日")
+    // found once: the folder isn't read again, and the sign's outline is kept
+    assert(fs.remove_dir_all(dir).is_ok())
+    assert(a.picture().data == b.picture().data)
+}
+
+// The library's own font comes before a folder's, for a window that draws
+// with another one.
+#test
+fun the_carried_font_is_asked_first() {
+    let dir = folder('█')
+    let own = shown(In.Plain, "█", [dir])
+    assert(own.data != shown(In.Plain, "€", []).data, "the folder's sign")
+    assert(own.data != shown(In.Plain, "█", []).data, "a box")
+    let tf = typeface(font.parse(fs.read_bytes(TEST_FONT).expect("bytes")).ok()).with_fallback([carried_regular()])
+    var a = ui.test(Page { kind: In.Plain, s: "█" }, ()).typeface(tf).size(200, 60).scale(2.0)
+    assert(a.picture().data == own.data)
+    assert(fs.remove_dir_all(dir).is_ok())
+}
+
+// Fonts a program brings, for a page, which has no folders to look in: every
+// face of the family has them behind it, and one not decoded yet too.
+#test
+fun fonts_of_the_program_s_own() {
+    let b = moved(fs.read_bytes(TEST_FONT).expect("bytes"), '€', '日')
+    let tf = carried().with_fallback([font.parse(b).expect("a font")])
+    let f = tf.face(1).expect("bold")
+    assert(tf.regular.expect("regular").face(1).family == "Myla Test Sans" && f.face(1).family == "Myla Test Sans")
+    let of = (kind: In, tf: Typeface) => {
+        var a = ui.test(Page { kind: kind, s: "日" }, ()).typeface(tf).size(80, 40).scale(2.0)
+        return a.picture()
+    }
+    assert(of(.Plain, tf).data != of(.Plain, carried()).data)
+    // in a bold text the other font's sign, which has no bold, is drawn twice
+    assert(of(.Bold, tf).data != of(.Bold, carried()).data && of(.Bold, tf).data != of(.Plain, tf).data)
+}
+
+// The fonts a window looks for in folders: only those that have something
+// missing, each once, and a family by its name.
+#test
+fun a_book_takes_the_fonts_it_needs() {
+    let dir = folder('日')
+    let b = fs.read_bytes(TEST_FONT).expect("bytes")
+    for (name, c) in [("again", '日'), ("other", '語')] {
+        assert(fs.write_bytes(f"{dir}/z{name}.ttf", moved(b, '€', c)).is_ok())
+    }
+    let missing = (f: font.Font, s: str) => font.lacking(f, s).len()
+    var book = font_book(carried(), folders: [dir])
+    assert(book.find_characters(['日'], []))
+    let one = book.families[0].regular.expect("a face")
+    // (the second font with the same character isn't opened)
+    assert(one.faces().len() == 2 && missing(one, "日") == 0 && missing(one, "語") == 1)
+    assert(!book.find_characters(['日', 'ק'], []) && book.find_characters(['語', 'א'], []))
+    let two = book.families[0].regular.expect("a face")
+    assert(two.faces().len() == 3 && missing(two, "日語a") == 0 && missing(two, "א") == 1)
+    // both at once
+    var fresh = font_book(carried(), folders: [dir])
+    assert(fresh.find_characters(['語', 'א', '日'], []))
+    assert(fresh.families[0].regular.expect("a face").faces().len() == 3)
+    // a family of the folder, with the fonts found behind it; not without a folder
+    assert(!book.find_families([""]) && book.find_families(["myla test sans"]) && !book.find_families(["Myla Test Sans"]))
+    let sans = book.families[1].regular.expect("a face")
+    assert(sans.family == "Myla Test Sans" && sans.faces().len() == 3 && !book.families[1].monospaced)
+    var nowhere = font_book(typeface(None), named: [("Mine", carried())])
+    assert(!nowhere.find_families(["Myla Test Sans"]) && !nowhere.find_characters(['日'], []))
+    assert(nowhere.find_families(["Myla Mono"]) && nowhere.families[1].monospaced && nowhere.find_families(["Mine"]) && nowhere.families.len() == 3)
+    assert(fs.remove_dir_all(dir).is_ok())
+}

@@ -3,11 +3,11 @@
 
 import std.option as option_m // `unwrap_or`
 import std.str as str_m // `ends_with`, `to_lower`
+import std.list as list_m // `extend`
 import std.fs as fs
 import std.process as process
-from std.io import SeekFrom
 from std.platform import TARGET
-from .sfnt import Font, u16at, u32at, tag_at, face_style, name_string
+from .sfnt import Font, parse, read_part, pick_cmap, u16at, u32at, tag_at, face_style, name_string
 from .layout import LayoutOptions, layout_options, TextLayout, layout_faces
 
 // --- font sets, styles and the system's fonts -----------------------------------
@@ -55,7 +55,7 @@ pub fun empty_font() -> Font {
     return Font { family: "", style: "", units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, glyph_count: 0,
         weight: 400, italic: false, data: [], loca: 0, long_loca: false, glyf: 0, glyf_end: 0, hmtx: 0, hmtx_end: 0,
         hmetrics: 1, cmap: 0, cmap_end: 0, cmap_format: 4, kern: 0, kern_pairs: 0, gsub: 0, gsub_end: 0, lookups: [],
-        starts: [] }
+        starts: [], path: "", others: [] }
 }
 
 // How far weight `w` is from the weight `want` asked for, as CSS chooses
@@ -172,33 +172,94 @@ struct FontFile {
 
 impl FontFile {
     // `n` bytes from `at`; `None` past the end or on an error.
-    fun read_at(var self, at: int, n: int) -> Option<[uint8]> {
-        if at < 0 || n < 0 || at + n > self.size {
+    fun read_at(self, at: int, n: int) -> Option<[uint8]> {
+        return if at < 0 || n < 0 || at > self.size - n { None } else { read_part(self.f, at, n) }
+    }
+
+    // Where the table directory of the face `index` is; `None` for none.
+    fun directory(self, index: int) -> Option<int> {
+        let hdr = self.read_at(0, 12)?
+        if !tag_at(hdr, 0, "ttcf") {
+            return if index == 0 { Some(0) } else { None }
+        }
+        if index < 0 || (index as int64) >= u32at(hdr, 8) {
             return None
         }
-        match self.f.seek(SeekFrom.Start(at as int64)) {
-            Ok(_) => {}
-            Err(_) => { return None }
-        }
-        var out: [uint8] = []
-        while out.len() < n {
-            let Ok(part) = self.f.read(n - out.len()) else {
-                return None
+        return Some(u32at(self.read_at(12 + 4 * index, 4)?, 0) as int)
+    }
+
+    // The tables of the face whose directory is at `dir`: each tag, where it
+    // is and how long.
+    fun tables(self, dir: int) -> Option<[(str, int, int)]> {
+        let hdr = self.read_at(dir, 12)?
+        let count = u16at(hdr, 4)
+        let recs = self.read_at(dir + 12, 16 * count)?
+        var out: [(str, int, int)] = []
+        for i in 0..count {
+            var tag = StringBuilder()
+            for k in 0..4 {
+                tag.append_byte(recs[16 * i + k])
             }
-            if part.len() == 0 {
-                return None
-            }
-            for v in part {
-                out.push(v)
-            }
+            out.push((tag.build(), u32at(recs, 16 * i + 8) as int, u32at(recs, 16 * i + 12) as int))
         }
         return Some(out)
+    }
+
+    // The face at `dir` of the file `path` with its outlines left there: a
+    // small file made of its other tables, parsed.
+    fun without_outlines(self, dir: int, path: str) -> Option<Font> {
+        var kept: [(str, [uint8])] = []
+        var outlines = (0, 0)
+        for (tag, at, len) in self.tables(dir)? {
+            if tag == "glyf" {
+                outlines = (at, len)
+                kept.push((tag, []))
+            } else if ["head", "maxp", "hhea", "hmtx", "OS/2", "loca", "cmap", "kern", "GSUB", "name"].contains(tag) {
+                kept.push((tag, self.read_at(at, len)?))
+            }
+        }
+        if outlines.0 < 0 || outlines.1 < 0 || outlines.0 > self.size - outlines.1 {
+            return None
+        }
+        // the version, the count, and three fields for a binary search
+        var b = [0u8, 1u8, 0u8, 0u8, 0u8, kept.len() as uint8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+        var at = 12 + 16 * kept.len()
+        for (tag, t) in kept {
+            b.extend(tag.bytes())
+            for v in [0, at, t.len()] {
+                b.extend([(v >> 24) as uint8, ((v >> 16) & 255) as uint8, ((v >> 8) & 255) as uint8, (v & 255) as uint8])
+            }
+            at += t.len()
+        }
+        for (_, t) in kept {
+            b.extend(t)
+        }
+        return parse(b, 0).ok().map<Font>((f) => f.outlines_in(path, outlines.0, outlines.1))
+    }
+
+    // A font of the face at `dir` that knows its characters' glyphs, and
+    // nothing else.
+    fun characters(self, dir: int) -> Option<Font> {
+        for (tag, at, len) in self.tables(dir)? {
+            if tag == "cmap" && len >= 4 {
+                let b = self.read_at(at, len)?
+                let (sub, format) = pick_cmap(b, 0, len).ok()?
+                var f = empty_font()
+                f.glyph_count = 65535
+                f.data = b
+                f.cmap = sub
+                f.cmap_end = len
+                f.cmap_format = format
+                return Some(f)
+            }
+        }
+        return None
     }
 
     // The face whose table directory is at `dir`: its names from `name`,
     // its style from `OS/2` and `head`; only those tables are read. `None`
     // for no TrueType face.
-    fun face(var self, dir: int, path: str, index: int) -> Option<FaceInfo> {
+    fun face(self, dir: int, path: str, index: int) -> Option<FaceInfo> {
         let hdr = self.read_at(dir, 12)?
         if u32at(hdr, 0) != 0x00010000i64 && !tag_at(hdr, 0, "true") {
             return None
@@ -232,6 +293,53 @@ impl FontFile {
         }
         let (weight, italic) = face_style(os2, if os2.len() > 0 { 0 } else { -1 }, os2.len(), mac)
         return Some(FaceInfo { path: path, index: index, family: family, style: style, weight: weight, italic: italic })
+    }
+}
+
+// The font file at `path`, open, and where the directory of its face
+// `index` starts.
+fun face_file(path: str, index: int) -> Option<(FontFile, int)> {
+    let md = fs.metadata(path).ok()?
+    let f = fs.open(path).ok()?
+    let file = FontFile { f: f, size: md.size as int }
+    let dir = file.directory(index)
+    if dir.is_none() {
+        var g = f
+        let closed = g.close()
+    }
+    return dir.map<(FontFile, int)>((d) => (file, d))
+}
+
+// A font of a file, such as `info.path` and `info.index` of a font `find`
+// found, that stays small: the file's outlines are most of it, and each is
+// read when it is drawn. `None` if the file isn't there or can't be used
+// (`parse` says why).
+pub fun open(path: str, index: int = 0) -> Option<Font> {
+    let (file, dir) = face_file(path, index)?
+    let f = file.without_outlines(dir, path)
+    var g = file.f
+    let closed = g.close()
+    return f
+}
+
+impl FaceInfo {
+    // Which of these characters the font has. It reads the file's list of
+    // characters each time.
+    fun covers(self, cs: [char]) -> [bool] {
+        var out: [bool] = []
+        var known: Option<Font> = None
+        if let Some((file, dir)) = face_file(self.path, self.index) {
+            known = file.characters(dir)
+            var g = file.f
+            let closed = g.close()
+        }
+        for c in cs {
+            out.push(match known {
+                Some(f) => f.glyph(c) != 0
+                None => false
+            })
+        }
+        return out
     }
 }
 
@@ -330,7 +438,7 @@ pub fun find_in(faces: [FaceInfo], family: str, weight: int, italic: bool) -> Op
 
 // An installed font of this family, nearest to the weight and slant you want;
 // `""` for the system's usual one. It searches the disk each time. Load the
-// font with `parse(fs.read_bytes(info.path)?, info.index)`.
+// font with `open(info.path, info.index)`.
 pub fun find(family: str, weight: int, italic: bool) -> Option<FaceInfo> {
     return find_in(scan(system_dirs()), family, weight, italic)
 }

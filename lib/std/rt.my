@@ -2837,7 +2837,9 @@ pub fun exit_hook() {
 // `__panic`'s report (a trap, `panic`, a failed `assert`; MYLA-17, MYLA-65):
 // `runtime error: <msg>` on stderr (`msg` a string's cell), with a position
 // record `pos` (a file name's cell, then the line and the column as 32-bit
-// numbers) `  --> file:line:col` after it, then the process ends with 1.
+// numbers) `  --> file:line:col` after it, then the process ends with 1. A
+// record whose line is 0 has the whole place in its cell, the source line
+// and a caret under it too: `myla run` builds with those (MYLA-1201).
 // It allocates nothing: a heap that ran out reports through it too.
 pub fun panic_report(msg: int64, pos: int64) {
     report_error(msg, pos)
@@ -2866,8 +2868,11 @@ fun report_error(msg: int64, pos: int64) {
     if pos != 0 {
         write_err(__addr_of("\n  --> "))
         write_err(__load64(pos))
-        write_err_num(__load32(pos + 8) as int64)
-        write_err_num(__load32(pos + 12) as int64)
+        let line = __load32(pos + 8) as int64
+        if line != 0 {
+            write_err_num(line)
+            write_err_num(__load32(pos + 12) as int64)
+        }
     }
     write_err(__addr_of("\n"))
 }

@@ -25,6 +25,8 @@ python3 scripts/test_faults.py lib/std/draw/stroke.my --at 274:20 --suite test_d
 python3 scripts/test_faults.py selfhost/anf.my --list         # name them, run nothing
 ```
 
+A run that the system killed (signal 9: the machine was out of memory) says nothing about its fault: the report counts it neither way and names it, to be run again with `--at`. All runs of one call together may take 3 GB.
+
 A module's 40 faults take between 2 seconds (std.path) and about 10 minutes (the checker, the interpreter) on two processes. The module's own cases run first, then the test files of its area, then the burn suites named with `--suite`. For a module of the compiler a suite rebuilds the compiler for every fault: name few (`--at`).
 
 **`scripts/test_coverage.py --one-answer`** lists the functions whose cases always see the same answer. It reads the source only and takes a second. A function made to be compared (`reads_back(…)[true]`) is listed too, so it is a list to read.
@@ -69,6 +71,60 @@ With `return false` as its body, everything passed. It now sees both answers, an
 
 The rewriting itself, which had no case, got one function that gives its result as text and sixteen programs of one line. The same 40 faults: 19 noticed before, 33 after.
 
+### A pass of the optimizer
+
+A pass that acts wrongly gives a wrong program, so its cases are above all programs in which it must not act: each condition the pass asks for gets one where nothing but that condition fails. Two forms, one line each ([[MYLA-2592]]):
+
+- **IR in, what changed out** ([[selfhost/ir_text.my]]): `ir_of` reads the IR's text form, `ir_changes` says per block what a pass made of what, and "" for nothing.
+
+```text
+#test("%t1 = load $1; %t2 = + int %t1, %t1; store.1 [%t9], %t2", "ret")["L1: %t2 = + int32 %t1, %t1 => %t2 = + int64 %t1, %t1"]
+#test("%t1 = load $1; %t2 = + int %t1, %t1; %t3 = / int %t2, %t1", "ret")[""] // a division reads all of it
+```
+
+- **Source in, what it decided out**, where the IR of one loop is a page: `told` of [[selfhost/loopchecks.my]] gives the tests before a loop and the elements it then reads unchecked, as expressions of the program's variables, so that a reader can check them; `lowered` of [[selfhost/vectors.my]] the code of one statement with a small std.simd of its own.
+
+```text
+#test("xs: [int], n: int", "for i in 0..n { if i > 0 { s += xs[i - 1] } }")["if len(xs) u<= MAX && (n - 1) u<= len(xs) { xs + i * 4 + 16 - 4 read }"]
+#test("xs: [int], n: int", "for i in 0..n { if i > 0 || s == 3 { s += xs[i - 1] } }")[""]
+```
+
+Where many small functions ask the same question of every instruction (`only_reads`, `is_word_atomic`), one case a question lists all for which it holds (`insts_that` of [[selfhost/ir.my]]), and what an instruction reads and writes is compared with the temporaries its text names (`misread`).
+
+### A reader of what others send
+
+Its cases for good input are the easy half. The other half ([[MYLA-2595]], which found four bugs so):
+
+- **Every prefix of a good input**, in a loop: `refuses_values_cut_short` of [[lib/std/dbus/cases.my]] cuts ten messages after each byte, and each cut has to give the same error, never a runtime error.
+- **A limit's last value and the first past it**, whole and cut where a line or a number ends: `limits_at_their_ends` of [[lib/std/http/cases.my]] found that a line at its limit was refused when its CR and its LF came apart. A limit of 64 MiB is asked of the function that compares, with a length and without the bytes.
+- **What is written at the limit is read back, and one more is refused on both sides.** A writer and a reader that count differently pass every round trip below the limit.
+- **Bytes that all differ**, written down in the test: with 0 or 7 in most places, a shift by the wrong number or the other byte order gives the same.
+- **The set a class or a range lets in, all 256 of it** as text (`class_bytes` of [[lib/std/regex/cases.my]]: `48-57 65-90 95 97-122`), in place of a few members.
+
+### Tasks: count, don't time
+
+"At most three at once" holds for a pool that runs one. A gate that opens when three tasks have come to it makes it exact: with fewer at once the program stops with "every task waits for another one", with more the count says so. A task that waits for a notifier nobody wakes ends only by being cancelled, so whoever returns after it has cancelled it ([[tests/burn/concurrency_stress/t48_what_ends_and_what_is_left.my]]). Neither needs a sleep, and the same numbers come out on 1, 4 and 16 workers.
+
+Where the thing tested is a time limit of a server, the test sets the limits it doesn't test far beyond its own patience (`NEVER_MS` of `test_http`): a held worker is then an answer that doesn't come, not one that comes late.
+
+### A rule of the checker
+
+A wrong decision there lets a wrong program through, or refuses a right one. Its cases are small programs in and what the checker says out, each rule as a pair: a program that breaks nothing but the rule, and its neighbour that keeps it. Four helpers in [[selfhost/checker.my]], one line a case ([[MYLA-2593]]):
+
+- `said(program)`: every error and warning with its line and column, or `ok`. For what is asked of declarations and statements.
+- `typed(program, expression, wanted)`: the expression's type at the end of the program's last function, where a `wanted` (`""` for none) is expected, or its error. For the rules of expressions.
+- `said_beside(library, program)`: `said` of a program that imports a module of another package; `said_apart` of one that doesn't.
+- `at_end(program)`: the checker itself, standing at the end of the last function with its variables, bounds, result and actor known: the receiver of a method's own cases. No state is built by hand.
+
+```text
+#test("fun f(xs: [int]) { xs.push(2) }")["1:20 push() needs a mutable list (declare it with 'var')"]
+#test("fun f(xs: [int]) { var ys = xs\nys.push(2) }")["ok"]
+#test("fun f(a: int8) { }", "a << 7", "")["int8"]
+#test("fun f(a: int8) { }", "a << 8", "")["1:6 shift amount 8 is out of range for 'int8' (valid range is 0..7)"]
+```
+
+`before_phase(program, n)` is the checker before a phase of the declarations with room for one more error, for the phases, which give nothing but "go on" or "stop". The programs have no prelude: one that needs `Option` or `Hash` declares it, or the case would pass for a bound that was dropped as unknown. A case's text is written by hand and its answer read before it is kept: three wrong answers of the checker were found that way.
+
 ### A case that passes for the wrong reason
 
 `BigInt.cmp` compares the signs first, then the sizes. Its case for the signs was -7 and 2, expected -1. Without the comparison of signs the sizes give 7 > 2, turned round for a negative number: -1 as well. The case that tells the two apart has the smaller size on the negative side:
@@ -110,9 +166,11 @@ Measured on 2026-12-31 at `9e44a8aa`, seed 1, 40 faults a module (60 for std.pat
 | Compiler: x86 code, interpreter | 33 of 78 (42 %) | 29 of 41 (70 %) | `interp` 18 of 38, `ir_x86` 15 |
 | Tools | 68 of 120 (56 %) | 50 of 60 (83 %) | `ebnf` 8, `rename` 33, `text` 27 |
 
-`menu` and `interp` stopped at the time limit. `anf`, `url`, `rename` and `ebnf` are as they were found; after their repair they are at 33, 38, 38 and 38.
+`menu` and `interp` stopped at the time limit. `anf`, `url`, `rename` and `ebnf` are as they were found; after their repair they are at 33, 38, 38 and 38. Since [[MYLA-2592]] the optimizer's passes are at (before): `lowbits` 36 (27), `ranges` 39 (35), `rechecks` 35 (21), `ir` 39 (29), `fieldloads` 32 (20), `vector_values` 36 (27), `loopchecks` 32 (20), `partmoves` 34 (24), `anf` 38 (33), `vectors` 30 (it had no case); what is left there was read and is nearly all equivalent but for `loopchecks` and `vectors`, whose rest `test_loop_checks` and `test_simd` run as programs.
 
 The survivors were sorted by reading the line, not by proof: of the 522, about 100 change nothing, about 110 are in functions whose cases miss them, and about 310 are gaps.
+
+Since [[MYLA-2595]], of 120 faults a module (before): `dbus/wire` 117 (96), `http/parser` 110 (94), `data/yaml` 110 (99), `regex/syntax` 116 (100), `compress/deflate` 85 (82), `time/time` 117 (107), `args` 117 (105), `task` 104 (82), `lib/nn/optim` 113 (98). What is left there is equivalent, but for `deflate`, whose thresholds need more input than a case should have; `test_compress` has it.
 
 What the burn suites add, on what the cases left of five modules:
 

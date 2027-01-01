@@ -32,6 +32,7 @@
 
 import { compileError, Wasi } from "./wasi.mjs";
 import { MemFs } from "./mem_fs.mjs";
+import { visitorEnv, zoneFiles } from "./visitor.mjs";
 import { WindowImports, KIND, keyCode, mods, ENOTSUP } from "./canvas.mjs";
 import { PageMirror } from "./mirror.mjs";
 
@@ -404,6 +405,19 @@ export class PageCanvas extends WindowImports {
     this.canvas.style.cursor = css;
   }
 
+  // The picture as a CSS cursor, `scale` of its pixels a CSS pixel; the arrow
+  // where the browser won't show it (one past 128 pixels, say).
+  showCursorPicture(rgba, width, height, x, y) {
+    const whole = document.createElement("canvas");
+    [whole.width, whole.height] = [width, height];
+    whole.getContext("2d").putImageData(new ImageData(rgba, width, height), 0, 0);
+    const part = document.createElement("canvas");
+    part.width = Math.max(1, Math.round(width / this.scale));
+    part.height = Math.max(1, Math.round(height / this.scale));
+    part.getContext("2d").drawImage(whole, 0, 0, part.width, part.height);
+    this.showCursor(`url(${part.toDataURL()}) ${Math.floor(x / this.scale)} ${Math.floor(y / this.scale)}, default`);
+  }
+
   closed() {
     for (const f of this.cleanups) f();
     this.cleanups = [];
@@ -451,7 +465,8 @@ export function motionWanted() {
 
 // The program of `source` (a Response, the bytes, or a compiled Module)
 // run with a window on `canvas`: `args` its arguments after its name,
-// `files` the files it sees (a MemFs's: `{"path": text or bytes}`), `stdout`
+// `files` the files it sees (a MemFs's: `{"path": text or bytes}`), `env`
+// its environment over the visitor's languages and time zone, `stdout`
 // and `stderr` given what it writes, `mirror` whether the page keeps an
 // accessibility mirror over the canvas. Gives `{ host, exit }`: the canvas's
 // host and a promise of the exit code (a trap is a runtime error on
@@ -468,8 +483,8 @@ export async function runWindowProgram(canvas, source, { args = [], files = {}, 
     throw compileError(e);
   }
   const dec = new TextDecoder();
-  const wasi = new Wasi({ args: ["program", ...args], env: { PWD: "/", ...motionWanted(), ...env }, fs: new MemFs(files), jspi: true,
-    stdin: () => 0, stdout: (u8) => stdout(dec.decode(u8)), stderr: (u8) => stderr(dec.decode(u8)) });
+  const wasi = new Wasi({ args: ["program", ...args], env: { PWD: "/", ...visitorEnv(), ...motionWanted(), ...env },
+    fs: new MemFs(files, { lazy: zoneFiles }), jspi: true, stdin: () => 0, stdout: (u8) => stdout(dec.decode(u8)), stderr: (u8) => stderr(dec.decode(u8)) });
   const host = new PageCanvas(canvas, { fill, title, mirror }).attach(wasi);
   const instance = await WebAssembly.instantiate(module, { ...wasi.imports(), ...host.imports() });
   const exit = wasi.startAsync(instance).catch((e) => {

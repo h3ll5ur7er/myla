@@ -349,8 +349,6 @@ def translate(value, lines: list, oracle: str = ""):
                 d["note_underlined"] = [under(u) if isinstance(u, str) else u for u in v["note_underlined"]]
             return d
         if isinstance(v, list):
-            if oracle == "lsp.members":
-                return [_member(x, move) for x in v]
             return [walk(x) for x in v]
         if isinstance(v, tuple):
             # (stdout, line, column) of a runtime error
@@ -359,18 +357,6 @@ def translate(value, lines: list, oracle: str = ""):
             return tuple(walk(x) for x in v)
         return v
     return walk(value)
-
-
-def _member(entry, move):
-    """An `lsp.members` entry: (line, col, name, kind, decl line 0-based,
-    decl col 0-based or None)."""
-    if not isinstance(entry, (list, tuple)) or len(entry) != 6:
-        return entry
-    line, col, name, kind, dl, dc = entry
-    col = move(None, line, col)
-    if dc is not None:
-        dc = move(None, dl + 1, dc + 1) - 1
-    return type(entry)((line, col, name, kind, dl, dc))
 
 
 class NoGolden(AssertionError):

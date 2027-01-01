@@ -1,8 +1,10 @@
 // std.regex.cases: std.regex's cases, RE2's among them. No module imports it,
 // so no program loads it.
 
+import ..bytes as bytes_m
 from ..regex import Regex, Match, compile, escape
 from .dfa import DFA_MIN_TEXT
+from .syntax import parse
 
 // The spans of the leftmost-first match of `pattern` in `text` as RE2's
 // search tests write them: a start-end pair per group, `-` for a group that
@@ -1953,11 +1955,102 @@ fun shown_slots(slots: [int]) -> str {
 #test("((a{1000}){1000}){1000}")["expression too large at 0"]
 #test("(?i:a)(?im-s:b)(?U)c")["ok"]
 #test("a{,3}x{")["ok"] // a { that isn't a count is a literal
+#test("a{1000}")["ok"] // the last count
+#test("a{1000,}")["ok"]
+#test("a{1001,}")["invalid repeat count at 1"]
+#test("a{99999999999999}")["invalid repeat count at 1"] // not past the largest `int`
+#test("a{0,99999999999999}")["invalid repeat count at 1"]
+#test("ab{3")["ok"] // cut short: literals
+#test("ab{3,4")["ok"]
+#test("\\377")["ok"] // the last byte
+#test("\\400")["invalid escape sequence at 0"]
+#test("\\x{ff}")["ok"]
+#test("\\x{}")["invalid escape sequence at 0"]
+#test("\\x{41")["invalid escape sequence at 0"]
+#test("\\x")["invalid escape sequence at 0"]
+#test("\\xg1")["invalid escape sequence at 0"]
+#test("\\x1g")["invalid escape sequence at 0"]
+#test("[\\")["invalid escape sequence at 1"]
+#test("[a-")["missing closing ] at 0"]
+#test("[[:")["missing closing ] at 0"]
+#test("[[:alpha:]")["missing closing ] at 0"]
+#test("[b-a]")["invalid character class range at 1"]
+#test("[x\\x41-@]")["invalid character class range at 2"]
+#test("(?P")["invalid or unsupported group syntax at 0"]
+#test("(?P<n")["invalid group name at 4"]
+#test("(?<n>a")["missing closing ) at 0"]
+#test("(?P>n)")["invalid or unsupported group syntax at 0"]
+#test("(?i-i-m)")["invalid flags at 0"]
+#test("(?-)")["invalid flags at 0"]
+#test("(?:")["missing closing ) at 0"]
+#test("(?i:a")["missing closing ) at 0"]
 fun error_of(pattern: str) -> str {
     return match compile(pattern) {
         Ok(_) => "ok"
         Err(e) => f"{e}"
     }
+}
+
+// The bytes the class `pattern` holds, as ranges: which of the 256 a
+// bound lets in.
+#test("[[:alnum:]]")["48-57 65-90 97-122"]
+#test("[[:alpha:]]")["65-90 97-122"]
+#test("[[:ascii:]]")["0-127"]
+#test("[[:blank:]]")["9 32"]
+#test("[[:cntrl:]]")["0-31 127"]
+#test("[[:digit:]]")["48-57"]
+#test("[[:graph:]]")["33-126"]
+#test("[[:lower:]]")["97-122"]
+#test("[[:print:]]")["32-126"]
+#test("[[:punct:]]")["33-47 58-64 91-96 123-126"]
+#test("[[:space:]]")["9-13 32"]
+#test("[[:upper:]]")["65-90"]
+#test("[[:xdigit:]]")["48-57 65-70 97-102"]
+#test("[[:^digit:]]")["0-47 58-255"]
+#test("\\d")["48-57"]
+#test("\\w")["48-57 65-90 95 97-122"]
+#test("\\s")["9-10 12-13 32"] // no vertical tab, as RE2
+#test("\\D")["0-47 58-255"]
+#test("\\W")["0-47 58-64 91-94 96 123-255"]
+#test("[^\\S]")["9-10 12-13 32"]
+#test(".")["0-9 11-255"]
+#test("(?s).")["0-255"]
+#test("\\C")["0-255"]
+#test("[a-c]")["97-99"]
+#test("[a-a]")["97"]
+#test("[a-]")["45 97"] // a `-` before the `]`
+#test("[-a]")["45 97"]
+#test("[]a]")["93 97"] // a `]` that comes first
+#test("[^]a]")["0-92 94-96 98-255"]
+#test("[[:a]")["58 91 97"] // no `:]`
+#test("[\\x00-\\x{1f}\\377]")["0-31 255"]
+#test("(?i)[A-Ay-z]")["65 89-90 97 121-122"]
+#test("(?i)[@[`{]")["64 91 96 123"] // beside the letters, no case
+#test("(?i)[^a]")["0-64 66-96 98-255"]
+#test("(?i)z")["90 122"]
+fun class_bytes(pattern: str) -> str {
+    let set = match parse(pattern) {
+        Ok((Set(s), _)) => s
+        Ok(_) => { return "no class" }
+        Err(e) => { return f"{e}" }
+    }
+    var sb = StringBuilder()
+    var b = 0
+    while b < 256 {
+        if !set[b] {
+            b += 1
+            continue
+        }
+        let lo = b
+        while b < 256 && set[b] {
+            b += 1
+        }
+        if sb.len() > 0 {
+            sb.append(" ")
+        }
+        sb.append(if b - 1 == lo { f"{lo}" } else { f"{lo}-{b - 1}" })
+    }
+    return sb.build()
 }
 
 // The matches of `pattern` in `text`, each start-end.
@@ -2194,6 +2287,16 @@ fun finds_all_with_text() {
     // `.` matches a byte, so a match can end inside a character
     let half = compiled("a.").find_all("aé")
     assert(half.len() == 1 && half[0].end == 2 && half[0].text.len() == 2, "a match inside a character")
+}
+
+// A pattern need not be UTF-8: half a character is a byte, outside a class.
+#test
+fun half_a_character() {
+    let half = bytes_m.to_str([195u8])
+    assert(all_spans(half, "aé") == "1-2", "the first byte of é")
+    assert(all_spans(half + "+", half + half) == "0-2", "repeated")
+    let past = bytes_m.to_str(['[' as uint8, 128u8, ']' as uint8])
+    assert(error_of(past) == "non-ASCII character in a class at 1", "the first byte past ASCII")
 }
 
 #test

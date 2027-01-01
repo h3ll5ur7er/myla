@@ -2,7 +2,7 @@
 // fixture's tasks: the filter bar with chips, the search with hits, the
 // findings' panel, a column refusing a drag (and saying why), and the
 // whole window with the palette and with the alert of a move to done,
-// light and dark. `myla preview src/views/board_previews.my --root src`.
+// light and dark. `myla preview src/views/board_previews.my`.
 // The samples are functions the picture tests use too.
 
 import ui

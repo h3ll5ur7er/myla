@@ -34,7 +34,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tests.burn._native import CAN_BUILD_NATIVE, SKIP_REASON
+from tests.burn._native import CAN_BUILD_NATIVE, ON_WINDOWS, SKIP_REASON
 from tests.burn._tools import STDLIB_ROOT, selfhost_tool
 
 _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -109,9 +109,13 @@ class Part:
 
     PART, OF = 0, 3
 
+    # Windows has no zone by the names the pages use (docs/Language/
+    # Standard-library/Time.md says so): the one they ask for, IANA's file
+    ENV = {**os.environ, "TZDIR": os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "zoneinfo")} if ON_WINDOWS else None
+
     def run_myla(self, *args: str, cwd: str) -> subprocess.CompletedProcess:
         return subprocess.run([selfhost_tool("main"), *args, "--stdlib", STDLIB_ROOT], capture_output=True,
-                              text=True, cwd=cwd, stdin=subprocess.DEVNULL, timeout=60)
+                              text=True, cwd=cwd, stdin=subprocess.DEVNULL, timeout=60, env=self.ENV)
 
     def every_block_of_the_part(self) -> None:
         for path, line, kind, source in part_of(self.PART, self.OF):
@@ -154,7 +158,7 @@ class Part:
         exe = os.path.join(tmp, "prog")
         built = self.run_myla("build", file, "-o", exe, cwd=tmp)
         self.assertEqual(built.returncode, 0, built.stderr)
-        native = subprocess.run([exe], capture_output=True, text=True, cwd=tmp,
+        native = subprocess.run([exe], capture_output=True, text=True, cwd=tmp, env=self.ENV,
                                 stdin=subprocess.DEVNULL, timeout=60)
         self.assertEqual((native.stdout, native.returncode), (ran.stdout, 0))
 

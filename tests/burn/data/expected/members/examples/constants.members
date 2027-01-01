@@ -1,0 +1,14 @@
+#test(Direction.North)[2]
+    North  enum Direction { North, East, South, West }  (examples/constants.my)
+#test(Direction.South)[0]
+    South  enum Direction { North, East, South, West }  (examples/constants.my)
+Direction.North => 2,
+    North  enum Direction { North, East, South, West }  (examples/constants.my)
+Direction.South => 0,
+    South  enum Direction { North, East, South, West }  (examples/constants.my)
+Direction.East => unreachable(),
+    East  enum Direction { North, East, South, West }  (examples/constants.my)
+Direction.West => unreachable(),
+    West  enum Direction { North, East, South, West }  (examples/constants.my)
+print(opposite_vertical(Direction.North))  // 2
+    North  enum Direction { North, East, South, West }  (examples/constants.my)
