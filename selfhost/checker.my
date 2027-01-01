@@ -10912,7 +10912,8 @@ impl Checker {
             let mutable = i == 0 && recv == "var self"
             // the synthesized receiver has no place of its own for a note
             if i == 0 && recv != "" { self.define(fd.params[i].name, sig.params[i], mutable) }
-            else if !self.define_at(fd.params[i].name, sig.params[i], mutable, fd.params[i].line, fd.params[i].col, fd.params[i].sp) {
+            // (`_` names nothing, as often as it stands there)
+            else if !self.define_at(fd.params[i].name, sig.params[i], mutable, fd.params[i].line, fd.params[i].col, fd.params[i].sp) && fd.params[i].name != "_" {
                 return Err(with_notes(terr_at(fd.params[i].line, fd.params[i].col, fd.params[i].sp, format("duplicate parameter '{}'", fd.params[i].name)), self.first_declared(fd.params[i].name)))
             }
             i = i + 1
@@ -14867,6 +14868,8 @@ fun standing(whole: Checker, last: Decl) -> Checker {
 #test("impl int { async fun a(var self) { } }")["1:12 async 'var self' methods on built-in types are not supported yet"]
 #test("struct P { x: int }\nimpl P { async fun a(var self) { } }")["ok"]
 #test("fun f(a: int, a: str) { }")["1:15 duplicate parameter 'a'"]
+#test("fun f(_: int, _: str) { }")["ok"]
+#test("fun f(_: int, _: str) -> int { return _ }")["1:39 '_' placeholder is only valid as a call argument"]
 #test("struct P { x: int }\nimpl P { fun a(self, b: int, c: int, b: int) { } }")["2:38 duplicate parameter 'b'"]
 #test("fun f(a: int = \"\") { }")["1:16 the default of parameter 'a' is a 'str', but the parameter is a 'int32'"]
 #test("fun f(a: int = 1) { }\nfun g() { f() }")["ok"]

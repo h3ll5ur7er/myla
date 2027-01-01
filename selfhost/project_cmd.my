@@ -17,9 +17,9 @@ from std.io import write, eprintln
 from std.fs import exists, is_dir, list_dir, make_dir_all, write_to_file, current_dir, remove_dir_all, read_to_string
 from std.process import args, command
 from std.path import is_absolute
-from std.test import run_code
+from std.test import run_code, fail
 from .loader import LoadOptions
-from .target import Target, Names
+from .target import Target, Names, WINDOWS
 from .driver import cmd_build, cmd_interp, emulator, load_for_host, decode, scratch_dir, scratch_sep, test_in_own_job
 from .interp import TestOptions, selected
 from .diag import write_report   // the report, and why it failed (MYLA-1120)
@@ -84,9 +84,17 @@ fun shown(h: Here, path: str) -> str {
 // gives a whole path, and beside a root from the working directory a module
 // imported both ways was two.
 #test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [], features: [] } }, "src/main.my", "/w/app/src")["src"]
-#test(Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [], features: [] } }, "/w/app/src/main.my", "/w/app/src")["/w/app/src"]
 fun root_for(h: Here, file: str, root: str) -> str {
     return if is_absolute(slashed(file)) { root } else { shown(h, root) }
+}
+
+// A whole path is one of the machine's own.
+#test
+fun a_whole_path_has_a_whole_root() {
+    let h = Here { cwd: "/w/app", project: Project { manifest: "/w/app/myla.toml", root: Package { name: "app", version: "1", dir: "/w/app", has_program: true, has_library: false, source: Source.Root }, deps: [], missing: [], unlocked: [], features: [] } }
+    let top = if WINDOWS { "C:/w/app" } else { "/w/app" }
+    let got = root_for(h, top + "/src/main.my", top + "/src")
+    if got != top + "/src" { fail(got) }
 }
 
 // The load options of a build of the project: those of the command line (the

@@ -204,7 +204,8 @@ class Zones(unittest.TestCase):
 
     def ask(self, lines: list[str], env: dict[str, str] | None = None, interpreted: bool = False) -> list[str]:
         path = os.path.join(self.tmp.name, "questions")
-        with open(path, "w", encoding="utf-8") as fh:
+        # (Windows' "\\r" before each line's end would be part of a number)
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("\n".join(lines))
         if interpreted:
             argv, exe = [selfhost_tool("main"), "interp", "--stdlib", STDLIB_ROOT, self.source, path], None

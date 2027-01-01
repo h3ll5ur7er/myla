@@ -826,10 +826,17 @@ class LibUi(AgainstAFake):
                 self.assertEqual(c.size, (242 * scale, 222 * scale), "a line around it and a bar of 40")
                 shown = {b[1:3] for b in c.buffers.values()}
                 self.assertEqual(shown, {(242 * scale, 222 * scale)}, "from its first picture on")
-                rows = range(41 * scale, 221 * scale)
-                inside = b"".join(c.picture[(y * w + scale) * 4:(y * w + scale + 240 * scale) * 4] for y in rows)
-                # (a soft edge may round otherwise at another place)
-                self.assertLessEqual(max(abs(a - b) for a, b in zip(inside, body, strict=True)), 1, "the body is the one without the bar")
+                # the same picture, a pixel lower or higher where its middle
+                # falls between two (a soft edge may round otherwise too)
+                row = 240 * scale * 4
+                inside = [c.picture[(y * w + scale) * 4:(y * w + scale) * 4 + row] for y in range(41 * scale, 221 * scale)]
+                plain = [body[y * row:(y + 1) * row] for y in range(180 * scale)]
+
+                def apart(by: int) -> int:
+                    pairs = zip(inside[max(by, 0):len(inside) + min(by, 0)], plain[max(-by, 0):len(plain) - max(by, 0)], strict=True)
+                    return max(abs(a - b) for one, other in pairs for a, b in zip(one, other, strict=True))
+
+                self.assertLessEqual(min(apart(by) for by in (0, 1, -1)), 1, "the body is the one without the bar")
 
     def test_a_size_the_compositor_chose_holds_with_it(self) -> None:
         for states in (b"", MAXIMIZED):
