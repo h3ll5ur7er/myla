@@ -69,6 +69,9 @@ SUITES = [
     "tests.burn.test_std_primitives",
     # the big cells the workers keep (MYLA-2161)
     "tests.burn.test_big_cells",
+    # what Myla guarantees of tasks and actors, on 1, 4 and 16 workers and in
+    # other orders (MYLA-144, MYLA-2521)
+    "tests.burn.test_concurrency_stress",
     # integer overflow, checked and plain (D175)
     "tests.burn.test_overflow",
     # an element's bounds check, per element and index type (MYLA-2033)
@@ -110,6 +113,8 @@ SUITES = [
     "tests.burn.test_generated_objects",
     # function values called by `become`, generated (MYLA-2495)
     "tests.burn.test_generated_becomes",
+    # operands left by `?`, `return`, `break` and `continue` (MYLA-2533)
+    "tests.burn.test_generated_leaves",
     # `become await`, deep, cancelled and among actors (MYLA-2493)
     "tests.burn.test_become_await",
     # each write to a place in async code against its sync twin (MYLA-809)
@@ -260,9 +265,12 @@ SKIP: dict[str, dict[str, str]] = {
 SKIP_PROGRAMS: dict[str, dict[str, str]] = {
     "wasm32-wasi": {
         "io_through_the_ir": "it runs a child process, which WASI has none of",
+        "t27_children_read_as_they_write": "it runs child processes, which WASI has none of",
     },
     "x86_64-windows": {
         "io_through_the_ir": "it runs Linux's /bin/echo, which a Windows program can't (MYLA-705)",
+        "t27_children_read_as_they_write":
+            "it runs Linux's echo, which a Windows program can't (test_windows.Children.test_many_children_on_many_workers)",
     },
 }
 

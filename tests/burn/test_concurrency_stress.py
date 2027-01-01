@@ -7,7 +7,9 @@ natively on 1, 4 and 16 workers (several runs each), under a watchdog (and on
 the Python interpreter until it was retired, MYLA-219), and in other orders
 of its tasks: on one worker, the interpreter and native code alike, oldest
 first and in the orders of a few seeds (MYLA_SCHED, D110, MYLA-231), each
-reproducible. The examples Myla
+reproducible. `scripts/test-target.py <target>` runs the native half built for
+that target, under its emulator (MYLA-2521; on one worker on wasm32, which has
+no other). The examples Myla
 rejects at compile time are in the error corpus (examples/errors/), the
 documented limits on the Concurrency page."""
 import os
@@ -17,10 +19,13 @@ import tempfile
 import unittest
 
 from tests.burn._hang import run_watched
-from tests.burn._native import CAN_BUILD_NATIVE, EXE, SKIP_REASON, assemble, linux_only
+from tests.burn._native import CAN_BUILD_NATIVE, EXE, SKIP_REASON, TEST_TARGET, Program, linux_only, native_build, run_argv
+from tests.burn._targets import program_excuse
 from tests.burn._tools import STDLIB_ROOT
 _DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "concurrency_stress")
-_WATCHDOG = 60
+_WATCHDOG = 120 if TEST_TARGET else 60    # (an emulator's runs are slower)
+_WORKERS = ["1"] if TEST_TARGET == "wasm32-wasi" else ["1", "4", "16"]
+_INTERPRETED = "the interpreter's runs are the host's"
 
 # program -> (stdout, exit code): what Myla guarantees for it
 EXPECTED = {
@@ -213,6 +218,19 @@ def _run(cmd, env=None):
         return f"TIMEOUT: {e}", -1
 
 
+def _build(name: str, directory: str) -> list[str]:
+    """The program `name` built for the target; the command that runs it."""
+    exe = os.path.join(directory, name + EXE)
+    native_build(Program(os.path.join(_DIR, name + ".my")), exe)
+    # (its path as its argv[0]: a hang's core and stacks are named after it)
+    return run_argv(exe, exe)[0]
+
+
+def _excuse(name: str) -> str | None:
+    # (a machine's own run has none: Windows itself has an `echo` for t27)
+    return program_excuse(name) if TEST_TARGET else None
+
+
 class ConcurrencyStress(unittest.TestCase):
     def test_every_program_has_its_expectation(self):
         programs = sorted(f[:-3] for f in os.listdir(_DIR) if f.endswith(".my"))
@@ -221,24 +239,20 @@ class ConcurrencyStress(unittest.TestCase):
     @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
     def test_what_they_report(self):
         from ._tools import selfhost_tool
-        interp = selfhost_tool("interp_main")
-        gen = selfhost_tool("gen_main")
         for name, want in EXPECTED_STDERR.items():
             src = os.path.join(_DIR, name + ".my")
             with self.subTest(program=name), tempfile.TemporaryDirectory() as tmp:
-                p = subprocess.run([interp, src, STDLIB_ROOT], capture_output=True, text=True, timeout=_WATCHDOG)
-                self.assertEqual(p.stderr, want, "interpreted")
-                exe = os.path.join(tmp, name + EXE)
-                asm = subprocess.run([gen, src, STDLIB_ROOT], capture_output=True, text=True, check=True).stdout
-                with open(exe + ".s", "w", encoding="utf-8") as fh:
-                    fh.write(asm)
-                assemble(exe + ".s", exe)      # for the machine (on Windows with LLVM's tools, MYLA-926)
-                for workers in ["1", "4", "16"]:
-                    p = subprocess.run([exe], capture_output=True, text=True, timeout=_WATCHDOG,
+                if not TEST_TARGET:
+                    p = subprocess.run([selfhost_tool("interp_main"), src, STDLIB_ROOT], capture_output=True, text=True, timeout=_WATCHDOG)
+                    self.assertEqual(p.stderr, want, "interpreted")
+                cmd = _build(name, tmp)
+                for workers in _WORKERS:
+                    p = subprocess.run(cmd, capture_output=True, text=True, timeout=_WATCHDOG,
                                        env=dict(os.environ, MYLA_THREADS=workers))
                     self.assertEqual(p.stderr, want, f"{workers} workers")
 
     @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    @unittest.skipIf(TEST_TARGET, "the watchdog's own test, on the host")
     @linux_only("a hang's stacks come from gdb, its core from SIGQUIT")
     def test_a_hang_leaves_its_stacks_and_a_core(self):
         # MYLA-418: the watchdog's timeout keeps where the program was
@@ -275,6 +289,7 @@ class ConcurrencyStress(unittest.TestCase):
                 self.assertTrue(any("core" in f for f in files), files)
 
     @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    @unittest.skipIf(TEST_TARGET, _INTERPRETED)
     def test_the_self_hosted_interpreter(self):
         from ._tools import selfhost_tool
         interp = selfhost_tool("interp_main")
@@ -285,25 +300,21 @@ class ConcurrencyStress(unittest.TestCase):
 
     @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
     def test_natively_on_any_number_of_workers(self):
-        from ._tools import selfhost_tool
-        gen = selfhost_tool("gen_main")
         for name, want in EXPECTED.items():
             with self.subTest(program=name), tempfile.TemporaryDirectory() as tmp:
-                exe = os.path.join(tmp, name + EXE)
-                asm = subprocess.run([gen, os.path.join(_DIR, name + ".my"), STDLIB_ROOT],
-                                     capture_output=True, text=True, check=True).stdout
-                with open(exe + ".s", "w", encoding="utf-8") as fh:
-                    fh.write(asm)
-                assemble(exe + ".s", exe)
-                for workers in ["1", "4", "16"]:
+                if why := _excuse(name):
+                    self.skipTest(why)
+                cmd = _build(name, tmp)
+                for workers in _WORKERS:
                     for _ in range(3):
-                        got = _run([exe], dict(os.environ, MYLA_THREADS=workers))
+                        got = _run(cmd, dict(os.environ, MYLA_THREADS=workers))
                         self.assertEqual(got, want, f"{workers} workers")
                 for sched in SCHEDULES:
-                    got = _run([exe], dict(os.environ, MYLA_THREADS="1", MYLA_SCHED=sched))
+                    got = _run(cmd, dict(os.environ, MYLA_THREADS="1", MYLA_SCHED=sched))
                     self.assertEqual(got, want, f"MYLA_SCHED={sched}")
 
     @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+    @unittest.skipIf(TEST_TARGET, _INTERPRETED)
     def test_the_self_hosted_interpreter_in_other_orders(self):
         from ._tools import selfhost_tool
         interp = selfhost_tool("interp_main")

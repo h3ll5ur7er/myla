@@ -1142,7 +1142,7 @@ fun glyph_row(c: char, row: int) -> int {
 #test("hello", 1)[(30, 10)]
 #test("ab\nlonger", 2)[(72, 40)]
 #test("", 1)[(0, 0)]
-#test("abc", 1000000000)[panic("text_size: 18000000000 by 10000000000 pixels is past 2147483647")] // MYLA-1102
+#test("abc", 1000000000)[panic("text_size: 18000000000 by 10000000000 pixels is past 2147483647")] // no wrapped size
 pub fun text_size(s: str, scale: int = 1) -> (int, int) {
     if s.len() == 0 {
         return (0, 0)

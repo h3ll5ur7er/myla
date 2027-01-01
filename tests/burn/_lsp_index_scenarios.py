@@ -49,7 +49,7 @@ class IndexHelpers(LspRequestHelpers):
 
     def hover(self, uri, line, character):
         h = self.at("textDocument/hover", uri, line, character)
-        return h and h["contents"]["value"].removeprefix("```myla\n").removesuffix("\n```")
+        return h and h["contents"]["value"].removeprefix("```myla\n").split("\n```")[0]    # (its comment: TestMylaLspDocs)
 
 
 A = ("pub fun update(n: int) -> int {\n"         # 0
@@ -172,6 +172,14 @@ class IndexScenarios(IndexHelpers):
             "uri": _uri(os.path.join(self.root, "d.my")), "languageId": "myla", "version": 1,
             "text": "from .a import update\nfun g() -> int {\n    return update(2)\n}\n"}})
         self.assertIn(("d.my", 2, 11, 17), self.refs(uri, 3, 11))
+
+    def test_a_module_that_appears_is_seen(self):
+        # c.my was indexed while the module it imports wasn't there
+        self.write("c.my", "from .late import f\nfun main() {\n    print(f())\n}\n")
+        a = self.open(A, "a.my")
+        self.assertEqual(len(self.refs(a, 0, 9)), 3)
+        late = self.open("pub fun f() -> int {\n    return 1\n}\n", "late.my")
+        self.assertEqual(self.refs(late, 0, 8), [("c.my", 0, 18, 19), ("c.my", 2, 10, 11), ("late.my", 0, 8, 9)])
 
     def test_files_that_do_not_parse_vanish_or_import_in_a_cycle(self):
         self.write("a.my", A)
@@ -338,6 +346,49 @@ class RenameScenarios(IndexHelpers):
         # nothing changed: a valid rename still works
         self.assertEqual(self.rename(uri, 8, 8, "k"), {"doc.my": [span(text, 8, "other_n") + ("k",),
                                                                  span(text, 9, "other_n") + ("k",)]})
+
+    def test_a_file_that_does_not_parse_and_would_keep_the_old_name_is_named(self):
+        # MYLA-1297: it has no uses in the index, so the rename changed every
+        # other file and left it with the old name, silently
+        self.write("a.my", A)
+        self.write("mid.my", "from .a import update\npub fun mid() -> int {\n    return update(1)\n}\n")
+        uri = self.open(C.replace("from .b import update as change\n", "").replace("change(", "print("), "c.my")
+        good = self.rename(uri, 2, 11, "renew")
+        self.assertEqual(set(good), {"a.my", "c.my", "mid.my"})
+        for name, text, line in (
+                ("importer.my", "from .a import update\nfun f( {\n    update(1)\n", 1),
+                ("lexless.my", "from .a import twice\nfun f() {\n    let s = \"open\n    update(1)\n}\n", 4),
+                # through a module that imports it, and an import still being typed
+                ("far.my", "from .mid import mid\nfun f( {\n    mid().update\n", 3),
+                ("typing.my", "from .a impor\nfun f() {\n    update(1)\n}\n", 3)):
+            with self.subTest(file=name):
+                self.write(name, text)
+                message = self.rename(uri, 2, 11, "renew")
+                self.assertIsInstance(message, str, message)
+                self.assertIn(f"{name}:{line}", message)
+                self.assertIn("'update'", message)
+                self.assertIn("doesn't parse", message)
+                os.remove(os.path.join(self.root, name))
+        # one that can't mean this `update`: no import leads there, or the
+        # name is only part of a longer one, or in a comment
+        self.write("alone.my", "fun update( {\n    update(1)\n")
+        self.write("other.my", "from .c import main\nfun f( {\n    updated(1)   // update\n")
+        self.assertEqual(self.rename(uri, 2, 11, "renew"), good)
+
+    def test_a_named_argument_after_its_parameter_moved(self):
+        # MYLA-1297: a module's fingerprint left out where its parameters
+        # are, so an importer's named arguments kept the old place, and a
+        # rename of the parameter left them behind
+        old = "pub fun slide(from_x: int, to_x: int) -> int {\n    return to_x - from_x\n}\n"
+        new = old.replace("int, to_x", "int,   to_x")
+        self.write("use.my", "from .lib import slide\nfun main() {\n    print(slide(1, to_x: 5))\n}\n")
+        lib = self.open(old, "lib.my")
+        at = old.index("to_x")
+        self.assertIn(("use.my", 2, 19, 23), self.refs(lib, 0, at))
+        self.client.send("textDocument/didChange", {"textDocument": {"uri": lib, "version": 2},
+                                                     "contentChanges": [{"text": new}]})
+        self.assertIn(("use.my", 2, 19, 23), self.refs(lib, 0, at + 2))
+        self.assertEqual(self.rename(lib, 0, at + 2, "end_x")["use.my"], [(2, 19, 23, "end_x")])
 
     def test_a_member_with_accesses_of_unknown_type_is_refused(self):
         self.write("t.my", "pub struct P { size: int }\npub fun all() -> [P] {\n    return [P { size: 1 }]\n}\n")

@@ -434,11 +434,9 @@ async fun a_wait_times_out() {
 // sender's value is taken back, never delivered. Served meanwhile, it takes
 // its outcome: a value handed to a receiver as it gave up is still that
 // receiver's, so no value sits unseen while the wake went to a task that
-// left, and the others' waits are untouched. That late wake stays on the
-// slot's notifier as a permit, which ends a wait of the slot's next waiter
-// early: `settle` says `Pending`, and it waits again. Slots and
-// their notifiers are reused, so a channel makes no more notifiers than it
-// ever had tasks waiting at once (a notifier lives as long as the program).
+// left, and the others' waits are untouched. Slots are reused; a slot's
+// notifier is made for its waiter and closed when that one leaves, so a
+// channel holds one for each task waiting on it now.
 
 // Why a channel's operation didn't go through.
 #derive(Eq)

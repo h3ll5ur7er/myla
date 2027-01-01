@@ -2,7 +2,7 @@
 id: MYLA-245
 title: "Toolchain modularity: core std, official packages, the compiler as packages"
 type: chore
-status: backlog
+status: done
 priority: medium
 labels: [design, stdlib, project-tool, platforms]
 ---
@@ -19,3 +19,7 @@ From the owner's discussion of 2026-11-02, alongside D117: the toolchain must no
 - Code per target is needed now: the loader substitutes a whole file for `std/platform.my` per target (`for_target` in [[selfhost/loader.my]]), the smallest form that worked for aarch64 and wasm. macOS and Windows, std's capabilities that differ per target ([[MYLA-266]]) and programs that want to know their target all need declarations chosen per target.
 - What a backend brings: about 1,500 lines of translation, a runtime file of 500–600 lines, a platform module and its tools. [[MYLA-262]] puts that behind one target description, which makes "each backend a package" a matter of where the files live.
 - The page's toolchain (`play.wasm`, about 2 MB) is the checker and the interpreter without the backends: the first build of the compiler made of fewer parts.
+
+## Outcome
+
+Settled piece by piece since: std carries its folders, lib/ui stands apart, packages and `[modules]` exist, target conditions are decided at build (D519). A task for precompiled modules is filed when a measurement asks for it. Closed at the owner's word, 2026-12-31 ([[Project/Decisions#d976]]).

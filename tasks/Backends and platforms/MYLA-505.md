@@ -10,3 +10,7 @@ The owner's decision on [[MYLA-415]]'s proposal 3 (2026-11-11): for now `myla bu
 
 - [ ] Decide the library's form per target (a static archive, a shared object, a wasm module with exports) and its calling convention at the boundary, with [[MYLA-166]]
 - [ ] `myla build` of a file without an entry point writes it; `myla run` keeps saying there is no entry point
+
+## The design, proposed (2026-12-31)
+
+Section 8 of [[Project/Proposals/C-FFI]]: a shared object with a C header, or a wasm module with exports. The functions are those marked `#export`, not every `pub` one, which changes the text above (D1021). Built with [[MYLA-2619]].

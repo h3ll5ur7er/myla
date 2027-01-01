@@ -100,7 +100,7 @@ myla> twice(xs.len())
 4
 ```
 
-It remembers what you declare. End it with Ctrl+D.
+It remembers what you declare: functions, types, actors and imports. You can `await` a call right at the prompt. A child task you start with `async let` runs to its end before the next prompt, and you can still read its result then. End the session with Ctrl+D.
 
 ## Projects
 
@@ -145,7 +145,7 @@ A dependency is a folder on your machine or a Git repository with a `tag`, a `br
 
 ## Editor
 
-The extension for VS Code, on the Download page, shows errors as you type, completes names, jumps to definitions, runs and tests the file, and debugs it with F5 (this needs `gdb`). Install it with *Extensions: Install from VSIX…*. If it doesn't find `myla`, set `myla.compilerPath` in the settings.
+The extension for VS Code, on the Download page, shows errors as you type, completes names, shows a declaration's signature and the comment above it, jumps to definitions, runs and tests the file, and debugs it with F5 (this needs `gdb`). Install it with *Extensions: Install from VSIX…*. If it doesn't find `myla`, set `myla.compilerPath` in the settings.
 
 Other editors can use the language server, `myla-lsp`.
 

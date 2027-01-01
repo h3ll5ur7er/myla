@@ -2,7 +2,7 @@
 id: MYLA-549
 title: "R7 std.http: a request that has begun holds a worker; the client's redirect and write checks"
 type: bug
-status: review
+status: done
 priority: high
 labels: [std, http, security, round-6]
 ---
@@ -65,6 +65,8 @@ Reopened by [[Project/Review-2026-11-17]]: section 2 names the blocker, and its 
 
 - [x] H7: with `max_connections` filled by one-byte requests, eviction closed every newcomer (`http_evict_dos.py`: 99 of 100 clients unanswered in every wave). Eviction closes the parked connection that has waited longest since it last got on (`Pending.evicted`): every wave answered, 100 of 100
 - [x] M8: every parked connection kept its body (100 of 4 MB: 598 MB); each piece of one waiting copied its body so far twice. The bodies kept share `workers` times `max_body_bytes` (past it 503), and a piece is read on inside `Pending` (`resume`): 16 MB in pieces of 1,460 bytes cost 0.63 s of CPU where it cost 6.52 s
-- [ ] The slow readers (the write side, "old"): [[MYLA-833]]
+- [x] The slow readers (the write side, "old"): [[MYLA-833]]
 
 The changes, the proposals and the evidence are in [[MYLA-794]].
+
+Reviewed 2026-12-31 (D975): test_http: requests_begun, one_byte_requests, MylaServer and MylaClient OK. Box 11 is MYLA-833 (done): slow_readers fails here at load 10 as its 4th client idles 5.7 s, past write_ms 5000; passes with 20000.

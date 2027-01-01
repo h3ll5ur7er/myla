@@ -1,0 +1,122 @@
+// Whether the pointer reaches an element. The test driver and the automation
+// server act on an element at its centre, through the events a user makes,
+// and those go to what the window shows there: `in_the_way` says what keeps
+// them from the element, so that the action fails instead of doing nothing,
+// or something else.
+
+from .geometry import Rect, num
+from .events import Interaction, Semantic, describe, find, hit
+from .layout import Node
+from .view import Role
+from .overlay import kind_name
+from .titlebar import is_window_button
+
+// What an action does with the pointer at the element: presses the left
+// button there (which a scroll bar, a divider and the window's edges take
+// too), drops what it drags, or anything else (a hover, a wheel, the
+// secondary button).
+#derive(Eq)
+pub enum Aim { Press, Drop, Other }
+
+impl Interaction {
+    // What keeps the pointer from the element `s` at its centre in the
+    // `window`, as words that follow the element's name; None when it
+    // reaches it. `ss` is the semantic tree of `nodes`. Something under the
+    // element that takes the pointer in its place, as a button does for its
+    // text, is not in the way.
+    priv fun in_the_way(self, nodes: [Node], ss: [Semantic], s: Semantic, window: Rect, aim: Aim) -> Option<str> {
+        let i = s.node
+        let c = s.rect.center()
+        let at = f"its centre ({num(c.x)}, {num(c.y)})"
+        let shown = nodes[i].clip.intersect(window).intersect(s.rect)
+        if !shown.contains(c.x, c.y) {
+            let part = if shown.is_empty() { "none" } else { f"only {shown}" }
+            let by = clipper(nodes, i, c.x, c.y)
+            let cut = if by >= 0 { f", clipped by {named(ss, nodes, by, -1)}" } else { "" }
+            return Some(f": {at} isn't in view: the window ({num(window.width)}x{num(window.height)}) shows {part} of its {s.rect}{cut}; scroll it into view, or make the window larger")
+        }
+        if self.scroll.dnd.active {
+            // a drag under way holds the pointer
+            return None
+        }
+        let h = hit(nodes, c.x, c.y)
+        let top = self.top_layer()
+        if top >= 0 && self.layer_with(i, self.chain_bottom(top), top) < 0 {
+            let l = self.overlay.layers[top]
+            // a window's own buttons work while a dialog is open, and a drag
+            // out of a popover drops outside it
+            let passes = if l.modal { is_window_button(nodes, h) } else { aim == Aim.Drop }
+            if !passes {
+                return Some(f" is behind an open {kind_name(l.kind)} ({named(ss, nodes, l.content, -1)}), which takes the pointer; `press_at` presses outside it")
+            }
+        }
+        if h > nodes[i].end {
+            return Some(f": {at} is covered by {named(ss, nodes, h, i)}")
+        }
+        if aim != Aim.Press {
+            return None
+        }
+        if self.frame.edge(c.x, c.y).is_some() {
+            return Some(f": {at} is on the window's edge, which resizes it")
+        }
+        let grip = find(nodes, self.grip_at(nodes, c.x, c.y))
+        if grip > nodes[i].end {
+            return Some(f": {at} is under {named(ss, nodes, grip, i)}, which reaches a little beyond its line")
+        }
+        if let Some((b, _, _)) = self.scroll.bar_at(nodes, c.x, c.y) {
+            if b < i {
+                return Some(f": {at} is under the scroll bar of {named(ss, nodes, b, -1)}")
+            }
+        }
+        return None
+    }
+}
+
+// Whether an action on the node `i` at its centre reaches it, for the
+// recorder, which has the nodes alone: whether a query of it replays.
+pub fun reached(nodes: [Node], i: int) -> bool {
+    let c = nodes[i].rect.center()
+    return nodes[i].clip.contains(c.x, c.y) && hit(nodes, c.x, c.y) <= nodes[i].end && !behind_layer(nodes, i)
+}
+
+// Whether a layer (a dialog, a popover, a menu) is open over the node `i`:
+// its content comes after the tree, or after the layer `i` is in. Menus open
+// over one another take the pointer together.
+fun behind_layer(nodes: [Node], i: int) -> bool {
+    var root = i
+    while nodes[root].parent >= 0 {
+        root = nodes[root].parent
+    }
+    for n in nodes[nodes[root].end + 1:] {
+        if n.parent < 0 && !n.hidden && (n.role == Role.Dialog || (n.role == Role.Menu && nodes[root].role != Role.Menu)) {
+            return true
+        }
+    }
+    return false
+}
+
+// The nearest node around the node `i` that clips the point `(x, y)` away
+// from it, or -1.
+fun clipper(nodes: [Node], i: int, x: float, y: float) -> int {
+    var j = nodes[i].parent
+    while j >= 0 {
+        if nodes[i].clip.intersect(nodes[j].rect) == nodes[i].clip && !nodes[j].rect.contains(x, y) {
+            return j
+        }
+        j = nodes[j].parent
+    }
+    return -1
+}
+
+// The node `h` as the semantic tree says it: its element, or the innermost
+// one around it that isn't around the node `i` too; else its tag.
+fun named(ss: [Semantic], nodes: [Node], h: int, i: int) -> str {
+    var best = -1
+    for j in 0..ss.len() {
+        let n = ss[j].node
+        if n <= h && h <= nodes[n].end && !(n <= i && i <= nodes[n].end) {
+            best = j
+        }
+    }
+    return if best >= 0 { describe(ss[best]).trim() } else { nodes[h].tag }
+}

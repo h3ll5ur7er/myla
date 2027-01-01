@@ -1149,7 +1149,7 @@ impl Indexed {
 #test(Image { width: 2, height: 1, layout: Layout.Gray, data: [7u8, 200u8] }, Rect { x: 0, y: 0, w: 2, h: 1 }, false)[[7u8, 7u8, 7u8, 255u8, 200u8, 200u8, 200u8, 255u8]] // gray
 #test(Image { width: 1, height: 1, layout: Layout.GrayAlpha, data: [200u8, 51u8] }, Rect { x: 0, y: 0, w: 1, h: 1 }, false)[[40u8, 40u8, 40u8, 51u8]]
 #test(Image { width: 1, height: 1, layout: Layout.GrayAlpha, data: [200u8, 51u8] }, Rect { x: 0, y: 0, w: 1, h: 1 }, true)[[200u8, 200u8, 200u8, 255u8]]
-#test(Image { width: 30000, height: 30000, layout: Layout.Gray, data: [] }, Rect { x: 0, y: 0, w: 30000, h: 30000 }, false)[panic("image size 30000 by 30000 is more than 2147483647 samples")] // MYLA-1102: refused before anything is copied
+#test(Image { width: 30000, height: 30000, layout: Layout.Gray, data: [] }, Rect { x: 0, y: 0, w: 30000, h: 30000 }, false)[panic("image size 30000 by 30000 is more than 2147483647 samples")] // refused before anything is copied
 pub fun to_bgra(img: Image8, r: Rect, opaque: bool = false) -> [uint8] {
     let c = r.intersect(Rect { x: 0, y: 0, w: img.width, h: img.height })
     if c.is_empty() {

@@ -2,7 +2,7 @@
 id: MYLA-274
 title: "A non-reentrant actor method kind"
 type: feature
-status: backlog
+status: done
 priority: low
 labels: [concurrency, language, design]
 ---
@@ -13,3 +13,7 @@ Proposal: [[Project/Proposals/Non-reentrant-actor-methods]] (2026-12-02).
 - [x] The proposal: syntax, what it costs the executor, deadlock rules (a non-reentrant method awaiting its own actor)
 
 Not now (the owner, 2026-11-05): no program needs one yet, and D95's warning covers the common mistake. It stays in the backlog until a program does.
+
+## Outcome
+
+The owner decided "not now" on 2026-11-05, and no program has needed it. The proposal stays; a program that needs it reopens this. Closed at the owner's word, 2026-12-31 ([[Project/Decisions#d976]]).

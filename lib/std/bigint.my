@@ -1279,7 +1279,7 @@ impl BigInt {
     // self * 2^n; a negative `n` is a runtime error, and so is one that
     // makes more than MAX_BITS bits.
     #test(BigInt { negative: true, mag: [3u64] }, 32)[BigInt { negative: true, mag: [12884901888u64] }]
-    #test(BigInt { negative: false, mag: [5u64] }, 2147483646)[panic("bigint.shl: a shift of 2147483646 makes more than 2147483616 bits")] // the review's C13
+    #test(BigInt { negative: false, mag: [5u64] }, 2147483646)[panic("bigint.shl: a shift of 2147483646 makes more than 2147483616 bits")] // refused before anything is made
     #test(BigInt { negative: false, mag: empty() }, 2147483647)[zero()]
     #track_caller
     fun shl(self, n: int) -> BigInt {
@@ -1297,6 +1297,7 @@ impl BigInt {
     #test(BigInt { negative: false, mag: [12884901888u64] }, 33)[BigInt { negative: false, mag: [1u64] }]
     #test(BigInt { negative: true, mag: [5u64] }, 1)[BigInt { negative: true, mag: [3u64] }]
     #test(BigInt { negative: true, mag: [1u64] }, 100)[BigInt { negative: true, mag: [1u64] }]
+    #test(BigInt { negative: false, mag: [1u64] }, -1)[panic("bigint.shr: a negative shift -1")]
     #track_caller
     fun shr(self, n: int) -> BigInt {
         if n < 0 {
@@ -1409,6 +1410,8 @@ impl Rem for BigInt {
 
 impl Ord for BigInt {
     #test(BigInt { negative: true, mag: [7u64] }, BigInt { negative: false, mag: [2u64] })[-1]
+    #test(BigInt { negative: true, mag: [2u64] }, BigInt { negative: false, mag: [7u64] })[-1] // the sign before the size
+    #test(BigInt { negative: false, mag: [2u64] }, BigInt { negative: true, mag: [7u64] })[1]
     #test(BigInt { negative: true, mag: [7u64] }, BigInt { negative: true, mag: [2u64] })[-1]
     #test(BigInt { negative: false, mag: [4294967296u64] }, BigInt { negative: false, mag: [7u64] })[1]
     #test(BigInt { negative: true, mag: [7u64] }, BigInt { negative: true, mag: [7u64] })[0]

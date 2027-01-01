@@ -426,6 +426,7 @@ async fun made<T: Make>(n: int, s: str) -> T {
     become await T.make(n, s)
 }
 async fun grown<T: Make>(x: T, n: int) -> str { become await x.grow(n) }
+#allow(early_defer)
 async fun list(n: int, l: List) -> List {
     defer { let k = l }
     if n == 0 { return l }

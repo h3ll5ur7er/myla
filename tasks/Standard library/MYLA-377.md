@@ -2,7 +2,7 @@
 id: MYLA-377
 title: "std.num on std.bigint"
 type: improvement
-status: review
+status: backlog
 priority: low
 labels: [stdlib, numbers]
 ---
@@ -32,3 +32,6 @@ What it takes:
 - [ ] A magnitude API of `std.bigint` that `std.num` can use: not done, not worth it at these costs; worth again if std.bigint's declarations become cheap to load (a module's unused parts not checked, [[MYLA-359]]) or std.num's big integers start to matter for speed
 - [x] The check time measured (above)
 
+Reviewed 2026-12-31 (D975), back to the backlog: Nothing built: num.my:18-1354 still has its own big_* functions; the task's verdict of 2026-12-02 is to leave it (+129 % on a check, +8 % on every build). Board-audit-2026-12-03.md:238 asks the owner to close it.
+
+- [ ] std.num on std.bigint's magnitudes, only if std.bigint becomes cheap to load; or close as declined

@@ -554,10 +554,12 @@ def _build(out: str, myla: str, jobs: int, stdlib: str) -> int:
     program("bin/links.exe", tw.WINDOWS_LINKS)
     case("files/links", [step(["bin/links.exe"], tw.WINDOWS_LINKS_OUT)],
          windows_only="Wine's mklink makes no link, and Wine shows a Unix link as what it names")
-    # what a child of 16 workers commits (its rings of ready frames are
-    # reserved, MYLA-798: they were 128 MiB of it)
+    # what a child of 16 workers commits: 2 MiB (2026-12-29). Its rings of
+    # ready frames are reserved (MYLA-798: they were 128 MiB of it), and the
+    # heap's chunks committed as they are used (MYLA-861: 16 MiB for each
+    # worker that allocated)
     case("process/a-child-s-commit",
-         [step(["./helper.exe", "sleep", "1500"], "", env={"MYLA_THREADS": "16"}, commit=True)],
+         [step(["./helper.exe", "sleep", "1500"], "", env={"MYLA_THREADS": "16"}, commit_below=8 << 20)],
          helper, windows_only="Windows' commit charge (GetProcessMemoryInfo); Wine's isn't Windows': "
                               "test_windows.PlatformFollowUps looks at the rings' mapping there")
 

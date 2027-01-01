@@ -1,0 +1,8 @@
+//~ type error: 'await' needs a call that may suspend
+//~ help: 'await' takes what follows the call too: write '(await b.look(…)).0[…]'
+struct Box { n: int }
+impl Box {
+    async fun look(self) -> ([int], int) { return ([self.n], 1) }
+}
+async fun first(b: Box) -> int { return await b.look().0[0] }
+fun main() {}

@@ -125,7 +125,8 @@ async fun a_popover_beside_its_anchor() {
 async fun a_press_outside_dismisses_and_is_used_up() {
     var app = ui.test(start(10, 10), ())
     await app.press(by.id("open"))
-    await app.press(by.id("behind"))
+    let behind = app.find(by.id("behind")).rect.center()
+    await app.press_at(behind.x, behind.y)
     t.expect(!app.model().open)
     // the press closed the popover and did nothing else
     t.expect_eq(app.model().gone, 0)
@@ -165,7 +166,9 @@ async fun a_dialog_is_centred_over_a_scrim_and_modal() {
     t.expect((d.x + d.width / 2.0 - 160.0).abs() <= 1.0)
     t.expect((d.y + d.height / 2.0 - 120.0).abs() <= 1.0)
     // nothing behind takes the pointer, and a press outside doesn't dismiss
-    await app.press(by.id("behind"))
+    let behind = app.find(by.id("behind")).rect.center()
+    t.expect(!d.contains(behind.x, behind.y))
+    await app.press_at(behind.x, behind.y)
     t.expect_eq(app.model().gone, 0)
     t.expect(app.model().asking)
     // the background isn't reachable in the semantic tree's focus either:

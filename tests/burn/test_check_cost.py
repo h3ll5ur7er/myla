@@ -14,21 +14,23 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
-from ._tools import selfhost_tool
+from ._tools import log_figures, selfhost_tool
 
 HELLO = 'fun main() {\n    print("hello")\n}\n'
 
-# The counts of 2026-11-18 on round 7's wave B (d1bf3f2: std.float loaded
-# only where a float method may be called, D258), with the library the tools
-# carry: `check` 21,358,782 and `run` (now `interp`, MYLA-1180) 24,277,229 by callgrind,
-# MYLA_THREADS=1 (25,494,608 and 28,859,804 at e659342, before). `run`
-# 22,964,527 on 2026-11-18 with MYLA-817 (the interpreter left to the exit,
-# not released; 24,323,961 at 3add216, before). The bounds are 10 percent
-# over them (D283; an implicit module of std.float's size is about 18
-# percent); lower them when a change makes the start cheaper, so that they
-# keep guarding.
-BOUNDS = {"check": 23_500_000, "interp": 25_300_000}
+# The counts of 2026-12-31 (f3ecd6d8), with the library the tools carry: `check`
+# 22,869,408 and `interp` 24,154,299, by callgrind. (On 2026-11-18, with
+# std.float loaded only where a float method may be called, D258: 21,358,782 and
+# 22,964,527; before that 25,494,608 and 28,859,804.) The tools ask no processor
+# what it can do, and callgrind counts the program's own instructions, so with
+# the environment of `instructions` the count is the machine's no more, but the
+# compiler's: the bounds can be close, 5 percent over it. An implicit module of
+# std.float's size is about 18 percent. A change that goes past one says in its
+# commit what the instructions are for, and one that makes the start cheaper
+# lowers it, so that they keep guarding (MYLA-2516). Each run logs the counts.
+BOUNDS = {"check": 24_000_000, "interp": 25_300_000}
 
 
 def counter() -> str:
@@ -49,9 +51,9 @@ COUNTER = counter()
 
 
 def instructions(argv: list[str], cwd: str, stdin: int | None = None) -> int:
-    """The instructions `argv` runs, as COUNTER counts them."""
-    env = dict(os.environ, MYLA_THREADS="1")
-    env.pop("MYLA_STDLIB", None)
+    """The instructions `argv` runs, as COUNTER counts them, in an
+    environment that is the same on every machine."""
+    env = {"PATH": os.environ["PATH"], "MYLA_THREADS": "1"}
     if COUNTER == "valgrind":
         proc = subprocess.run(["valgrind", "--tool=callgrind", "--callgrind-out-file=/dev/null", *argv],
                               capture_output=True, text=True, cwd=cwd, env=env, stdin=stdin, timeout=600)
@@ -67,14 +69,27 @@ def instructions(argv: list[str], cwd: str, stdin: int | None = None) -> int:
 
 @unittest.skipUnless(COUNTER, "no instruction counter (valgrind or perf) here")
 class HelloWorldCost(unittest.TestCase):
+    def test_the_count_does_not_depend_on_the_caller_s_environment(self) -> None:
+        # the start reads every variable: 200 more were 20,000 instructions,
+        # and one machine's count another's by 0.4 % (MYLA-2516)
+        myla = selfhost_tool("main")
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            with open(os.path.join(tmp, "hello.my"), "w", encoding="utf-8") as fh:
+                fh.write(HELLO)
+            here = instructions([myla, "check", "hello.my"], tmp)
+            with mock.patch.dict(os.environ, {f"MYLA_COST_{k}": "x" * 100 for k in range(200)}):
+                self.assertEqual(instructions([myla, "check", "hello.my"], tmp), here)
+
     def test_check_and_run_stay_within_their_bounds(self) -> None:
         myla = selfhost_tool("main")
-        with tempfile.TemporaryDirectory() as tmp:
+        # (a short path on every machine: 200 characters more are 0.4 % more)
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             with open(os.path.join(tmp, "hello.my"), "w", encoding="utf-8") as fh:
                 fh.write(HELLO)
             for cmd, bound in BOUNDS.items():
                 with self.subTest(cmd=cmd):
                     n = instructions([myla, cmd, "hello.my"], tmp)
+                    log_figures(f"`myla {cmd}` of a hello world: {n:,} instructions, bound {bound:,}")
                     self.assertLessEqual(n, bound, f"`myla {cmd}` of a hello world ran {n:,} instructions "
                                          f"(bound {bound:,}, by {COUNTER}): did a module become implicit, "
                                          "or the start dearer? (D258)")
@@ -115,10 +130,11 @@ class InterpretedPaintCost(unittest.TestCase):
     def test_a_scene_painted_interpreted_stays_within_its_bound(self) -> None:
         myla = selfhost_tool("main")
         lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.pardir, "lib")
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             with open(os.path.join(tmp, "scene.my"), "w", encoding="utf-8") as fh:
                 fh.write(SCENE)
             n = instructions([myla, "interp", "scene.my", "--stdlib", os.path.abspath(lib)], tmp)
+        log_figures(f"an interpreted paint of a scene: {n:,} instructions, bound {SCENE_BOUND:,}")
         self.assertLessEqual(n, SCENE_BOUND, f"an interpreted paint of 400 by 300 pixels ran {n:,} instructions "
                              f"(bound {SCENE_BOUND:,}, by {COUNTER}): does a std.draw row operation copy the "
                              "canvas under the interpreter? (MYLA-1225)")

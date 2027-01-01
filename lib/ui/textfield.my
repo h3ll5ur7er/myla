@@ -30,6 +30,7 @@ from .view import View, Kind, Env, Action, Role, view_of, AccessState
 from .layout import Engine, Node, Handler, FieldState, Op, Outline, TextRun, bitmap_scale
 from .events import Interaction
 from .controls import Ctl, Part, part
+from .words import word_before, word_after, word_at
 
 // Half a blink: the caret shows for this long, then hides for as long, ns.
 pub const BLINK_NS: int64 = 530000000
@@ -93,93 +94,6 @@ fun index_of_stop(stops: [int], offset: int) -> int {
         i += 1
     }
     return i
-}
-
-// Whether the cluster starting at `at` is part of a word: a letter, a
-// digit or `_`.
-fun wordy(t: str, at: int) -> bool {
-    if at >= t.len() {
-        return false
-    }
-    let end = unicode.next_grapheme(t, at)
-    let cs = t[at:end].chars()
-    if cs.len() == 0 {
-        return false
-    }
-    let c = cs[0]
-    return unicode.is_alphabetic(c) || unicode.is_numeric(c) || c == '_'
-}
-
-// The offset a move one word back from `at` lands on: over the separators
-// before it, then over the word.
-#test("one two, three", 14)[9]
-#test("one two, three", 9)[4]
-#test("one two, three", 4)[0]
-#test("one", 0)[0]
-pub fun word_before(t: str, at: int) -> int {
-    var i = at.clamp(0, t.len())
-    while i > 0 && !wordy(t, unicode.prev_grapheme(t, i)) {
-        i = unicode.prev_grapheme(t, i)
-    }
-    while i > 0 && wordy(t, unicode.prev_grapheme(t, i)) {
-        i = unicode.prev_grapheme(t, i)
-    }
-    return i
-}
-
-// The offset a move one word on from `at` lands on: over the separators,
-// then to the word's end.
-#test("one two, three", 4)[7]
-#test("one two, three", 7)[14]
-#test("one two, three", 0)[3]
-#test("one", 3)[3]
-pub fun word_after(t: str, at: int) -> int {
-    var i = at.clamp(0, t.len())
-    while i < t.len() && !wordy(t, i) {
-        i = unicode.next_grapheme(t, i)
-    }
-    while i < t.len() && wordy(t, i) {
-        i = unicode.next_grapheme(t, i)
-    }
-    return i
-}
-
-// What the cluster starting at `at` is, for a double click: 1 a word's (a
-// letter, a digit, `_`), 0 a space's, 2 anything else's.
-fun class_at(t: str, at: int) -> int {
-    if wordy(t, at) {
-        return 1
-    }
-    let c = t[at]
-    return if c == ' ' || c == '\t' { 0 } else { 2 }
-}
-
-// What a double click at this position selects: the word around it, as its
-// start and end.
-#test("one two, three", 5)[(4, 7)]
-#test("one two, three", 7)[(7, 8)] // the comma
-#test("one two, three", 3)[(3, 4)] // the space after one
-#test("one two", 7)[(4, 7)] // the end: the word before it
-#test("", 0)[(0, 0)]
-#test("naïve x", 2)[(0, 6)]
-pub fun word_at(t: str, at: int) -> (int, int) {
-    if t.len() == 0 {
-        return (0, 0)
-    }
-    var i = at.clamp(0, t.len())
-    if i == t.len() {
-        i = unicode.prev_grapheme(t, i)
-    }
-    let c = class_at(t, i)
-    var a = i
-    while a > 0 && class_at(t, unicode.prev_grapheme(t, a)) == c {
-        a = unicode.prev_grapheme(t, a)
-    }
-    var b = unicode.next_grapheme(t, i)
-    while b < t.len() && class_at(t, b) == c {
-        b = unicode.next_grapheme(t, b)
-    }
-    return (a, b)
 }
 
 // The selection a drag to `to` makes after a double click selected the

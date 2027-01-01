@@ -12,7 +12,7 @@
 // are std.checksum's, which a program imports.
 //
 // Every operation has a `str` form and a `[uint8]` form (`_bytes`), equal on
-// equal bytes. The integers wrap (D4), which these algorithms rely on. Myla
+// equal bytes. The integers wrap, which these algorithms rely on. Myla
 // has no 128-bit integer, so wyhash's 64 × 64 → 128-bit product is built from
 // four 32 × 32-bit ones.
 

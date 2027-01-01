@@ -97,14 +97,17 @@ async fun enter_presses_the_default_and_escape_the_cancel() {
 
 #test
 async fun a_button_pressed_closes_the_alert() {
-    var app = ui.test(form(), ())
+    // large enough for the alert to leave the button behind it in the open
+    var app = ui.test(form(), ()).size(640, 480)
     await app.press(by.id("delete"))
     await app.press(by.label("Cancel"))
     t.expect_eq(app.model().kept, 1)
     t.expect(!app.exists(by.role(Role.Dialog)))
     // nothing behind takes a press while it is open
     await app.press(by.id("delete"))
-    await app.press(by.id("behind"))
+    let behind = app.find(by.id("behind")).rect.center()
+    t.expect(!app.find(by.role(Role.Dialog)).rect.contains(behind.x, behind.y))
+    await app.press_at(behind.x, behind.y)
     t.expect_eq(app.model().kept, 1)
     t.expect(app.model().asking)
 }

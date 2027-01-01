@@ -10,7 +10,7 @@ Checked against the front end: `selfhost/tokens.my`, `selfhost/lexer.my`, `selfh
 - **Not keywords** (ordinary names): `int float float32 float64 char Self type loop mut where Some None Ok Err print format panic`. So `let int = 1` is legal, `let str = 1` is a parse error, and `type` works as a field name. A keyword can't be a field, variable, parameter or alias name.
 - **Identifiers**: `_` or XID_Start, then XID_Continue (Unicode 15.1, not normalized): `größe`, `π`. No `$`, no `@`, no `'` in names.
 - Whitespace: space, tab, `\r` (CRLF files work); a leading UTF-8 BOM is skipped.
-- **Comments**: `// …` and `/* … */`. Block comments **don't nest**. There are no doc comments: `///` and `//!` are plain comments. A `//` comment after a `#test(…)[…]` on its line names that case.
+- **Comments**: `// …` and `/* … */`. Block comments **don't nest**. The language has no doc comments (`///` and `//!` are plain comments); the language server's hover and the reference show the `//` or `///` lines right above a declaration, above its attributes. A `//` comment after a `#test(…)[…]` on its line names that case.
 
 **Operator and punctuation tokens** (`scan_operator`, `one_char_kind`):
 
@@ -140,7 +140,7 @@ Syntax `#name`, `#name(args)`, `#name[outputs]`, `#name(args)[outputs]`, one or 
 | `#test` (bare) | a function without parameters | a test function |
 | `#main` | a non-generic function without parameters | the entry point (any name; `fun main()` needs none, `async fun main()` works without it too); ignored in an imported module (D362) |
 | `#derive(Eq, Hash, Json, Toml)` | struct, enum (generic too) | only these four |
-| `#allow(primitive, reentrancy, unused_result)` | function, method, `impl` block | silence warnings (`primitive(__a, …)` for some primitives; `unused_result`: a dropped `Result`, D322) |
+| `#allow(primitive, reentrancy, unused_result, early_defer)` | function, method, `impl` block | silence warnings (`primitive(__a, …)` for some primitives; `unused_result`: a dropped `Result`, D322; `early_defer`: a `become` that hands on what a `defer` uses) |
 | `#track_caller` | a function, a method of a type's own `impl` or a trait impl's function without `self` (D799), generic too; not async, an actor's or a trait impl's method, or the entry point; once | its `panic`, `assert` and `unreachable` report its call's position (MYLA-435); it can only be called (no function value, partial application or `become`) |
 
 Anything else (`#inline`, `#[test]`, `#deprecated`) is "unknown attribute".

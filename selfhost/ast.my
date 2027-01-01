@@ -1,16 +1,15 @@
-// ast.my — the Myla AST (mirror of src/myla/ast.py) plus the canonical dump
-// (mirror of src/myla/canon.py:canonical_ast).
+// ast.my — the Myla AST and its canonical dump.
 //
 // Node families (Expr/Stmt/Pattern/TypeExpr/Decl) are wrapper structs
 // `{ id, line, col, sp, kind }`: the `*Kind` enum carries the variant data, while
 // the wrapper carries a unique NodeId and 1-based source position. This is the
 // locked AST-metadata model (plan: "NodeId + side tables"): the checker reads
-// `.line`/`.col` for diagnostics, and `.id` will key a resolved-type side table
-// for the interpreter/codegen (v0.8+). `sp` is the source range of the tokens
+// `.line`/`.col` for diagnostics, and `.id` keys the side table of resolved
+// types that the interpreter and the code generators read. `sp` is the source range of the tokens
 // the parser consumed for the node (MYLA-65), which a diagnostic underlines;
 // the smaller records with a position have one too. The canonical dump is
-// *structural*: it matches on `.kind` and ignores id/position (token parity
-// already pins positions), so the v0.6b AST-dump gate stays byte-identical.
+// *structural*: it matches on `.kind` and ignores id/position (the
+// token dump pins positions).
 
 from .util import escape
 from .tokens import SrcSpan, no_span
@@ -219,7 +218,7 @@ pub enum DeclKind {
 pub struct Program { decls: [Decl] }
 
 // =========================================================================
-// Canonical dump (mirror of src/myla/canon.py) — structural, ignores id/pos.
+// Canonical dump — structural, ignores id/pos.
 // =========================================================================
 
 #test([])["[]"]

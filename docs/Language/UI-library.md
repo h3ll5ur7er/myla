@@ -985,7 +985,7 @@ The window behaves as every other one: dragging the bar moves it, a double click
 
 Put `.moves_window()` on any other view to move the window by it.
 
-Some systems insist on their own title bar, and in a web page the browser has it. Then the buttons and the title are left out, and a `title_bar` shows only what you put into it. GNOME on Wayland has none at all: there the library draws its own, also when you ask for `.System`.
+Some systems insist on their own title bar, and in a web page the browser has it. Then the buttons and the title are left out, and a `title_bar` shows only what you put into it. GNOME on Wayland has none at all: there the library draws its own, also when you ask for `.System`, and makes the window as much larger, so your views get the size you asked for. (With `.Drawn` the bar is part of that size everywhere.)
 
 ### Its look
 
@@ -1136,6 +1136,7 @@ These are async; write `await` before them.
 | Method | Does |
 | --- | --- |
 | `press(q)`, `double_click(q)`, `triple_click(q)`, `clicks(q, n: int)`, `secondary_press(q)` | clicks |
+| `press_at(x: float, y: float)` | clicks a point of the window, whatever is there |
 | `press_and_hold(q)`, `release()`, `hover(q)` | presses without letting go; lets go; moves the pointer there |
 | `type_into(q, s: str)` | clicks a field and types |
 | `compose(text: str)`, `commit(text: str)` | what an input method shows before the text is typed, and what it types in the end |
@@ -1149,6 +1150,8 @@ These are async; write `await` before them.
 | `act(q, a: AccessAction, text: str = "")` | does what a screen reader does: `.Press`, `.Toggle`, `.Increment`, `.Decrement`, `.Expand`, `.Collapse`, `.ShowMenu`, `.ScrollIntoView`, `.SetValue`, `.SetText`, `.Focus`, `.Select` |
 | `send(e: Event)` | sends any event of a window, such as `ui.Event.Close` |
 
+An action on an element goes to its middle, as a user's pointer would. If the pointer can't reach it there, because it is outside the window, scrolled away, or behind something else such as an open menu, the test fails and says what is in the way. Make the window larger with `size`, scroll with `scroll` or `act(q, .ScrollIntoView)`, or close what is open. To press outside an open menu on purpose, use `press_at`.
+
 `post(m: M)` applies a message as if a job had sent it (not async).
 
 `advance(ms: int)` moves the clock on, for tooltips and animations (not async). A test sees the end of an animated change at once; with `.motion(.Full)` on the driver, `advance` goes through it.
@@ -1157,7 +1160,8 @@ These are async; write `await` before them.
 
 | Method | Does |
 | --- | --- |
-| `size(w: int, h: int)`, `scale(k: float)`, `theme(th: Theme)`, `typeface(tf: Typeface)` | the driver with another window; 320 by 240 points unless you change it |
+| `size(w: int, h: int)`, `scale(k: float)`, `theme(th: Theme)` | the driver with another window; 320 by 240 points unless you change it |
+| `face(f: Font, bold: Option<Font> = None)`, `font_file(path: str)`, `typeface(tf: Typeface)` | the driver with another [font](#fonts); a missing file fails the test |
 | `locale(tag: str)`, `messages(domain, make)`, `lang_tag() -> str` | its language |
 | `picture() -> Image8` | the window as a picture |
 | `expect_picture(path: str)` | compares it with a PNG; `path` starts at the folder of the test's file (`pictures/settings.png`), wherever you run the test from. When they differ, the test fails and writes `….new.png` and `….diff.png`. Run it with `MYLA_PIN_PICTURES=1` to accept the new picture, and with `myla test --native`, which is much faster |

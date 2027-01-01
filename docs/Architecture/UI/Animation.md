@@ -68,7 +68,7 @@ A fade costs a layer the size of what fades; a view of one colour alone (the scr
 
 ## Less motion
 
-`Motion.reduced` shows each change's end at once, transitions included; `Env.reduce_motion` tells a program. `motion_reduced` decides when a run starts: `MYLA_UI_MOTION` (`full` or `reduced`), then `Options.motion`, then the system (`Window.reduces_motion`: Windows' `SPI_GETCLIENTAREAANIMATION`; a page's host passes `prefers-reduced-motion` as `MYLA_UI_MOTION`). X11 has no such setting; GNOME's and KDE's aren't read ([[MYLA-1854]]).
+`Motion.reduced` shows each change's end at once, transitions included; `Env.reduce_motion` tells a program. `motion_reduced` decides when a run starts: `MYLA_UI_MOTION` (`full` or `reduced`), then `Options.motion`, then the system (`Window.reduces_motion`: Windows' `SPI_GETCLIENTAREAANIMATION`; a page's host passes `prefers-reduced-motion` as `MYLA_UI_MOTION`). X11 has no such setting; GNOME's and KDE's aren't read ([[MYLA-1952]]).
 
 A headless window and `ui.test` are reduced unless told otherwise. Nobody watches them, and every test written before animations, a program's own included, keeps its pictures and needs no `advance`. `.motion(.Full)` on the driver, or `MYLA_UI_MOTION=full` with the automation server, lets `advance` step through one. A caret's blink and an indeterminate progress bar go on: they say something.
 

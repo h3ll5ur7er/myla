@@ -1,33 +1,47 @@
 """The aarch64 Linux backend (MYLA-163): programs built with `--target
 aarch64-linux` (selfhost/ir_a64.my, selfhost/runtime_a64.my and
 lib/std/platform/linux_calls_aarch64.my under its platform.my, MYLA-758),
-assembled by clang, linked by ld.lld and run
-under qemu-aarch64, give what the same programs built for x86-64 give
-(stdout, stderr and the exit code). The x86-64 build is the reference: its
-own tests hold it to the interpreter.
+assembled by clang, linked by ld.lld and run,
+give what the same programs built for x86-64 give (stdout, stderr and the
+exit code). The x86-64 build is the reference: its own tests hold it to the
+interpreter.
 
-Skipped where clang, ld.lld or qemu-aarch64 is missing (CI installs them),
-and on Windows, which has no qemu-user (MYLA-926).
+CI has no emulator (D940), so this is split by what each part needs
+(MYLA-2558):
+
+- `Aarch64Code` only builds: on any Linux machine with clang and ld.lld.
+- `Aarch64Parity` runs the programs: on an aarch64 machine as they are, held
+  to x86-64's answers in `data/aarch64_answers.json`, which `Answers` holds
+  to x86-64 on an x86-64 machine; elsewhere under qemu-aarch64, against the
+  x86-64 build itself. `MYLA_RECORD=1 python3 -m unittest
+  tests.burn.test_aarch64.Answers` on an x86-64 machine writes the file.
+- The rest runs under qemu-aarch64 alone, on a developer's machine: on an
+  aarch64 machine the suites they borrow from run natively
+  (`_local_only.py` names each).
 """
 from __future__ import annotations
 
 import glob
+import json
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 
-from ._hang import run_watched
-from ._native import CAN_BUILD_NATIVE, SKIP_REASON, assemble, linux_only
+from ._native import CAN_BUILD_NATIVE, HOST_TARGET, SKIP_REASON, assemble, linux_only
 from ._tools import STDLIB_ROOT, native_compiler
 from . import test_builtin_impls, test_named_args, test_implicit_variants, test_variant_values, test_trailing_blocks, test_collecting_blocks, test_defer, test_format_specs, test_float_keys, test_float_methods, test_linalg, test_loop_overhead, test_operator_traits, test_register_args, test_router, test_slices, test_time, test_unit_type
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
 
-HAVE_A64 = all(shutil.which(t) for t in ("clang", "ld.lld", "qemu-aarch64"))
+ON_A64 = HOST_TARGET == "aarch64-linux"
+HAVE_A64_TOOLS = all(shutil.which(t) for t in ("clang", "ld.lld"))
+A64_TOOLS_SKIP = "building for aarch64 needs clang and ld.lld"
+HAVE_A64 = HAVE_A64_TOOLS and shutil.which("qemu-aarch64") is not None
 A64_SKIP = "the aarch64 tests need clang, ld.lld and qemu-aarch64"
 QEMU_USER = "qemu-user, which runs the aarch64 programs, is Linux's"
+ANSWERS = os.path.join(_REPO, "tests", "burn", "data", "aarch64_answers.json")
 
 
 @linux_only(QEMU_USER)
@@ -35,11 +49,10 @@ QEMU_USER = "qemu-user, which runs the aarch64 programs, is Linux's"
 class Aarch64Tools(unittest.TestCase):
     """CI sets MYLA_REQUIRE_TARGETS, so a missing tool that builds for the
     target fails there instead of going unnoticed (MYLA-268). Not
-    qemu-aarch64: CI runs no emulator (D940), the tests below skip there, and
-    what they check runs on the aarch64 machine itself."""
+    qemu-aarch64: CI runs no emulator (D940)."""
 
     def test_the_tools_are_there(self):
-        self.assertTrue(all(shutil.which(t) for t in ("clang", "ld.lld")), "building for aarch64 needs clang and ld.lld")
+        self.assertTrue(HAVE_A64_TOOLS, A64_TOOLS_SKIP)
 
 # examples that need what the backend doesn't have yet
 NOT_YET: set[str] = set()
@@ -455,42 +468,64 @@ PROGRAMS["copies"] = (
 LIBRARY_WITHOUT_THE_RUNTIME = "fun main() {\n    var xs = [\"a\"]\n    xs.push(f\"b{xs.len()}\")\n    print(xs[1])\n}\n"
 
 
-@linux_only(QEMU_USER)
+# what is held to x86-64's answers: PROGRAMS, and the one built to be long
+WITH_ANSWERS = {**PROGRAMS, "far_branches": FAR_BRANCHES}
+
+
+def answer_of(build, name: str, runner: list[str]) -> list:
+    """What the program `name` prints and exits with, built by `build` and
+    run by `runner`; its own path, in a runtime error's position, `NAME.my`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, name + ".my")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(WITH_ANSWERS[name].lstrip())
+        exe = os.path.join(tmp, "prog")
+        build(path, exe)
+        out, err, code = run([*runner, exe])
+        return [out, err.replace(tmp + os.sep, ""), code]
+
+
+def answers() -> dict[str, list]:
+    with open(ANSWERS, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+@unittest.skipUnless(HOST_TARGET == "x86_64-linux" and CAN_BUILD_NATIVE, "the answers are an x86-64 Linux machine's")
+class Answers(unittest.TestCase):
+    """x86-64's answers, which the aarch64 machine's are held to."""
+
+    def test_the_answers_are_x86_64_s(self):
+        got = {name: answer_of(build_x86, name, []) for name in WITH_ANSWERS}
+        if os.environ.get("MYLA_RECORD"):
+            with open(ANSWERS, "w", encoding="utf-8") as fh:
+                json.dump(got, fh, indent=1, ensure_ascii=False)
+                fh.write("\n")
+        want = answers()
+        self.assertEqual(sorted(want), sorted(got))
+        for name in got:
+            with self.subTest(program=name):
+                self.assertEqual(want[name], got[name])
+
+
+@linux_only("the code is the same whatever machine compiles it")
 @unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-@unittest.skipUnless(HAVE_A64, A64_SKIP)
-class Aarch64Parity(unittest.TestCase):
-    def same(self, src: str, stdin: str = "") -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            xb, ab = os.path.join(tmp, "x86"), os.path.join(tmp, "a64")
-            build_x86(src, xb)
-            build_a64(src, ab)
-            want = run([xb], stdin)
-            got = run(["qemu-aarch64", ab], stdin)
-            self.assertEqual(got, want)
-
-    def test_examples(self):
-        for path in sorted(glob.glob(os.path.join(_REPO, "examples", "*.my"))):
-            name = os.path.splitext(os.path.basename(path))[0]
-            if name in NOT_YET:
-                continue
-            with self.subTest(example=name):
-                self.same(path)
-
-    def test_programs(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            for name, source in PROGRAMS.items():
-                with self.subTest(program=name):
-                    path = os.path.join(tmp, name + ".my")
-                    with open(path, "w") as fh:
-                        fh.write(source.lstrip())
-                    self.same(path)
+@unittest.skipUnless(HAVE_A64_TOOLS, A64_TOOLS_SKIP)
+class Aarch64Code(unittest.TestCase):
+    """What the assembly alone shows, or its assembler."""
 
     def test_blocks_out_of_a_conditional_branch_s_reach(self):
+        # a branch to a block further than it reaches doesn't assemble
+        # ("fixup value out of range"); Aarch64Parity runs the program
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "far.my")
             with open(path, "w") as fh:
                 fh.write(FAR_BRANCHES)
-            self.same(path)
+            exe = os.path.join(tmp, "far")
+            build_a64(path, exe)
+            with open(exe + ".s", encoding="utf-8") as fh:
+                far = fh.read().split("\nmyla_far:\n", 1)[1].split("\n\tret\n", 1)[0]
+        # (it is that long: a conditional branch reaches 1 MiB, 262,144 instructions)
+        self.assertGreater(far.count("\n\t"), 262_144)
 
     def test_a_copy_is_as_long_as_it_must_be(self):
         # MYLA-1734: two instructions a word made copies a quarter of a
@@ -508,6 +543,32 @@ class Aarch64Parity(unittest.TestCase):
         self.assertLess(len(body), 200, "\n".join(body))
         self.assertIn("\tldp q0, q1, [x11], #32", body)
 
+
+@linux_only(QEMU_USER)
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@unittest.skipUnless(HAVE_A64 or ON_A64 and HAVE_A64_TOOLS, A64_SKIP + ", or an aarch64 machine")
+class Aarch64Parity(unittest.TestCase):
+    RUNNER = [] if ON_A64 else ["qemu-aarch64"]
+
+    @unittest.skipIf(ON_A64, "test_examples_run runs them here")
+    def test_examples(self):
+        for path in sorted(glob.glob(os.path.join(_REPO, "examples", "*.my"))):
+            name = os.path.splitext(os.path.basename(path))[0]
+            if name in NOT_YET:
+                continue
+            with self.subTest(example=name), tempfile.TemporaryDirectory() as tmp:
+                xb, ab = os.path.join(tmp, "x86"), os.path.join(tmp, "a64")
+                build_x86(path, xb)
+                build_a64(path, ab)
+                self.assertEqual(run([*self.RUNNER, ab]), run([xb]))
+
+    def test_programs(self):
+        recorded = answers()
+        for name in WITH_ANSWERS:
+            with self.subTest(program=name):
+                want = recorded[name] if ON_A64 else answer_of(build_x86, name, [])
+                self.assertEqual(answer_of(build_a64, name, self.RUNNER), want)
+
     def test_a_library_without_the_runtime(self):
         # the runtime and the platform module the tools carry, for aarch64
         # (MYLA-268): a library directory without them takes theirs
@@ -518,8 +579,9 @@ class Aarch64Parity(unittest.TestCase):
                 fh.write(LIBRARY_WITHOUT_THE_RUNTIME)
             exe = os.path.join(tmp, "a64")
             build_a64(path, exe, os.path.join(tmp, "lib"))
-            self.assertEqual(run(["qemu-aarch64", exe]), ("b1\n", "", 0))
+            self.assertEqual(run([*self.RUNNER, exe]), ("b1\n", "", 0))
 
+    @unittest.skipIf(ON_A64, "the module job compares the machines' compilers (scripts/play-module.py)")
     def test_compiler(self):
         # the compiler built for aarch64 makes the same assembly as the one
         # built for x86-64, for either target; without --target, for its own
@@ -536,26 +598,6 @@ class Aarch64Parity(unittest.TestCase):
                     got = run(["qemu-aarch64", gen, src, STDLIB_ROOT] + extra)
                     self.assertEqual(got[2], 0, got[1])
                     self.assertEqual(got, want)
-
-
-@linux_only(QEMU_USER)
-@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
-@unittest.skipUnless(HAVE_A64, A64_SKIP)
-class Aarch64Tasks(unittest.TestCase):
-    def test_stress_programs(self):
-        # the concurrency stress programs (test_concurrency_stress), built
-        # for aarch64, on 1, 4 and 16 workers and in the other orders
-        from .test_concurrency_stress import EXPECTED, SCHEDULES, _DIR
-        for name, want in EXPECTED.items():
-            with self.subTest(program=name), tempfile.TemporaryDirectory() as tmp:
-                exe = os.path.join(tmp, name)
-                build_a64(os.path.join(_DIR, name + ".my"), exe)
-                runs = [{"MYLA_THREADS": w} for w in ("1", "4", "16")]
-                runs += [{"MYLA_THREADS": "1", "MYLA_SCHED": sched} for sched in SCHEDULES]
-                for extra in runs:
-                    # a hang leaves the guest's core (`_hang`, MYLA-418)
-                    p = run_watched(["qemu-aarch64", exe], timeout=120, env=dict(os.environ, **extra))
-                    self.assertEqual((p.stdout, p.returncode), want, extra)
 
 
 @linux_only(QEMU_USER)

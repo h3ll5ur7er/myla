@@ -164,12 +164,20 @@ jobs:
       # with nothing failed)
       - name: Burn tests
         # a target whose build tools are missing fails instead of skipping
-        # (MYLA-268); the suites that run a program under qemu or Wine skip
-        # here (D940)
+        # (MYLA-268); what runs a program under qemu or Wine skips here
+        # (D940), and the every-test job sees that it ran elsewhere or is in
+        # tests/burn/_local_only.py
         env:
           MYLA_REQUIRE_TARGETS: "1"
           MYLA_PLAY_RECORD: build/play-module
-        run: python3 scripts/test-target.py host --shard ${{ matrix.shard }}/4
+        run: python3 scripts/test-target.py host --shard ${{ matrix.shard }}/4 --record build/ran.json
+      # which tests ran here, for the every-test job
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ran-linux-${{ matrix.shard }}
+          path: build/ran.json
+          if-no-files-found: error
+          retention-days: 3
       # the module test_wasm_page and test_wasm_page_b built here, for the
       # play-module job; only the shards that ran them have a record
       - uses: actions/upload-artifact@v7
@@ -240,7 +248,14 @@ jobs:
       - name: Burn tests
         env:
           MYLA_PLAY_RECORD: build/play-module
-        run: python3 scripts/test-target.py host --shard ${{ matrix.shard }}/2
+        run: python3 scripts/test-target.py host --shard ${{ matrix.shard }}/2 --record build/ran.json
+      # which tests ran here, for the every-test job
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ran-arm64-${{ matrix.shard }}
+          path: build/ran.json
+          if-no-files-found: error
+          retention-days: 3
       # the module test_wasm_page built here, for the play-module job; only the
       # shard that ran the suite has it
       - uses: actions/upload-artifact@v7
@@ -277,14 +292,14 @@ jobs:
         run: >-
           python3 -m unittest -v tests.burn.test_generated_reads tests.burn.test_generated_writes
           tests.burn.test_generated_widths tests.burn.test_generated_deep_copies tests.burn.test_generated_extremes
-          tests.burn.test_generated_objects tests.burn.test_generated_becomes
+          tests.burn.test_generated_objects tests.burn.test_generated_becomes tests.burn.test_generated_leaves
 
   targets:
     # the parity, runtime-error, error-corpus, I/O and feature suites built
     # for wasm32 and run under Node, with the exceptions
     # tests/burn/_targets.py lists (MYLA-268). aarch64 and Windows run every
-    # suite on machines of their own (burn-arm64, burn-windows; D296), not
-    # under qemu and Wine
+    # suite on machines of their own (burn-arm64, burn-windows; D296): CI
+    # has no emulator (D940)
     name: Burn suites on ${{ matrix.target }}
     needs: changes
     if: needs.changes.outputs.toolchain == 'true'
@@ -312,13 +327,21 @@ jobs:
         # (MYLA-297)
         env:
           MYLA_REQUIRE_TARGETS: "1"
-        run: python3 scripts/test-target.py ${{ matrix.target }}
+        run: python3 scripts/test-target.py ${{ matrix.target }} --record build/ran.json
+      # which tests ran here, for the every-test job
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ran-${{ matrix.target }}
+          path: build/ran.json
+          if-no-files-found: error
+          retention-days: 3
 
   wasm-page:
     # the playground page (tools/wasm/page.html) in Chromium through
     # Playwright: its example run, a type error shown, a runtime error and
-    # an endless recursion (D158, MYLA-297); and tools/wasm/window.html,
-    # examples with a window run on a canvas through JSPI (MYLA-1146)
+    # an endless recursion (D158, MYLA-297); and tools/wasm/window.html:
+    # examples with a window run on a canvas through JSPI (MYLA-1146), the
+    # page's copy of their semantic tree, and text composed in them
     name: The wasm playground page in a browser
     needs: changes
     if: needs.changes.outputs.toolchain == 'true'
@@ -341,10 +364,80 @@ jobs:
         with:
           path: build/test-tools
           key: test-tools-${{ hashFiles('lib/std/**/*.my', 'lib/*/myla.toml', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed.s') }}
-      - name: The page's test (fails, not skips, without Playwright)
+      - name: The pages' tests (they fail, not skip, without Playwright)
         env:
           MYLA_REQUIRE_BROWSER: "1"
-        run: python3 -m unittest tests.burn.test_wasm.WasmBrowser tests.burn.test_wasm.BrowserTools tests.burn.test_window_page.PageInBrowser -v
+        # (one after the other: each has Chromium and a program to paint)
+        run: >-
+          python3 scripts/test-target.py host -j 1 --record build/ran.json test_wasm.BrowserTools test_wasm.WasmBrowser
+          test_window_page.PageInBrowser test_window_mirror.InBrowser test_ui_input_method.Browser
+      # which tests ran here, for the every-test job
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ran-browser
+          path: build/ran.json
+          if-no-files-found: error
+          retention-days: 3
+
+  references:
+    # the tests that hold ours to another's answer the runners' own Python
+    # hasn't: Pillow's, of the version that made the corpus's pixels
+    # (tests/burn/data/images/manifest.json), and `unicodedata`'s, which is
+    # std.unicode's Unicode version in Python 3.13 (MYLA-2558). A job of its
+    # own, as actions/setup-python breaks the burn jobs' gdb
+    name: The tests against Pillow and Python 3.13's unicodedata
+    needs: changes
+    if: needs.changes.outputs.toolchain == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Pillow and numpy
+        run: python -m pip install --no-input --disable-pip-version-check pillow==13.0.0 numpy==2.5.3
+      - uses: actions/cache@v6
+        with:
+          path: build/test-tools
+          key: test-tools-${{ hashFiles('lib/std/**/*.my', 'lib/*/myla.toml', 'selfhost/*.my', 'tools/**/*.my', 'bootstrap/seed.s') }}
+      - name: The tests
+        run: >-
+          python scripts/test-target.py host --record build/ran.json
+          test_unicode.TestUnicodeNative.test_every_scalar test_unicode.TestUnicodeNative.test_every_composite
+          test_unicode.TestUnicodeInterpreted.test_some_scalars test_unicode.TestUnicodeInterpreted.test_some_composites
+          test_images.Corpus.test_pillow_decodes_to_the_expected_pixels
+          test_gif.GifEncoder.test_pillow_reads_the_same_frames_delays_and_loops
+          test_imageio.ImageioCheck.test_pillow_reads_what_save_writes
+          test_jpeg_encode.Encoder.test_pillow_reads_every_file_as_we_do
+          test_jpeg_encode.Encoder.test_random_images_as_pillow_writes_them
+          test_png.Encoders.test_as_small_as_pillow_s
+          test_simple_images.SimpleRoundTrips.test_pillow_reads_what_the_encoders_write
+      # which tests ran here, for the every-test job
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ran-references
+          path: build/ran.json
+          if-no-files-found: error
+          retention-days: 3
+
+  every-test:
+    # a test that no machine runs is found here (MYLA-2558): each job that
+    # runs suites leaves a record of what ran and what was skipped, and one
+    # that ran nowhere fails unless tests/burn/_local_only.py has it
+    name: Every test ran somewhere
+    needs: [changes, burn, burn-arm64, burn-windows, targets, wasm-page, references]
+    if: needs.changes.outputs.toolchain == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: ran-*
+          path: build/ran
+      - name: What the machines ran, put together
+        run: python3 scripts/ci_ran.py build/ran
 
   bootstrap:
     name: Bootstrap fixed point
@@ -433,8 +526,8 @@ jobs:
         run: python3 scripts/stress-native.py --runs 100 --workers 4 --only t18_closures_cross_tasks --only t19_closures_to_children --only t20_siblings_clone_a_closure --only t21_composition_to_a_child
       # the litmus programs of the runtime's protocols (MYLA-301): a child's
       # result and its awaiter, park and push, cancel and sleep, timers armed
-      # and fired, descriptors watched; which qemu, in the targets job, can't
-      # reorder (MYLA-297)
+      # and fired, descriptors watched; an emulator doesn't reorder them
+      # (MYLA-297)
       - name: The runtime's litmus programs, 1,000 runs each on 4 and 16 workers
         run: python3 scripts/stress-native.py --runs 1000 --workers 4,16 --only t23_results_seen_by_their_awaiter --only t24_cancelled_sleepers --only t25_timers_fire --only t26_tasks_yield --only t27_children_read_as_they_write
 
@@ -493,7 +586,14 @@ jobs:
       - name: Every burn suite, natively
         env:
           MYLA_PLAY_RECORD: build/play-module
-        run: python scripts/test-target.py host --shard ${{ matrix.shard }}/5
+        run: python scripts/test-target.py host --shard ${{ matrix.shard }}/5 --record build/ran.json
+      # which tests ran here, for the every-test job
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ran-windows-${{ matrix.shard }}
+          path: build/ran.json
+          if-no-files-found: error
+          retention-days: 3
       # the module test_wasm_page built here, for the play-module job; only the
       # shard that ran the suite has it
       - uses: actions/upload-artifact@v7
@@ -605,11 +705,10 @@ jobs:
           retention-days: 3
 
   windows:
-    # what Wine can't prove (D213), as bootstrap-arm64 is for aarch64: the
+    # what only Windows shows (D213), as bootstrap-arm64 is for aarch64: the
     # programs of windows-build run on Windows itself, each against what it
-    # must print and exit with (scripts/windows-runner.py run; the targets
-    # job runs the burn suites under Wine). Windows commits a stack as it
-    # grows (MYLA-717's probes), a pipe is a named pipe (a read with a time
+    # must print and exit with (scripts/windows-runner.py run). Windows
+    # commits a stack as it grows (MYLA-717's probes), a pipe is a named pipe (a read with a time
     # limit), processes and the console are Windows' own; and myla.exe
     # builds a program here with the image's LLVM (clang, lld-link,
     # llvm-dlltool; skipped, and said, where one is missing). On a push to

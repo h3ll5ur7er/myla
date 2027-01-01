@@ -73,3 +73,15 @@ fun a_mark_no_letter_takes_stays_a_character() {
     let l = font.layout(f, "x\u{302}", 20.0f32)
     assert(l.glyphs.len() == 2 && l.glyphs[1].glyph == 0)
 }
+
+// What pasted text brings along unseen (a direction mark, isolates, a
+// joiner, a soft hyphen) takes no cell and no glyph on the editor's grid.
+#test
+fun a_grid_gives_unseen_characters_no_cell() {
+    let f = carried().regular
+    let plain = cell_layout(f, "ab cd", 20.0f32, 12.0f32, 4, 24.0f32, 18.0f32, 6.0f32)
+    let l = cell_layout(f, "\u{200E}a\u{AD}b c\u{2069}d", 20.0f32, 12.0f32, 4, 24.0f32, 18.0f32, 6.0f32)
+    assert(placed(l) == placed(plain) && l.lines == 2 && l.width == plain.width)
+    assert(l.stops.map((s) => (s.offset, s.x)) == [(0, 0.0f32), (3, 0.0f32), (4, 12.0f32), (6, 12.0f32), (7, 24.0f32),
+        (8, 0.0f32), (9, 12.0f32), (12, 12.0f32), (13, 24.0f32)])
+}

@@ -1,11 +1,12 @@
-// interp.my -- the Myla tree-walking interpreter (self-hosting v0.8).
+// interp.my -- the Myla tree-walking interpreter.
 //
-// Mirrors src/myla/interpreter.py: runs a type-checked program produced by
-// `build_checker_decls` (checker.my). Integer arithmetic wraps at each type's
-// width; structs/tuples/enums/lists/maps have value semantics (copied on bind,
-// assign, argument passing, return, and construction). Type information the
-// runtime needs (integer widths, print/format rendering, casts) comes from the
-// checker's `resolved` side table, keyed by AST node id.
+// Runs a type-checked program produced by `build_checker_decls` (checker.my).
+// Integer arithmetic past a type's width is the runtime error `integer
+// overflow` (D175); structs/tuples/enums/lists/maps have value semantics
+// (copied on bind, assign, argument passing, return, and construction). Type
+// information the runtime needs (integer widths, print/format rendering,
+// casts) comes from the checker's `resolved` side table, keyed by AST node
+// id.
 
 from .ast import Expr, ExprKind, Stmt, StmtKind, Block, Decl, DeclKind, FunData, Param, MatchArm, Pattern, PatternKind, FieldPat, BindElem, ExprOrBlock, ElseTail, FieldInit, MapEntry, Attribute, TypeExpr, TypeKind, TypeParam, bind_elems, names_in_expr, names_in_block, Expected, expected_failure, is_unread_body
 from .tokens import SrcSpan, no_span
@@ -15,7 +16,7 @@ from .target import WINDOWS // the machine the interpreter runs on
 from .builtins import interp_codes, is_method_code, B_IO_ERRNO, B_TASK_CANCEL, B_CANCEL_AFTER, B_DISARM, B_TASK_CANCELLED, G_NOTIFY, B_YIELD, B_SLEEP, B_CLOCK_NS, B_WALL_NS, B_WAIT_READABLE, B_WAIT_WRITABLE, B_POLL_WRITE, B_WAIT_SOCKET, B_WAIT_EITHER, B_SLEEP_NS, B_PRINT, B_WRITE, B_EXIT, B_READ_FILE, B_READ, B_READ_BYTES, B_WRITE_BYTES, B_POLL, B_GETCWD, B_TEST_DIR, B_TEST_PROGRAM, B_GETENV, B_SQRT, G_RAW_MEMORY, B_F64_BITS, B_F64_FROM_BITS, B_WRITE_FILE, B_LIST_DIR, B_STAT, B_MKDIR, B_UNLINK, B_RMDIR, B_RENAME, B_ARGS, B_SPAWN, B_RUN_WITH, B_SPAWN_WITH, B_REAP, B_RANDOM_BYTES, B_OPEN, B_SEEK, B_FSTAT, B_STR_TO_BYTES, B_BYTES_TO_STR, B_PATH_STAT, B_SPAWN_PIPED, G_LOT, G_NET, G_TERM, B_TRY_REAP, B_CLOSE, B_KILL, B_RUN, B_RUN_STDERR, B_RUN_EXIT_CODE, B_RUN_SIGNAL, B_RUN_ERRNO, B_ASSERT, B_PANIC, B_UNREACHABLE, B_LEN, G_WRAPPING, B_PUSH, B_POP, B_CONTAINS, B_REMOVE, B_KEYS, B_CHARS, B_FORMAT, B_STRINGBUILDER, B_APPEND, B_APPEND_CHAR, B_APPEND_BYTE, B_BUILD, B_TASKS_WAITING, B_TEST_TOOL, B_TEST_FILE, B_PLAIN_SIZE, B_HEAP_TRIM, B_READ_LINK, B_UID, B_SHARED_MEMORY, B_LOCALE_NAMES, B_RAW, B_ROTATE_LEFT, B_ROTATE_RIGHT
 from .checker import OpImpl, find_op_impl, op_part, arith_trait
 from .checker import Fills, fd_expr, is_printable
-from .checker import Checker, Type, Subst, subst_type, subst_get, unify_param, type_name, without_apart, checker_on, builtin_method, add_overflows, sub_overflows, mul_overflows, int_min, int_neg_overflows, shift_out_of_range, is_slice_expr, from_end_of, slice_parts, is_hole_part
+from .checker import Checker, Type, Subst, subst_type, subst_get, unify_param, type_name, without_apart, checker_on, builtin_method, add_overflows, sub_overflows, mul_overflows, int_min, int_neg_overflows, shift_out_of_range, is_slice_expr, from_end_of, slice_parts, is_hole_part, is_unit
 from .anf import Norm, new_norm, stmt_suspends, body_suspends
 from .objects import trait_of
 from .util import cp_utf8, format_specs, written_type_name
@@ -184,6 +185,25 @@ fun no_last() -> LastCall { return LastCall { call: TailCall.TNone, env: -1, fi:
 // or a task above it, to stop (D96).
 struct Task { frames: [AFrame], state: int32, value: Value, failed: bool, err: Option<RtError>, code: int32, awaited: bool, waiters: [int32], cancelled: bool, kids: [int32], requested: bool, fd_wait: int32 }
 
+// A task ready to run `conts` with the variables `scopes`.
+#test([], [Cont.KScope])[Task { frames: [AFrame { scopes: [], conts: [Cont.KScope], back: None, pend: Ctrl.CNone, pval: Value.VUnit, perr: None, pcode: 0, last: no_last() }], state: 0, value: Value.VUnit, failed: false, err: None, code: 0, awaited: false, waiters: [], cancelled: false, kids: [], requested: false, fd_wait: -1 }]
+fun task_of(scopes: [RtFrame], conts: [Cont]) -> Task {
+    let f = AFrame { scopes: scopes, conts: conts, back: None, pend: Ctrl.CNone, pval: Value.VUnit, perr: None, pcode: 0, last: no_last() }
+    return Task { frames: [f], state: 0, value: Value.VUnit, failed: false, err: None, code: 0, awaited: false, waiters: [], cancelled: false, kids: [], requested: false, fd_wait: -1 }
+}
+
+// The name a REPL's input binds its last expression's value to while it runs
+// as a task (`run_session`): as the normalizer's temporaries (`%aw1`), no
+// name a program can spell.
+const SHOWN: str = "%shown"
+
+// What the REPL shows of the value `v`: nothing of `()`.
+#test(Value.VUnit)[None]
+#test(Value.VInt(3))[Some(Value.VInt(3))]
+fun shown_value(v: Value) -> Option<Value> {
+    return match v { Value.VUnit => None, _ => Some(v) }
+}
+
 // A task asleep (`std.task.sleep`, D124): until `at` on the interpreter's
 // clock (`Interp.now`), `seq` the order tasks went to sleep in; `wait` the
 // wait on a notifier whose time limit it is (MYLA-387), else -1.
@@ -279,7 +299,30 @@ struct Deferred { scopes: [RtFrame], body: Block }
 
 // What an input of the REPL did: the variables afterwards, the value to
 // show, the runtime error, or the `exit` that ends the session.
-pub struct SessionStep { names: [str], vals: [Value], shown: Option<Value>, err: Option<RtError>, exited: bool, code: int32 }
+pub struct SessionStep { names: [str], vals: [Value], kept: Kept, shown: Option<Value>, err: Option<RtError>, exited: bool, code: int32 }
+
+// What the values of a REPL session refer to by a handle (MYLA-2554): the
+// actors' states, the ended child tasks with their results, the notifiers
+// (a channel's) and the lots. An input runs on an interpreter of its own,
+// which takes them over and gives them back.
+pub struct Kept {
+    actors: [Value],
+    tasks: [Task],
+    notifs: [Notif],
+    free_notifs: [int32],
+    notif_seq: int64,
+    pwaits: [PWait],
+    free_waits: [int32],
+    fired: [bool],
+    lots: [ILot],
+    sock_tags: [int32: int64],
+    parked_socks: int32,
+}
+
+#test()[Kept { actors: [], tasks: [], notifs: [], free_notifs: [], notif_seq: 0, pwaits: [], free_waits: [], fired: [], lots: [], sock_tags: [:], parked_socks: 0 }]
+pub fun no_kept() -> Kept {
+    return Kept { actors: [], tasks: [], notifs: [], free_notifs: [], notif_seq: 0, pwaits: [], free_waits: [], fired: [], lots: [], sock_tags: [:], parked_socks: 0 }
+}
 
 pub struct MatchRes { ok: bool, names: [str], vals: [Value] }
 
@@ -344,6 +387,9 @@ pub struct Interp {
     actor_types: [str: bool],
     actors: [Value],
     tasks: [Task],
+    // the scope a REPL's input runs in, while it runs as a task, and as it
+    // left it (`run_session`)
+    session: Option<RtFrame>,
     queue: [int32],
     qhead: int32,
     qlen: int32,
@@ -776,6 +822,7 @@ pub fun new_interp(c: Checker, argv: [str]) -> Interp {
         actor_types: c.actors,
         actors: [],
         tasks: [],
+        session: None,
         queue: [], qhead: 0, qlen: 0, sched: SCHED_LIFO, rng: 0, cur: -1, frames: [],
         norm: new_norm(2000000000),
         bodies: [:], suspending: [:],
@@ -963,11 +1010,13 @@ impl Interp {
     // One input of the REPL (MYLA-82): run `stmts` in a scope holding the
     // session's variables (`names`, `vals`, the latest of a name last), and
     // keep the value of the last one when `show_last` and it is an expression
-    // giving one. The scope afterwards is the session's next.
-    #test(interp_on("enum E { A, B(int) }"), ["x"], [Value.VInt(3)], [Stmt { id: 6, line: 4, col: 1, sp: SrcSpan { sline: 4, scol: 1, eline: 4, ecol: 2 }, kind: StmtKind.ExprStmt(Expr { id: 5, line: 4, col: 1, sp: SrcSpan { sline: 4, scol: 1, eline: 4, ecol: 2 }, kind: ExprKind.Name("x") }) }], true)[SessionStep { names: ["x"], vals: [Value.VInt(3)], shown: Some(Value.VInt(3)), err: None, exited: false, code: 0 }]
-    fun session_step(var self, names: [str], vals: [Value], stmts: [Stmt], show_last: bool) -> SessionStep {
+    // giving one. The scope afterwards is the session's next. An input that
+    // waits runs as a program's first task (`run_session`).
+    #test(interp_on("enum E { A, B(int) }"), ["x"], [Value.VInt(3)], no_kept(), [Stmt { id: 6, line: 4, col: 1, sp: SrcSpan { sline: 4, scol: 1, eline: 4, ecol: 2 }, kind: StmtKind.ExprStmt(Expr { id: 5, line: 4, col: 1, sp: SrcSpan { sline: 4, scol: 1, eline: 4, ecol: 2 }, kind: ExprKind.Name("x") }) }], true)[SessionStep { names: ["x"], vals: [Value.VInt(3)], kept: no_kept(), shown: Some(Value.VInt(3)), err: None, exited: false, code: 0 }]
+    fun session_step(var self, names: [str], vals: [Value], kept: Kept, stmts: [Stmt], show_last: bool) -> SessionStep {
         self.collect()
         self.eval_consts()
+        self.take_kept(kept)
         self.scopes = []
         self.push_scope()
         var i = 0
@@ -976,26 +1025,10 @@ impl Interp {
             i = i + 1
         }
         var shown: Option<Value> = None
-        var k = 0
-        while k < stmts.len() && !self.stop() {
-            var done = false
-            if k == stmts.len() - 1 && show_last {
-                match stmts[k].kind {
-                    StmtKind.ExprStmt(e) => {
-                        let v = self.eval(e)
-                        if !self.stop() {
-                            match v {
-                                Value.VUnit => {},
-                                _ => { shown = Some(v) },
-                            }
-                        }
-                        done = true
-                    },
-                    _ => {},
-                }
-            }
-            if !done { self.exec_stmt(stmts[k]) }
-            k = k + 1
+        if self.block_has_suspend(Block { line: 0, col: 0, sp: no_span(), stmts: stmts }) {
+            shown = self.run_session(stmts, show_last)
+        } else {
+            shown = self.run_plain(stmts, show_last)
         }
         var exited = false
         match self.ctrl {
@@ -1007,7 +1040,97 @@ impl Interp {
             },
             _ => {},
         }
-        return SessionStep { names: self.scopes[0].names, vals: self.scopes[0].vals, shown: shown, err: self.rt_err, exited: exited, code: self.exit_code }
+        return SessionStep { names: self.scopes[0].names, vals: self.scopes[0].vals, kept: self.give_kept(), shown: shown, err: self.rt_err, exited: exited, code: self.exit_code }
+    }
+
+    // `stmts` of an input that never waits, in the scope there, then what it
+    // deferred; the last one's value (`session_step`).
+    fun run_plain(var self, stmts: [Stmt], show_last: bool) -> Option<Value> {
+        var shown: Option<Value> = None
+        var k = 0
+        while k < stmts.len() && !self.stop() {
+            var done = false
+            if k == stmts.len() - 1 && show_last {
+                match stmts[k].kind {
+                    StmtKind.ExprStmt(e) => {
+                        let v = self.eval(e)
+                        if !self.stop() { shown = shown_value(v) }
+                        done = true
+                    },
+                    _ => {},
+                }
+            }
+            if !done { self.exec_stmt(stmts[k]) }
+            k = k + 1
+        }
+        self.run_defers()
+        return shown
+    }
+
+    // `stmts` of an input with an `await` or an `async let`, as the body of a
+    // first task whose outermost scope is the session's (`session`): the
+    // scope there afterwards, the children it started ended; the last one's
+    // value.
+    fun run_session(var self, stmts: [Stmt], show_last: bool) -> Option<Value> {
+        var body = stmts
+        if show_last && stmts.len() > 0 {
+            // a last expression with a value: bound to a name, as an `await`
+            // leaves its result
+            let last = stmts[stmts.len() - 1]
+            match last.kind {
+                StmtKind.ExprStmt(e) => {
+                    let valued = match self.resolved_of(e.id) { Some(t) => !is_unit(t), None => false }
+                    if valued { body[body.len() - 1] = Stmt { id: last.id, line: last.line, col: last.col, sp: last.sp, kind: StmtKind.VarDecl("let", SHOWN, None, e) } }
+                },
+                _ => {},
+            }
+        }
+        let scope = self.scopes[0]
+        let whole = self.normalized(Block { line: 0, col: 0, sp: no_span(), stmts: body })
+        self.session = Some(scope)
+        self.first_task([scope], [Cont.KScope, Cont.KStmts(whole.stmts, 0)])
+        let v = self.run_tasks()
+        var left = scope
+        match self.session { Some(f) => { left = f }, None => {} }
+        self.session = None
+        // the program's names go on, not the normalizer's, whose values
+        // would live as long as the session
+        var after = scope
+        after.names = []
+        after.vals = []
+        var shown: Option<Value> = None
+        var i = 0
+        while i < left.names.len() {
+            if left.names[i] == SHOWN {
+                shown = shown_value(left.vals[i])
+            } else if left.names[i][0] != '%' {
+                after.names.push(left.names[i])
+                after.vals.push(left.vals[i])
+            }
+            i = i + 1
+        }
+        self.scopes = [after]
+        return shown
+    }
+
+    // The session's handles taken over from the input before, and given on.
+    fun take_kept(var self, k: Kept) {
+        self.actors = k.actors
+        self.tasks = k.tasks
+        self.notifs = k.notifs
+        self.free_notifs = k.free_notifs
+        self.notif_seq = k.notif_seq
+        self.pwaits = k.pwaits
+        self.free_waits = k.free_waits
+        self.fired = k.fired
+        self.lots = k.lots
+        self.sock_tags = k.sock_tags
+        self.parked_socks = k.parked_socks
+    }
+
+    #test(interp_on(""))[no_kept()]
+    fun give_kept(self) -> Kept {
+        return Kept { actors: self.actors, tasks: self.tasks, notifs: self.notifs, free_notifs: self.free_notifs, notif_seq: self.notif_seq, pwaits: self.pwaits, free_waits: self.free_waits, fired: self.fired, lots: self.lots, sock_tags: self.sock_tags, parked_socks: self.parked_socks }
     }
 
     #test(interp_on("[int]"))[1]
@@ -2087,6 +2210,12 @@ impl Interp {
             },
             None => { return Value.VUnit },
         }
+        return self.run_tasks()
+    }
+
+    // The first task made (`tasks[0]`) and every task it starts, run to their
+    // end (`run_as_first_task`).
+    fun run_tasks(var self) -> Value {
         self.scopes = []
         while !self.timed_out {
             // a case's time limit (D259), looked at each turn
@@ -2162,11 +2291,17 @@ impl Interp {
     fun new_task(var self, scopes: [RtFrame], body: Block) -> int32 {
         var sc = scopes
         sc.push(RtFrame { names: [], vals: [], defers: [], env: -1, caller: -1 })
-        let f = AFrame { scopes: sc, conts: [Cont.KScope, Cont.KStmts(body.stmts, 0)], back: None, pend: Ctrl.CNone, pval: Value.VUnit, perr: None, pcode: 0, last: no_last() }
-        self.tasks.push(Task { frames: [f], state: 0, value: Value.VUnit, failed: false, err: None, code: 0, awaited: false, waiters: [], cancelled: false, kids: [], requested: false, fd_wait: -1 })
+        self.tasks.push(task_of(sc, [Cont.KScope, Cont.KStmts(body.stmts, 0)]))
         let id = self.tasks.len() - 1
         self.ready(id)
         return id
+    }
+
+    // The first task of a REPL's input: in the first task's place of the
+    // inputs before, whose ended children keep theirs (`Kept`).
+    fun first_task(var self, scopes: [RtFrame], conts: [Cont]) {
+        if self.tasks.len() == 0 { self.tasks.push(task_of(scopes, conts)) } else { self.tasks[0] = task_of(scopes, conts) }
+        self.ready(0)
     }
 
     // -- the ready tasks (D110, MYLA-231) ----------------------------------
@@ -2790,6 +2925,7 @@ impl Interp {
             }
         }
         let top = self.frames.len() - 1
+        let ends_session = s == 0 && top == 0 && self.cur == 0 && match self.session { Some(f) => true, None => false }
         for v in self.scopes[s].vals {
             match v {
                 Value.VTask(id) => {
@@ -2800,7 +2936,8 @@ impl Interp {
                         self.frames[top].pcode = self.tasks[id].code
                     }
                     self.tasks[id].awaited = true
-                    self.tasks[id].value = Value.VUnit
+                    // (a session's scope goes on: a later input may await it)
+                    if !ends_session { self.tasks[id].value = Value.VUnit }
                 },
                 _ => {},
             }
@@ -2820,6 +2957,7 @@ impl Interp {
             self.rt_err = None
             self.exit_code = 0
         }
+        if ends_session { self.session = Some(self.scopes[0]) }
         self.pop_scope()
         self.frames[top].conts.pop()
     }

@@ -23,6 +23,7 @@ From [[Language/Attributes-and-testing]].
 - A warning doesn't stop the program: `myla check` reports it and succeeds, `myla run`, `myla interp` and `myla build` report it and go on. Each has a name, shown in its output (`warning[primitive]: …`) and given as the diagnostic's code in the editor (D161):
 - `primitive`: a call of one of the standard library's I/O primitives (`__poll`, `__spawn`, …) outside it (D100); the raw-memory ones are errors instead (D152)
 - `reentrancy`: an actor's async method changing a field after an `await` on the strength of what it read before (D95, [[Language/Concurrency]])
+- `early_defer`: a `become` that hands on what a `defer` of the function uses, which runs before the call ([[MYLA-2553]], [[Language/Statements#a-defer-before-a-become]])
 - `unused_result`: an expression statement whose value is a `Result`, which drops the error it may hold (D322, [below](#a-dropped-result))
 
 **A dropped Result**

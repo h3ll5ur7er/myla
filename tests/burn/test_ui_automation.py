@@ -231,8 +231,8 @@ class Protocol(unittest.TestCase):
             row = s.ask({"find": {"by": "label", "text": "Write the UI guide"}})["found"]["nodes"][0]
             self.assertGreater(row["y"] + row["h"] / 2, 80)
             out = s.ask({"drag": {"by": "label", "text": "Buy pears"}, "to": {"by": "label", "text": "Write the UI guide"}})
-            self.assertIn("by.label(\"Write the UI guide\")'s centre", out.get("error", ""), out)
-            self.assertIn("isn't in view", out["error"])
+            self.assertRegex(out.get("error", ""),
+                             r'^by\.label\("Write the UI guide"\) \(toggle "Write the UI guide"\): its centre \(\d+, \d+\) isn\'t in view: the window \(400x80\)')
             self.assertIn("toggle \"Buy pears\"", out["tree"])
             found = s.ask({"find": {"by": "role", "role": "Toggle"}})["found"]["nodes"]
             self.assertEqual([n["label"] for n in found], ["Buy pears", "Write the UI guide"])
@@ -242,6 +242,29 @@ class Protocol(unittest.TestCase):
                                     "to": {"by": "label", "text": "Write the UI guide"}}), {"ok": True})
             found = s.ask({"find": {"by": "role", "role": "Toggle"}})["found"]["nodes"]
             self.assertEqual([n["label"] for n in found], ["Write the UI guide", "Buy pears"])
+            self.assertEqual(s.ask({"close": True}), {"ok": True})
+            self.assertEqual(s.end()[0], 0)
+        finally:
+            s.rest()
+
+    def test_an_action_that_can_t_reach_its_element_says_so(self) -> None:
+        # MYLA-1642: the actions of the pointer alike, and nothing is done
+        s = Session()
+        try:
+            s.hello()
+            self.assertEqual(s.ask({"resize": {"width": 400, "height": 80}}), {"ok": True})
+            q = {"by": "label", "text": "Write the UI guide"}
+            before = s.ask({"tree": True})["tree"]
+            for request in [{a: q} for a in ("press", "double_click", "triple_click", "secondary_press", "hover", "press_and_hold")] \
+                    + [{"type_into": q, "text": "x"}, {"scroll": q, "dx": 0, "dy": 1}, {"drag": q, "to": {"by": "label", "text": "Buy pears"}}]:
+                with self.subTest(request=request):
+                    out = s.ask(request)
+                    self.assertRegex(out.get("error", ""), r'^by\.label\("Write the UI guide"\) .* isn\'t in view')
+                    self.assertIn("toggle \"Buy pears\"", out["tree"])
+                    self.assertEqual(s.ask({"tree": True})["tree"], before)
+            self.assertEqual(s.ask({"resize": {"width": 400, "height": 300}}), {"ok": True})
+            self.assertEqual(s.ask({"press": q}), {"ok": True})
+            self.assertNotEqual(s.ask({"tree": True})["tree"], before)
             self.assertEqual(s.ask({"close": True}), {"ok": True})
             self.assertEqual(s.end()[0], 0)
         finally:

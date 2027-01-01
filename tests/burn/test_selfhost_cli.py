@@ -500,6 +500,62 @@ class TestRepl(_Layout):
                           "P { a: 18446744073709551615, b: -1 }\nE.A(18446744073709551615)\n"
                           "Some(18446744073709551615)\n[Some((1, 18446744073709551615))]\n", 0))
 
+    def test_every_declaration_a_file_takes(self):
+        # MYLA-2554: an actor and an async fun were read as statements
+        # ("expected an expression, found 'actor'"); a view too
+        proc = self.repl("actor Counter {\n    n: int,\n}\n"
+                         "impl Counter {\n    fun add(var self, by: int) -> int {\n"
+                         "        self.n += by\n        return self.n\n    }\n}\n"
+                         "async fun twice(c: Counter) -> int {\n    let a = await c.add(1)\n"
+                         "    return a + await c.add(1)\n}\n"
+                         "trait Named { fun name(self) -> str }\n"
+                         "impl Named for int { fun name(self) -> str { return \"int\" } }\n"
+                         "3.name()\nlet c = Counter { n: 5 }\nawait twice(c)\nawait c.add(10)\n")
+        self.assertEqual((proc.stdout, proc.returncode), ('"int"\n13\n17\n', 0), proc.stderr)
+        self.assertNotIn("error", proc.stderr)
+
+    def test_await_at_the_prompt(self):
+        # MYLA-2554: variables, actors and child tasks outlive their input;
+        # a child runs to its end with the input that starts it
+        proc = self.repl("import std.task as task\n"
+                         "async fun slow(n: int) -> int {\n    await task.sleep(1)\n    print(n)\n    return n * 10\n}\n"
+                         "let a = await slow(1)\na\n"
+                         "async let b = slow(2)\nprint(\"started\")\nawait b\n(await b) + a\n"
+                         "if a > 5 { print(await slow(3)) }\n"
+                         "var t = 0\nfor i in 0..3 { t += await slow(i) }\nt\n"
+                         "async () => await slow(1)\n"
+                         "await slow(4)\nlet nl = 7\nnl\n")
+        self.assertEqual((proc.stdout, proc.returncode),
+                         ("1\n10\n2\nstarted\n20\n30\n3\n30\n0\n1\n2\n30\n<function>\n4\n40\n7\n", 0), proc.stderr)
+
+    def test_what_an_input_defers_runs_as_it_ends(self):
+        # MYLA-2554: dropped before, in an input that waits as in one that doesn't
+        proc = self.repl("async fun f() -> int { return 4 }\ndefer { print(1) }; print(0)\n"
+                         "defer { print(3) }; print(2); await f()\n")
+        self.assertEqual((proc.stdout, proc.returncode), ("0\n1\n2\n3\n4\n", 0), proc.stderr)
+
+    def test_channels_and_notifiers_live_through_the_session(self):
+        # MYLA-2554: what waits and what wakes it are the session's; an input
+        # nothing can wake is an error, and the session goes on
+        proc = self.repl("import std.task as task\nlet ch = task.channel<int>(4)\nawait ch.send(1)\n"
+                         "async let r = ch.recv()\nawait r\nasync let none = ch.recv()\n"
+                         "async let late = ch.send(3)\nawait ch.recv()\n"
+                         "let n = task.notifier()\nn.notify_one()\nawait n.wait()\n")
+        self.assertEqual((proc.stdout, proc.returncode), ("Ok(())\nSome(1)\nSome(3)\ntrue\n", 0), proc.stderr)
+        self.assertEqual(proc.stderr.count("error"), 1, proc.stderr)
+        self.assertIn("runtime error: every task waits for another one", proc.stderr)
+
+    def test_a_failure_in_a_task_leaves_the_session(self):
+        # MYLA-2554: as an error in any input does, an actor's state included
+        proc = self.repl("from std.process import exit\n"
+                         "actor Box { n: int }\n"
+                         "impl Box { fun set(var self, v: int) { self.n = v }; fun get(self) -> int { return self.n } }\n"
+                         "async fun bad(b: Box) -> int { await b.set(9); return 1 / (await b.get() - 9) }\n"
+                         "let b = Box { n: 3 }\nasync let r = bad(b)\nawait bad(b)\nawait b.get()\n"
+                         "async fun leave() { exit(5) }\nawait leave()\nprint(1)\n")
+        self.assertEqual((proc.stdout, proc.returncode), ("3\n", 5), proc.stderr)
+        self.assertEqual(proc.stderr.count("runtime error: division by zero"), 2, proc.stderr)
+
     def test_exit_ends_the_session(self):
         proc = self.repl("from std.process import exit\nprint(1)\nexit(4)\nprint(2)\n")
         self.assertEqual((proc.stdout, proc.returncode), ("1\n", 4))

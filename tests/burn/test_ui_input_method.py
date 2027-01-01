@@ -7,9 +7,12 @@ own (`test_window._X`), its fields read through the automation server.
   program tells it (focus, the caret's place, resets) is its output. Among
   the cases one that stops answering, one that goes away and one that comes
   after the program.
+- `OnWayland`: the same IBus beside a compositor of the tests' own without
+  `text-input-v3` (MYLA-1949), and that Weston, which hasn't it, gets the
+  client and Mutter, which has, doesn't.
 - `RealIbus`: `ibus-daemon` with a real engine, where it is installed: Telex
   typed with ibus-unikey (else ibus-m17n's `vi:telex`) is Vietnamese in the
-  field. CI doesn't install them: a skip with its reason.
+  field. CI's x86-64 machines have ibus-unikey (scripts/ci_packages.py).
 
 - `UnderWine`: what imm32 is told of the caret's place, as Wine has it; and,
   where the engine and xdotool are installed, Telex through Wine's imm32.
@@ -26,6 +29,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 
@@ -36,6 +40,8 @@ from .test_wasm import HAVE_WASM, WASM_SKIP, build_wasm
 from .test_window import _X, xvfb_display
 from . import test_window_windows as windows
 from .test_window_windows import HAVE_TOOLS
+from ._wayland import GLOBALS, Compositor as RealCompositor, Fake as Compositor, compiled, xkbcommon
+from .test_window_wayland import KEYMAP
 from .test_window_page import PAGE_FILES, _have_playwright
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
@@ -179,6 +185,7 @@ async fun main() {
     })
     let ctx = dbus.interface(CONTEXT).method("ProcessKeyEvent", "uuu", "b").method("SetCapabilities", "u", "")
         .method("FocusIn", "", "").method("FocusOut", "", "").method("Reset", "", "").method("SetCursorLocation", "iiii", "")
+        .method("SetCursorLocationRelative", "iiii", "")
         .writable_property("ClientCommitPreedit", "(b)")
     let b = await bus.export(PATH, [ctx], async (req: Request) => {
         return match req {
@@ -453,6 +460,188 @@ class FakeIbus(_OnXvfb):
                 self.keys("ab ")
                 self.expect("name", ("ab ", ""))
             self.assertEqual(fake.end(), [])
+
+
+@unittest.skipUnless(CAN_BUILD_NATIVE, SKIP_REASON)
+@unittest.skipUnless(LINUX, "IBus is Linux's")
+@unittest.skipUnless(DAEMON, NO_DAEMON)
+class OnWayland(unittest.TestCase):
+    # evdev's numbers
+    CODES = {"a": 30, "b": 48, "c": 46, "d": 32, "e": 18, "q": 16, "z": 44, " ": 57, "\b": 14, "\N{ACUTE ACCENT}": 13,
+             "t": 20, "i": 23, "n": 49, "g": 34, "s": 31}
+
+    @contextlib.contextmanager
+    def form(self, env: dict[str, str], scale: int = 1, keymap: str = KEYMAP, **more: int):
+        """The form on a compositor without text-input-v3 (`more`: what else
+        it has), focused, its first field pressed. The compositor answers in a
+        thread; `self.on` is its lock."""
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="myla-way-") as d:
+            c = self.c = Compositor(d, keymap, {k: v for k, v in GLOBALS.items() if k != "zwp_text_input_manager_v3"} | more, scale)
+            self.on, going = threading.Lock(), True
+
+            def serve() -> None:
+                c.accept()
+                while going and c.open:
+                    with self.on:
+                        c.pump(0.005)
+                    time.sleep(0.001)
+
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+            s = self.session = Session(env | {"WAYLAND_DISPLAY": "wayland-test", "XDG_RUNTIME_DIR": d, "DISPLAY": ""}, begin=begin)
+            try:
+                s.hello()
+                self.focus(True)
+                s.ask({"press": {"by": "id", "text": "name"}})
+                yield s
+            finally:
+                going = False
+                thread.join(10)
+                for f in (s.file, s.sock):
+                    f.close()
+                s.proc.kill()
+                self.err = s.proc.communicate()[1]
+                c.end()
+
+    def focus(self, on: bool) -> None:
+        with self.on:
+            if on:
+                self.c.focus()
+            else:
+                self.c.send(self.c.find("wl_keyboard"), "leave", self.c.next_serial(), self.c.surface())
+
+    def keys(self, text: str, mods: int = 0) -> None:
+        with self.on:
+            self.c.mods(mods)
+            for ch in text:
+                self.c.key(self.CODES[ch])
+            self.c.mods()
+
+    field, expect, press = _OnXvfb.field, _OnXvfb.expect, _OnXvfb.press
+
+    def test_keys_compose_and_type(self) -> None:
+        with bus() as address:
+            fake = Fake(address)
+            with self.form({"IBUS_ADDRESS": address}, scale=2) as s:
+                time.sleep(0.5)
+                self.keys("ab")
+                self.expect("name", ("", "ab"))
+                self.keys(" ")
+                self.expect("name", ("<ab>", ""))
+                # all at once, a key it leaves among them
+                self.keys("ab c\bd")
+                self.expect("name", ("<ab><ab>", "d"))
+                # a click elsewhere types it where it was
+                self.press("notes")
+                self.expect("name", ("<ab><ab>d", ""))
+                self.keys("e ")
+                self.expect("notes", ("<e>", ""))
+                # one held down is asked of it each time it repeats
+                with self.on:
+                    self.c.key(self.CODES["b"], True)
+                end = time.monotonic() + 10
+                while len(self.field("notes")[1]) < 4 and time.monotonic() < end:
+                    time.sleep(0.02)
+                with self.on:
+                    self.c.key(self.CODES["b"], False)
+                self.assertRegex(self.field("notes")[1], "^bbbb+$")
+                # the window's focus lost
+                self.keys(" a")
+                # (how often it repeated is the machine's: what it typed is
+                # read once the keys after it are done)
+                end = time.monotonic() + 10
+                while self.field("notes")[1] != "a" and time.monotonic() < end:
+                    time.sleep(0.02)
+                was, composing = self.field("notes")
+                self.assertEqual(composing, "a")
+                self.assertRegex(was, "^<e><bbbb+>$")
+                self.focus(False)
+                self.expect("notes", (was + "a", ""))
+                self.focus(True)
+                self.keys("d ")
+                self.expect("notes", (was + "a<d>", ""))
+                # the password's keys are nobody else's; a dead key there is
+                # the window's own
+                self.press("code")
+                self.keys("ab ")
+                self.expect("code", ("•••", ""))
+                self.keys("\N{ACUTE ACCENT}e")
+                self.expect("code", ("••••", ""))
+                self.assertTrue(s.ask({"settle": True})["settled"])
+                time.sleep(0.5)
+            told = fake.end()
+        self.assertEqual(told[0], "SetCapabilities 9")
+        # the caret's places are the window's own, in points
+        places = [tuple(map(int, t.split()[1:])) for t in told if t.startswith("SetCursorLocation")]
+        self.assertTrue(places and all(t.startswith("SetCursorLocationRelative ") for t in told if t.startswith("SetCursorLocation")), told)
+        x, y, w, h = places[0]
+        self.assertTrue(10 < x < 40 and 10 < y < 40 and w == 1 and 10 < h < 30, places[0])
+        self.assertLess(y, max(p[1] for p in places))
+        self.assertLess(max(p[0] for p in places), 300)
+        self.assertLess(max(p[1] for p in places), 200)
+        self.assertIn("Reset", told)
+        self.assertEqual([t for t in told if t.startswith("Focus")], ["FocusIn", "FocusOut", "FocusIn", "FocusOut"])
+
+    def test_one_that_stops_answering_is_given_up(self) -> None:
+        with bus() as address:
+            fake = Fake(address)
+            with self.form({"IBUS_ADDRESS": address}):
+                time.sleep(0.5)
+                self.keys("aqq")
+                self.expect("name", ("aqq", ""))
+                self.keys("de")
+                self.expect("name", ("aqqde", ""), 2)
+            fake.end()
+        self.assertIn("myla-ui-ibus: the input method doesn't answer", self.err)
+
+    def test_none_where_the_compositor_speaks_to_it(self) -> None:
+        with bus() as address:
+            fake = Fake(address)
+            with self.form({"IBUS_ADDRESS": address}, zwp_text_input_manager_v3=1):
+                time.sleep(0.5)
+                self.keys("ab ")
+                self.expect("name", ("ab ", ""))
+                with self.on:
+                    text = self.c.find("zwp_text_input_v3")
+                    self.c.send(text, "enter", self.c.surface())
+                    self.c.send(text, "preedit_string", "tiê", 4, 4)
+                    self.c.send(text, "done", 1)
+                self.expect("name", ("ab ", "tiê"))
+            self.assertEqual(fake.end(), [])
+
+    def test_telex_types_vietnamese(self) -> None:
+        lib = xkbcommon()
+        if not telex_engine() or lib is None:
+            self.skipTest("needs IBus with a Telex engine (ibus, ibus-unikey) and libxkbcommon")
+        with ibus(":0") as env, self.form(env, keymap=compiled(lib, "us")[1]):
+            time.sleep(0.5)
+            self.keys("tiees")
+            self.expect("name", ("", "tiế"))
+            self.keys("ng ")
+            self.expect("name", ("tiếng ", ""))
+
+    @unittest.skipUnless(BUILD_TARGET == "x86_64-linux", "this machine's compositors")
+    def test_under_real_compositors(self) -> None:
+        for name, wants in (("weston", ["SetCapabilities 9"]), ("mutter", [])):
+            with self.subTest(compositor=name):
+                if not shutil.which(name):
+                    self.skipTest(f"{name} isn't installed")
+                # (a compositor's helpers may still write there as it ends)
+                d = tempfile.mkdtemp(prefix="way_", dir="/tmp")
+                self.addCleanup(shutil.rmtree, d, True)
+                with bus() as address:
+                    fake = Fake(address)
+                    c = RealCompositor(name, d)
+                    try:
+                        s = Session(c.env | {"IBUS_ADDRESS": address}, begin=begin)
+                        s.hello()
+                        self.assertTrue(s.ask({"settle": True})["settled"])
+                        time.sleep(1)
+                        s.proc.kill()
+                        s.end()
+                    finally:
+                        c.stop()
+                    self.assertEqual(fake.end(), wants)
 
 
 def telex_engine() -> str:
