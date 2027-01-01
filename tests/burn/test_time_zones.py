@@ -451,7 +451,7 @@ class Page(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src, wasm, asked = (os.path.join(tmp, n) for n in ("p.my", "p.wasm", "questions"))
             for path, text in ((src, source), (asked, questions)):
-                with open(path, "w", encoding="utf-8") as fh:
+                with open(path, "w", encoding="utf-8", newline="\n") as fh:
                     fh.write(text)
             build_wasm(src, wasm)
             ran = subprocess.run(["node", "--input-type=module", "-e", IN_PAGE, os.path.join(_REPO, "tools", "wasm"), wasm, asked,
